@@ -59,7 +59,7 @@ def _is_platform_backup_admin(user: User) -> bool:
 
 def _require_backup_administrator(user: User) -> None:
     if not (_is_platform_backup_admin(user) or user.is_organization_admin()):
-        raise HTTPException(status_code=403, detail="仅组织管理员或平台管理员可上传或恢复备份")
+        raise HTTPException(status_code=403, detail="仅组织管理员或平台管理员可访问备份")
 
 
 
@@ -349,6 +349,7 @@ async def get_backups(
     """
     获取备份列表
     """
+    _require_backup_administrator(current_user)
     if backup_scope == "all" and not _is_platform_backup_admin(current_user):
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
@@ -467,6 +468,7 @@ async def get_backup(
     """
     获取备份详情
     """
+    _require_backup_administrator(current_user)
     try:
         backup = await DataBackupService.get_backup_by_uuid(
             current_user.tenant_id, uuid, is_infra_admin=_is_platform_backup_admin(current_user)
@@ -485,6 +487,7 @@ async def get_backup_download_url(
     """
     获取备份下载链接（短效 download_token，供浏览器原生流式下载）
     """
+    _require_backup_administrator(current_user)
     try:
         backup = await DataBackupService.get_backup_by_uuid(
             current_user.tenant_id, uuid, is_infra_admin=_is_platform_backup_admin(current_user)
@@ -501,6 +504,7 @@ async def get_backup_download_url(
                 uuid,
                 current_user.tenant_id,
                 is_infra_admin=_is_platform_backup_admin(current_user),
+                backup_admin=True,
             ),
         )
     except ValueError as exc:
@@ -523,6 +527,8 @@ async def download_backup(
     token_uuid = str(payload.get("backup_uuid") or "").lower()
     if token_uuid != str(uuid).lower():
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="下载链接与备份不匹配")
+    if not bool(payload.get("backup_admin")):
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="下载链接无效")
 
     try:
         # spec 143：token 下载端点无请求组织上下文，按 uuid 内部定位须显式 unscoped

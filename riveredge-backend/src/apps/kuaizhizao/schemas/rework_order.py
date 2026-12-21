@@ -9,6 +9,7 @@ from typing import Any, Dict, List, Optional
 from pydantic import BaseModel, Field, ConfigDict
 from decimal import Decimal
 
+from apps.kuaizhizao.schemas.document_lifecycle import DocumentLifecycleIntentMixin
 from apps.kuaizhizao.services.document_action_policy.types import (
     ActionCapability,
     ReworkOrderCapabilities,
@@ -171,7 +172,7 @@ class ReworkOrderAssignRequest(BaseModel):
     )
 
 
-class ReworkOrderCreate(ReworkOrderBase):
+class ReworkOrderCreate(DocumentLifecycleIntentMixin, ReworkOrderBase):
     """返工单创建Schema"""
     code: Optional[str] = Field(None, description="返工单编码（可选，自动生成）")
     routing_mode: str = Field("DYNAMIC", description="路线模式 DYNAMIC/PREDEFINED")

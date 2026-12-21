@@ -2570,10 +2570,19 @@ class PurchaseInvoicePullService(AppBaseService[PurchaseInvoice]):
             )
         else:
             raise BusinessLogicError(f"不支持的加载源单类型: {st}")
+        from apps.kuaicaiwu.services.invoice_currency import (
+            attach_purchase_invoice_preview_currency,
+        )
         from apps.kuaicaiwu.services.purchase_invoice_payment_due import (
             attach_purchase_invoice_payment_suggestion,
         )
 
+        preview = await attach_purchase_invoice_preview_currency(
+            tenant_id,
+            preview,
+            source_type=st,
+            source_ids=ids,
+        )
         return await attach_purchase_invoice_payment_suggestion(
             tenant_id,
             preview,

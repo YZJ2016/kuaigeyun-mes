@@ -43,6 +43,8 @@ export type SalesInvoicePullPreview = DocumentPushPreview & {
   max_push_total?: number;
   /** 源单建议税率（%），含 0 */
   tax_rate?: number;
+  /** 源单唯一币种；冲突或无法追溯时后端回 CNY */
+  currency?: string;
 };
 
 /** 明细销售开票：销售出库开口行取单 */

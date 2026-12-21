@@ -6,6 +6,7 @@ from datetime import date, datetime
 from decimal import Decimal
 from typing import List, Optional
 from pydantic import BaseModel, Field
+from apps.kuaizhizao.schemas.document_lifecycle import DocumentLifecycleIntentMixin
 from apps.kuaizhizao.services.document_action_policy.types import SalesContractCapabilities
 from core.schemas.base import BaseSchema
 
@@ -79,7 +80,7 @@ class SalesContractMilestoneResponse(SalesContractMilestoneCreate):
         from_attributes = True
 
 
-class SalesContractCreate(BaseModel):
+class SalesContractCreate(DocumentLifecycleIntentMixin, BaseModel):
     contract_code: Optional[str] = Field(None, max_length=50, description="合同编码（自动生成，可手工填写）")
     contract_type: str = Field(default="framework", description="framework（销售合同仅框架合同）")
     enter_line_items: bool = Field(

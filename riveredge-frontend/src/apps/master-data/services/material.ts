@@ -112,6 +112,15 @@ function normalizeMaterialRow(item: Material): Material {
   if (row.isActive === undefined && row.is_active !== undefined) {
     row.isActive = row.is_active
   }
+  if (row.textureRefId === undefined && row.texture_ref_id !== undefined) {
+    row.textureRefId = row.texture_ref_id
+  }
+  if (row.textureRefId === undefined && row.textureId !== undefined) {
+    row.textureRefId = row.textureId
+  }
+  if (row.textureId === undefined && row.textureRefId !== undefined) {
+    row.textureId = row.textureRefId
+  }
   if (row.baseUnit === undefined && row.base_unit !== undefined) {
     row.baseUnit = row.base_unit
   }
@@ -427,7 +436,8 @@ export const materialApi = {
    * 获取物料详情
    */
   get: async (uuid: string): Promise<Material> => {
-    return api.get(`/apps/master-data/materials/${uuid}`);
+    const row = await api.get(`/apps/master-data/materials/${uuid}`);
+    return normalizeMaterialRow(row);
   },
 
   /**

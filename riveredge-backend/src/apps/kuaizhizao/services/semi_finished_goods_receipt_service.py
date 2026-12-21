@@ -574,8 +574,13 @@ class SemiFinishedGoodsReceiptService(AppBaseService[SemiFinishedGoodsReceipt]):
                 current_user=current_user,
                 resource=INBOUND_SCOPE_RESOURCE,
             )
-        if filters.get("status"):
-            query = query.filter(status=filters["status"])
+        from core.utils.list_query_csv import resolve_single_or_in
+
+        status_values = resolve_single_or_in(filters.get("status"), filters.get("status_in"))
+        if len(status_values) == 1:
+            query = query.filter(status=status_values[0])
+        elif len(status_values) > 1:
+            query = query.filter(status__in=status_values)
         if filters.get("work_order_id"):
             query = query.filter(work_order_id=filters["work_order_id"])
         if filters.get("warehouse_id"):

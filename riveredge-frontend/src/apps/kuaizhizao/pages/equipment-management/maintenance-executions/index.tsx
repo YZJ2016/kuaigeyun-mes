@@ -14,7 +14,7 @@ import {
 import { rowActionKind } from '../../../../../components/uni-action';
 import { useResourcePermissions } from '../../../../../hooks/useResourcePermissions';
 import { maintenancePlanApi } from '../../../services/equipment';
-import { formatDateTime } from '../../../../../utils/format';
+import { formatDateTime, formatDateTimeBySiteSetting } from '../../../../../utils/format';
 import { formDateRangeFormItemProps } from '../../../../../utils/formDate';
 import { alignProColumns, SALES_DOC_LIST_FIELD_RANK } from '../../sales-management/shared/documentFieldAlignment';
 import { buildDocumentAuditColumns } from '../../shared/documentAuditColumns';
@@ -52,7 +52,8 @@ interface MaintenanceExecution {
     item_id?: number;
     item_name?: string;
     requirement?: string;
-    done?: boolean;
+    status?: string;
+    executed_at?: string;
     attachments?: Array<{ uid?: string; name?: string; url?: string }>;
   }>;
   created_at?: string;
@@ -376,6 +377,20 @@ const MaintenanceExecutionsPage: React.FC = () => {
               {detail.executed_items.map((item, index) => (
                 <div key={String(item.item_id ?? index)} style={{ marginBottom: 16 }}>
                   <Typography.Text strong>{item.item_name ?? `#${item.item_id ?? index + 1}`}</Typography.Text>
+                  {item.status ? (
+                    <Typography.Paragraph style={{ marginTop: 4, marginBottom: 0 }}>
+                      {t(`${P}.col.itemStatus`, { defaultValue: '执行状态' })}
+                      {': '}
+                      {item.status}
+                    </Typography.Paragraph>
+                  ) : null}
+                  {item.executed_at ? (
+                    <Typography.Paragraph style={{ marginTop: 4, marginBottom: 0 }}>
+                      {t(`${P}.col.itemExecutedAt`, { defaultValue: '执行时间' })}
+                      {': '}
+                      {formatDateTimeBySiteSetting(item.executed_at)}
+                    </Typography.Paragraph>
+                  ) : null}
                   <Typography.Paragraph
                     type="secondary"
                     style={{ marginTop: 4, marginBottom: 0, whiteSpace: 'pre-wrap' }}

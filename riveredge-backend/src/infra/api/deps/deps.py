@@ -274,6 +274,31 @@ async def get_current_user(
             )
 
     set_request_actor("user", user.id, user.tenant_id if user.tenant_id is not None else tid)
+
+    if not getattr(user, "_is_infra_superadmin", False) and not bool(getattr(user, "is_infra_admin", False)):
+        policy_tenant_id = tid if tid is not None else user.tenant_id
+        if policy_tenant_id is not None:
+            from core.services.security.password_policy_service import PasswordPolicyService
+
+            policy = await PasswordPolicyService.get_policy(int(policy_tenant_id))
+            if PasswordPolicyService.user_requires_change(user, policy):
+                path = (request.url.path or "").rstrip("/") or "/"
+                method = (request.method or "GET").upper()
+                allowed = (
+                    path == "/api/v1/auth/me"
+                    or path == "/api/v1/auth/logout"
+                    or path.startswith("/api/v1/personal/user-profile")
+                    or path == "/api/v1/core/site-settings/password-policy"
+                    or (method == "GET" and path == "/api/v1/core/site-settings")
+                    or (method == "GET" and path.startswith("/api/v1/personal/user-preferences"))
+                    or (method == "GET" and path == "/api/v1/core/menus/navigation-tree")
+                )
+                if not allowed:
+                    raise HTTPException(
+                        status_code=status.HTTP_403_FORBIDDEN,
+                        detail="请先修改登录密码",
+                    )
+
     return user
 
 

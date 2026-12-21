@@ -59,6 +59,11 @@ import { UniWorkflowActions } from '../../../../../components/uni-workflow-actio
 import { UniLifecycleStepper } from '../../../../../components/uni-lifecycle';
 import { DocumentTrackingTimelineBody, useDocumentTracking } from '../../../../../components/document-tracking-panel';
 import { LIST_LIFECYCLE_STAGE_FIELD } from '../../../../../utils/listLifecycleStage';
+import {
+  encodeSingleOrInQuery,
+  pickProTableFilterValues,
+  withColumnHeaderFilters,
+} from '../../../../../utils/proTableColumnFilters';
 import { useInvalidateMenuBadgeCounts } from '../../../../../hooks/useInvalidateMenuBadgeCounts';
 import { createListAuditPhaseColumn } from '../../sales-management/shared/listAuditPhaseColumn';
 import { ListUniLifecycleCell } from '../../sales-management/shared/ListUniLifecycleCell';
@@ -993,19 +998,23 @@ const PurchaseOrderChangesPage: React.FC = () => {
         render: (_, r) => (r.applied_at ? formatDateTime(r.applied_at, 'YYYY-MM-DD HH:mm') : '-'),
       },
       ...(purchaseOrderChangeAuditColumn ? [purchaseOrderChangeAuditColumn] : []),
-      {
-        title: t('app.kuaizhizao.purchaseOrderChange.colLifecycle'),
-        key: 'lifecycle',
-        dataIndex: LIST_LIFECYCLE_STAGE_FIELD,
-        fixed: 'right',
-        valueType: 'select',
-        valueEnum: orderChangeLifecycleValueEnum,
-        render: (_, record) => (
-          <ListUniLifecycleCell
-            lifecycle={getOrderChangeLifecycle(record as Record<string, unknown>, t)}
-          />
-        ),
-      },
+      withColumnHeaderFilters(
+        {
+          title: t('app.kuaizhizao.purchaseOrderChange.colLifecycle'),
+          key: 'lifecycle',
+          dataIndex: LIST_LIFECYCLE_STAGE_FIELD,
+          fixed: 'right',
+          valueType: 'select',
+          valueEnum: orderChangeLifecycleValueEnum,
+          render: (_, record) => (
+            <ListUniLifecycleCell
+              lifecycle={getOrderChangeLifecycle(record as Record<string, unknown>, t)}
+            />
+          ),
+        },
+        orderChangeLifecycleValueEnum,
+        { filterMultiple: true },
+      ),
       {
         title: t('common.actions'),
         key: 'option',
@@ -1078,13 +1087,43 @@ const PurchaseOrderChangesPage: React.FC = () => {
     async (
       params: Record<string, unknown>,
       sort?: Record<string, 'ascend' | 'descend' | null>,
-      _filter?: unknown,
+      filter?: unknown,
       searchFormValues?: Record<string, unknown>,
     ) => {
-      const apiParams = resolveOrderChangeListApiParams(params, sort, searchFormValues, {
-        partyIdField: 'supplier_id',
-        sourceOrderId: params.source_order_id as number | undefined,
-      }) as import('../../../services/purchase-order-change').PurchaseOrderChangeListParams;
+      const headerStages = pickProTableFilterValues(
+        filter as Record<string, (React.Key | boolean)[] | null> | undefined,
+        LIST_LIFECYCLE_STAGE_FIELD,
+      );
+      const mergedSearch = {
+        ...(searchFormValues ?? {}),
+        ...(headerStages.length === 1
+          ? { [LIST_LIFECYCLE_STAGE_FIELD]: headerStages[0] }
+          : {}),
+      };
+      const orderChangeStageKeyMap: Record<string, string> = {
+        待生效: 'pending_apply',
+        已生效: 'applied',
+        已驳回: 'rejected',
+      };
+      const apiParams = {
+        ...resolveOrderChangeListApiParams(
+          params,
+          sort,
+          headerStages.length > 1
+            ? { ...(searchFormValues ?? {}), [LIST_LIFECYCLE_STAGE_FIELD]: undefined }
+            : mergedSearch,
+          {
+            partyIdField: 'supplier_id',
+            sourceOrderId: params.source_order_id as number | undefined,
+          },
+        ),
+        ...(headerStages.length > 1
+          ? encodeSingleOrInQuery(
+              LIST_LIFECYCLE_STAGE_FIELD,
+              headerStages.map((stage) => orderChangeStageKeyMap[stage] ?? stage),
+            )
+          : {}),
+      } as import('../../../services/purchase-order-change').PurchaseOrderChangeListParams;
       const res = await listPurchaseOrderChanges(apiParams);
       return { data: res.items ?? [], success: true, total: res.total ?? 0 };
     },

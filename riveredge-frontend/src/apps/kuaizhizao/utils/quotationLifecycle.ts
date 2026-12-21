@@ -49,7 +49,12 @@ export function buildQuotationLifecycleValueEnum(
 export function resolveQuotationListLifecycleParams(
   searchFormValues?: Record<string, unknown> | null,
   params?: Record<string, unknown> | null,
-): { lifecycle_stage?: string } {
+): { lifecycle_stage?: string; lifecycle_stage_in?: string } {
+  const stageIn =
+    typeof searchFormValues?.lifecycle_stage_in === 'string'
+      ? searchFormValues.lifecycle_stage_in.trim()
+      : '';
+  if (stageIn) return { lifecycle_stage_in: stageIn };
   const stage = resolveListLifecycleStageFromSearch(searchFormValues, params, {
     allowedStages: getQuotationLifecycleStageLabels(),
   });

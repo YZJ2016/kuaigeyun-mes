@@ -103,7 +103,8 @@ async function validateInboundLinesForConfirm(
     }
     const rowId = Number(it.id);
     const meta = materialMeta[rowId] ?? materialMeta[Number(it.material_id)];
-    if (isMaterialBatchEntryEnabled(trackingFlags, meta?.batchManaged)) {
+    // 采购入库确认时由后端按规则补正式批号；草稿可空，确认前不要求已有批号。
+    if (receiptType !== 'purchase' && isMaterialBatchEntryEnabled(trackingFlags, meta?.batchManaged)) {
       const batchStr = String(it.batch_number ?? '').trim();
       if (!batchStr) {
         throw new Error(

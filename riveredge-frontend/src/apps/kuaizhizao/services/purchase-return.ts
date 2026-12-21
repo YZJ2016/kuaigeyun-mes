@@ -146,6 +146,7 @@ export interface PurchaseReturnListParams {
   skip?: number;
   limit?: number;
   status?: string;
+  status_in?: string;
   purchase_receipt_id?: number;
   supplier_id?: number;
   warehouse_id?: number;

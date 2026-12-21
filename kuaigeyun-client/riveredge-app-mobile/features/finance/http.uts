@@ -1,6 +1,6 @@
 import { isDateText as validDateText, todayDate as currentDateText } from '../../shared/ui/date.uts'
 import { request } from '../../shared/api/index.uts'
-import { asJsonObject, fieldNumber, fieldText, readRows } from '../../shared/api/fields.uts'
+import { asJsonObject, fieldBool, fieldNumber, fieldText, readRows } from '../../shared/api/fields.uts'
 
 /** 其他费用支出与「其他支出类别」字典，路径与 PC 端 kuaicaiwu 完全一致。 */
 export const OTHER_EXPENSES = '/api/v1/apps/kuaicaiwu/other-expenses'
@@ -65,4 +65,194 @@ export function mapCategory(item: UTSJSONObject): ExpenseCategoryOption {
 	row.code = fieldText(item, 'code')
 	row.name = fieldText(item, 'name')
 	return row
+}
+
+export async function apiGet(url: string): Promise<UTSJSONObject | null> {
+	const raw = await request({
+		url: url,
+		method: 'GET'
+	})
+	return asJsonObject(raw)
+}
+
+export async function apiPut(url: string, data: UTSJSONObject): Promise<UTSJSONObject | null> {
+	const raw = await request({
+		url: url,
+		method: 'PUT',
+		data: data
+	})
+	return asJsonObject(raw)
+}
+
+export const REFERENCE_HOST_OTHER_EXPENSE = 'kuaicaiwu:other-expense'
+export const SUPPLIER_REFERENCE = 'master-data:supply-chain:supplier'
+export const CUSTOMER_REFERENCE = 'master-data:supply-chain:customer'
+export const USER_REFERENCE = 'system:user'
+export const EMPLOYEE_REFERENCE = 'kuaioa:employee'
+
+/** 引用资源展示搜索，供供应商、客户、职员和领款人使用。 */
+export async function referenceSearch(resource: string, hostResource: string, keyword: string, page: number, pageSize: number, isActive: boolean): Promise<UTSJSONObject | null> {
+	let query = 'resource=' + encodeURIComponent(resource)
+	query += '&host_resource=' + encodeURIComponent(hostResource)
+	query += '&page=' + page.toString()
+	query += '&page_size=' + pageSize.toString()
+	query += '&is_active=' + (isActive ? 'true' : 'false')
+	const text = keyword.trim()
+	if (text != '') {
+		query += '&keyword=' + encodeURIComponent(text)
+	}
+	return await apiGet(withQuery('/api/v1/core/reference/display-search', query))
+}
+
+export async function referenceResolve(resource: string, hostResource: string, recordId: number): Promise<UTSJSONObject | null> {
+	const body = new UTSJSONObject()
+	body.set('resource', resource)
+	body.set('host_resource', hostResource)
+	const ids: number[] = []
+	ids.push(recordId)
+	body.set('record_ids', ids)
+	return await apiPost('/api/v1/core/reference/display-resolve', body)
+}
+
+export function referenceExtraText(row: UTSJSONObject, key: string): string {
+	const extra = row.getJSON('extra')
+	if (extra == null) {
+		return ''
+	}
+	return fieldText(extra, key)
+}
+
+export function referenceExtraNumber(row: UTSJSONObject, key: string): number {
+	const extra = row.getJSON('extra')
+	if (extra == null) {
+		return 0
+	}
+	return fieldNumber(extra, key)
+}
+
+export function referenceDisplayText(row: UTSJSONObject): string {
+	const label = fieldText(row, 'label')
+	if (label != '') {
+		return label
+	}
+	return joinParts([fieldText(row, 'code'), fieldText(row, 'name')])
+}
+
+export class PayeeAccount {
+	accountName: string = ''
+	bankName: string = ''
+	bankAccount: string = ''
+	isDefault: boolean = false
+}
+
+export class PayeeAccountResult {
+	found: boolean = false
+	accounts: PayeeAccount[] = []
+}
+
+function readPayeeAccountRows(raw: Array<any> | null): PayeeAccount[] {
+	const rows: PayeeAccount[] = []
+	if (raw == null) {
+		return rows
+	}
+	for (let i = 0; i < raw.length; i++) {
+		const item = raw[i]
+		if (!(item instanceof UTSJSONObject)) {
+			continue
+		}
+		const row = item as UTSJSONObject
+		const account = new PayeeAccount()
+		account.accountName = fieldText(row, 'accountName')
+		if (account.accountName == '') {
+			account.accountName = fieldText(row, 'account_name')
+		}
+		account.bankName = fieldText(row, 'bankName')
+		if (account.bankName == '') {
+			account.bankName = fieldText(row, 'bank_name')
+		}
+		account.bankAccount = fieldText(row, 'bankAccount')
+		if (account.bankAccount == '') {
+			account.bankAccount = fieldText(row, 'bank_account')
+		}
+		account.isDefault = fieldBool(row, 'isDefault', false) || fieldBool(row, 'is_default', false)
+		if (account.accountName == '' && account.bankName == '' && account.bankAccount == '') {
+			continue
+		}
+		rows.push(account)
+	}
+	return rows
+}
+
+/** 供应商收款账户：先按 id 解析 uuid，再读供应商详情中的结算账户。 */
+export async function fetchSupplierPayeeAccounts(supplierId: number): Promise<PayeeAccountResult> {
+	const result = new PayeeAccountResult()
+	const resolved = await referenceResolve(SUPPLIER_REFERENCE, REFERENCE_HOST_OTHER_EXPENSE, supplierId)
+	const items = resolved == null ? null : (resolved as UTSJSONObject).getArray('items')
+	if (items == null || items.length == 0) {
+		return result
+	}
+	const first = items[0]
+	if (!(first instanceof UTSJSONObject)) {
+		return result
+	}
+	const uuid = fieldText(first as UTSJSONObject, 'uuid')
+	if (uuid == '') {
+		return result
+	}
+	const detail = await apiGet('/api/v1/apps/master-data/supply-chain/suppliers/' + encodeURIComponent(uuid))
+	if (detail == null) {
+		return result
+	}
+	result.found = true
+	let raw = detail.getArray('settlementAccounts')
+	if (raw == null) {
+		raw = detail.getArray('settlement_accounts')
+	}
+	result.accounts = readPayeeAccountRows(raw)
+	return result
+}
+
+/**
+ * 职员收款账户。员工银行字段是敏感 extra，沿用 PC 端引用展示链路；
+ * 有效与停用分两次检索，因为 is_active 不能一次取全集。
+ */
+export async function fetchEmployeePayeeAccount(userId: number): Promise<PayeeAccountResult> {
+	const result = new PayeeAccountResult()
+	const activeStates: boolean[] = [true, false]
+	for (let stateIndex = 0; stateIndex < activeStates.length; stateIndex++) {
+		let page = 1
+		while (page <= 10) {
+			const body = await referenceSearch(EMPLOYEE_REFERENCE, REFERENCE_HOST_OTHER_EXPENSE, '', page, 200, activeStates[stateIndex])
+			const rows = body == null ? null : (body as UTSJSONObject).getArray('items')
+			if (rows == null || rows.length == 0) {
+				break
+			}
+			for (let i = 0; i < rows.length; i++) {
+				const item = rows[i]
+				if (!(item instanceof UTSJSONObject)) {
+					continue
+				}
+				const row = item as UTSJSONObject
+				if (Math.floor(referenceExtraNumber(row, 'user_id')) != userId) {
+					continue
+				}
+				result.found = true
+				const account = new PayeeAccount()
+				account.accountName = fieldText(row, 'name')
+				account.bankName = referenceExtraText(row, 'bank_name')
+				account.bankAccount = referenceExtraText(row, 'bank_account')
+				account.isDefault = true
+				if (account.accountName != '' || account.bankName != '' || account.bankAccount != '') {
+					result.accounts.push(account)
+				}
+				return result
+			}
+			const total = body == null ? 0 : fieldNumber(body, 'total')
+			if (rows.length < 200 || page * 200 >= total) {
+				break
+			}
+			page += 1
+		}
+	}
+	return result
 }

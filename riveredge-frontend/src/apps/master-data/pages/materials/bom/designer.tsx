@@ -3920,6 +3920,11 @@ const BOMDesignerPage: React.FC = () => {
               brand: materialToEdit.brand ?? (materialToEdit as any).brand,
               model: materialToEdit.model ?? (materialToEdit as any).model,
               texture: materialToEdit.texture ?? (materialToEdit as any).texture,
+              textureId:
+                materialToEdit.textureRefId
+                ?? (materialToEdit as any).texture_ref_id
+                ?? (materialToEdit as any).textureId
+                ?? null,
               isActive:
                 materialToEdit.isActive ?? (materialToEdit as any).is_active ?? true,
             }

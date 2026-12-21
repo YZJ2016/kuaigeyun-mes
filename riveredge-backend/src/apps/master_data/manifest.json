@@ -102,28 +102,34 @@
             "sort_order": 2
           },
           {
+            "title": "app.master-data.menu.materials.textures",
+            "path": "/apps/master-data/materials/textures",
+            "permission": "master-data:material-texture:read",
+            "sort_order": 3
+          },
+          {
             "title": "app.master-data.menu.materials.management",
             "path": "/apps/master-data/materials",
             "permission": "master-data:material:read",
-            "sort_order": 3
+            "sort_order": 4
           },
           {
             "title": "app.master-data.menu.materials.market-prices",
             "path": "/apps/master-data/materials/market-prices",
             "permission": "master-data:material:read",
-            "sort_order": 4
+            "sort_order": 5
           },
           {
             "title": "app.master-data.menu.materials.batch-rules",
             "path": "/apps/master-data/materials/batch-rules",
             "permission": "master-data:material-batch-rule:read",
-            "sort_order": 5
+            "sort_order": 6
           },
           {
             "title": "app.master-data.menu.materials.serial-rules",
             "path": "/apps/master-data/materials/serial-rules",
             "permission": "master-data:material-serial:read",
-            "sort_order": 6
+            "sort_order": 7
           }
         ]
       },
@@ -586,6 +592,16 @@
     "master-data:material-unit:revoke",
     "master-data:material-unit:audit",
     "master-data:material-unit:print",
+    "master-data:material-texture:read",
+    "master-data:material-texture:create",
+    "master-data:material-texture:delete",
+    "master-data:material-texture:update",
+    "master-data:material-texture:import",
+    "master-data:material-texture:export",
+    "master-data:material-texture:submit",
+    "master-data:material-texture:revoke",
+    "master-data:material-texture:audit",
+    "master-data:material-texture:print",
     "master-data:process:read",
     "master-data:process:create",
     "master-data:process:delete",

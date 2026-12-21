@@ -294,6 +294,7 @@ TORTOISE_ORM = {
                 "apps.master_data.models.material_batch",  # 物料批号模型
                 "apps.master_data.models.material_serial",  # 物料序列号模型
                 "apps.master_data.models.unit",  # 物料单位与全局换算
+                "apps.master_data.models.material_texture",  # 材质档案
                 "apps.master_data.models.process",  # 工艺数据模型（不良品、工序、工艺路线、SOP）
                 "apps.master_data.models.customer",  # 供应链数据模型（客户）
                 "apps.master_data.models.master_data_sync_binding",  # 客户/物料/单位/分组同步绑定

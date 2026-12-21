@@ -912,6 +912,12 @@ async def update_purchase_invoice(
         update_data["tax_period"] = tax_period_from_date(data.invoice_date)
     if data.invoice_type is not None:
         update_data["invoice_type"] = data.invoice_type
+    if data.currency is not None:
+        from apps.kuaicaiwu.services.invoice_currency import normalize_invoice_currency
+
+        normalized_currency = normalize_invoice_currency(data.currency)
+        if normalized_currency:
+            update_data["currency"] = normalized_currency
     if data.notes is not None:
         update_data["notes"] = data.notes
     if data.attachments is not None:

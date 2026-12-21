@@ -142,6 +142,11 @@ import {
   resolvePurchaseRequisitionListApiParams,
 } from '../../../utils/purchaseRequisitionLifecycle';
 import { LIST_LIFECYCLE_STAGE_FIELD } from '../../../../../utils/listLifecycleStage';
+import {
+  encodeSingleOrInQuery,
+  pickProTableFilterValues,
+  withColumnHeaderFilters,
+} from '../../../../../utils/proTableColumnFilters';
 import { MarkerTag } from '../../../../../constants/statusBadges';
 import { UNI_TABLE_MARKER_BADGE_COLUMN_DEFAULTS } from '../../../../../utils/uniTableLayoutColumns';
 import {
@@ -229,6 +234,7 @@ import {
   purchaseRequisitionCapabilityReasonMessage,
 } from '../../../../../hooks/useDocumentCapabilities';
 import { fetchAllListItems } from '../../../../../utils/fetchAllListPages';
+import { capDocumentBatchPrintRows } from '../../../utils/documentBatchPrint';
 import { downloadRecordsAsXlsx } from '../../../../../utils/exportRecordsXlsx';
 import {
   buildDocumentCreateDraftKey,
@@ -566,6 +572,7 @@ const PurchaseRequisitionsPage: React.FC = () => {
   const actionRef = useRef<ActionType>(null);
   const tableRowsRef = useRef<PurchaseRequisition[]>([]);
   const [headerRows, setHeaderRows] = useState<PurchaseRequisition[]>([]);
+  const lastRequisitionListQueryRef = useRef<Record<string, unknown>>({});
   const [detailFlatRows, setDetailFlatRows] = useState<PurchaseRequisitionItemRow[]>([]);
   const [viewTypeState, setViewTypeState] = useState<'table' | 'help'>(() =>
     readPersistedUniTableViewType(PURCHASE_REQUISITION_LIST_PERSISTENCE_ID, 'table', [
@@ -2851,20 +2858,24 @@ const PurchaseRequisitionsPage: React.FC = () => {
     },
     ...(purchaseRequisitionAuditColumn ? [purchaseRequisitionAuditColumn] : []),
     buildDocumentAttachmentsListColumn<PurchaseRequisition>(t, { allowPreview: true }),
-    {
-      title: t('app.kuaizhizao.purchaseRequisition.col.lifecycle'),
-      key: 'lifecycle',
-      dataIndex: LIST_LIFECYCLE_STAGE_FIELD,
-      fixed: 'right',
-      hideInSearch: false,
-      valueEnum: lifecycleValueEnum,
-      render: (_, record) => (
-        <ListUniLifecycleCell
-          lifecycle={getPurchaseRequisitionLifecycle(record, purchaseRequestAuditEnabled)}
-          withSubStages
-        />
-      ),
-    },
+    withColumnHeaderFilters(
+      {
+        title: t('app.kuaizhizao.purchaseRequisition.col.lifecycle'),
+        key: 'lifecycle',
+        dataIndex: LIST_LIFECYCLE_STAGE_FIELD,
+        fixed: 'right',
+        hideInSearch: false,
+        valueEnum: lifecycleValueEnum,
+        render: (_, record) => (
+          <ListUniLifecycleCell
+            lifecycle={getPurchaseRequisitionLifecycle(record, purchaseRequestAuditEnabled)}
+            withSubStages
+          />
+        ),
+      },
+      lifecycleValueEnum,
+      { filterMultiple: true },
+    ),
     {
       title: t('common.actions'),
       key: 'option',
@@ -3063,23 +3074,27 @@ const PurchaseRequisitionsPage: React.FC = () => {
             ? [purchaseRequisitionAuditColumn as ProColumns<PurchaseRequisitionItemRow>]
             : []),
           buildDocumentAttachmentsListColumn<PurchaseRequisitionItemRow>(t, { allowPreview: true }),
-          {
-            title: t('app.kuaizhizao.purchaseRequisition.col.lifecycle'),
-            key: 'lifecycle',
-            dataIndex: LIST_LIFECYCLE_STAGE_FIELD,
-            fixed: 'right',
-            hideInSearch: false,
-            valueEnum: lifecycleValueEnum,
-            render: (_: unknown, record) => (
-              <ListUniLifecycleCell
-                lifecycle={getPurchaseRequisitionLifecycle(
-                  record as unknown as PurchaseRequisition,
-                  purchaseRequestAuditEnabled,
-                )}
-                withSubStages
-              />
-            ),
-          },
+          withColumnHeaderFilters(
+            {
+              title: t('app.kuaizhizao.purchaseRequisition.col.lifecycle'),
+              key: 'lifecycle',
+              dataIndex: LIST_LIFECYCLE_STAGE_FIELD,
+              fixed: 'right',
+              hideInSearch: false,
+              valueEnum: lifecycleValueEnum,
+              render: (_: unknown, record) => (
+                <ListUniLifecycleCell
+                  lifecycle={getPurchaseRequisitionLifecycle(
+                    record as unknown as PurchaseRequisition,
+                    purchaseRequestAuditEnabled,
+                  )}
+                  withSubStages
+                />
+              ),
+            },
+            lifecycleValueEnum,
+            { filterMultiple: true },
+          ),
           {
             title: t('common.actions'),
             key: 'option',
@@ -3668,13 +3683,28 @@ const PurchaseRequisitionsPage: React.FC = () => {
             setSelectedRowKeys([]);
             setTimeout(() => actionRef.current?.reload(), 0);
           }}
-          request={async (params: any, sort: any, _filter: any, searchFormValues?: Record<string, any>) => {
-            const apiParams = resolvePurchaseRequisitionListApiParams(
-              params,
-              sort,
-              searchFormValues,
-              params,
-            ) as Parameters<typeof listPurchaseRequisitions>[0];
+          request={async (params: any, sort: any, filter: any, searchFormValues?: Record<string, any>) => {
+            const headerStages = pickProTableFilterValues(filter, LIST_LIFECYCLE_STAGE_FIELD);
+            const mergedSearch = {
+              ...(searchFormValues ?? {}),
+              ...(headerStages.length === 1
+                ? { [LIST_LIFECYCLE_STAGE_FIELD]: headerStages[0] }
+                : {}),
+            };
+            const apiParams = {
+              ...resolvePurchaseRequisitionListApiParams(
+                params,
+                sort,
+                headerStages.length > 1
+                  ? { ...(searchFormValues ?? {}), [LIST_LIFECYCLE_STAGE_FIELD]: undefined }
+                  : mergedSearch,
+                params,
+              ),
+              ...(headerStages.length > 1
+                ? encodeSingleOrInQuery(LIST_LIFECYCLE_STAGE_FIELD, headerStages)
+                : {}),
+            } as Parameters<typeof listPurchaseRequisitions>[0];
+            lastRequisitionListQueryRef.current = { ...(apiParams as Record<string, unknown>) };
             const res = await listPurchaseRequisitions(apiParams);
             const requisitions = res.data || [];
             const total = res.total || 0;
@@ -3869,12 +3899,53 @@ const PurchaseRequisitionsPage: React.FC = () => {
               selectedRecords={selectedRequisitionsForBatch}
               capabilityKey="print"
               permAllowed={purchaseRequisitionPerms.canPrint}
+              allowEmptyRun
               batchAllowed={(records, perm) =>
-                Boolean(perm) && records.some((record) => record.capabilities?.print?.allowed === true)
+                Boolean(perm) &&
+                (records.length === 0 ||
+                  records.some((record) => record.capabilities?.print?.allowed === true))
               }
-              singleOnly
-              onRun={async (id) => {
-                openPrint({ documentType: 'purchase_requisition', documentId: id });
+              onRunSelected={async (ids) => {
+                const loadFilteredRows = async () =>
+                  fetchAllListItems<PurchaseRequisition>((p) =>
+                    listPurchaseRequisitions({
+                      ...lastRequisitionListQueryRef.current,
+                      ...p,
+                    }),
+                  );
+                let candidates: PurchaseRequisition[] = [];
+                if (ids.length > 0) {
+                  const fromPage = ids
+                    .map((id) => headerRows.find((row) => Number(row.id) === Number(id)))
+                    .filter((row): row is PurchaseRequisition => row != null);
+                  if (fromPage.length === ids.length) {
+                    candidates = fromPage;
+                  } else {
+                    const allRows = await loadFilteredRows();
+                    const idSet = new Set(ids.map((id) => Number(id)));
+                    candidates = allRows.filter((row) => row.id != null && idSet.has(Number(row.id)));
+                  }
+                } else {
+                  candidates = await loadFilteredRows();
+                }
+                const printable = candidates.filter((row) => row.capabilities?.print?.allowed === true);
+                if (printable.length < candidates.length) {
+                  messageApi.warning(t('app.kuaizhizao.warehouseOutbound.msg.printNotSupported'));
+                }
+                const capped = capDocumentBatchPrintRows(printable);
+                if (!capped.rows.length) {
+                  messageApi.warning(t('common.noData'));
+                  return;
+                }
+                if (capped.truncated) {
+                  messageApi.warning(t('app.kuaizhizao.documentBatchPrint.truncated', { max: 100 }));
+                }
+                const printIds = capped.rows.map((row) => Number(row.id)).filter((id) => id > 0);
+                openPrint({
+                  documentType: 'purchase_requisition',
+                  documentId: printIds[0],
+                  documentIds: printIds,
+                });
               }}
               labels={{
                 single: t('components.uniAction.print'),

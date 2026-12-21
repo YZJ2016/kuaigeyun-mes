@@ -71,6 +71,11 @@ import { UniWarehouseSelect } from '../../../../../components/uni-warehouse-sele
 import dayjs from 'dayjs';
 import { coerceFormDate, formDateRangeFormItemProps, toApiDateString } from '../../../../../utils/formDate';
 import { formatDateTime, formatQuantity, todaySiteDateString } from '../../../../../utils/format';
+import {
+  encodeSingleOrInQuery,
+  pickProTableFilterValues,
+  withColumnHeaderFilters,
+} from '../../../../../utils/proTableColumnFilters';
 import { fetchAllListItems } from '../../../../../utils/fetchAllListPages';
 import {
   enrichStandaloneDocsWithDetail,
@@ -926,26 +931,30 @@ const CustomerMaterialRegistrationPage: React.FC = () => {
     },
     ...buildDocumentAuditColumns<CustomerMaterialRegistration>(t),
     ...customerMaterialCustomFieldColumns,
-    {
-      title: t('app.kuaizhizao.warehouseCommon.colLifecycle'),
-      dataIndex: 'lifecycle_stage',
-      fixed: 'right',
-      hideInSearch: true,
-      render: (_, record) => {
-        const lifecycle = getCustomerMaterialRegistrationLifecycle(record as Record<string, unknown>, t);
-        return (
-          <UniLifecycle
-            percent={lifecycle.percent}
-            stageName={lifecycle.stageName}
-            status={lifecycle.status}
-            subStages={lifecycle.subStages}
-            showLabel
-            size="small"
-            showCircleTooltip={false}
-          />
-        );
+    withColumnHeaderFilters(
+      {
+        title: t('app.kuaizhizao.warehouseCommon.colLifecycle'),
+        dataIndex: 'lifecycle_stage',
+        fixed: 'right',
+        hideInSearch: true,
+        render: (_, record) => {
+          const lifecycle = getCustomerMaterialRegistrationLifecycle(record as Record<string, unknown>, t);
+          return (
+            <UniLifecycle
+              percent={lifecycle.percent}
+              stageName={lifecycle.stageName}
+              status={lifecycle.status}
+              subStages={lifecycle.subStages}
+              showLabel
+              size="small"
+              showCircleTooltip={false}
+            />
+          );
+        },
       },
-    },
+      registrationStatusValueEnum,
+      { filterMultiple: true },
+    ),
     {
       title: t('common.actions'),
       key: 'option',
@@ -1783,10 +1792,15 @@ const CustomerMaterialRegistrationPage: React.FC = () => {
             messageApi.error((error as { message?: string })?.message || t('common.exportFailed'));
           }
         }}
-        request={async (params, sort, _filter, searchFormValues, meta?: UniTableRequestMeta) => {
+        request={async (params, sort, filter, searchFormValues, meta?: UniTableRequestMeta) => {
           const pageSize = params.pageSize || 20;
           const skip = ((params.current ?? 1) - 1) * pageSize;
-          const listParams = resolveCustomerMaterialRegistrationListParams(searchFormValues, sort);
+          const headerStatuses = pickProTableFilterValues(filter, 'lifecycle_stage');
+          const mergedSearch = {
+            ...(searchFormValues ?? {}),
+            ...encodeSingleOrInQuery('status', headerStatuses),
+          };
+          const listParams = resolveCustomerMaterialRegistrationListParams(mergedSearch, sort);
           const result = await customerMaterialRegistrationApi.list({
             skip,
             limit: pageSize,

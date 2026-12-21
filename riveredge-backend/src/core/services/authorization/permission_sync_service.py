@@ -902,6 +902,9 @@ class PermissionSyncService:
         "kuaizhizao:outsource-product-return": ("kuaizhizao:outsource-order",),
         "kuaizhizao:outsource-settlement": ("kuaizhizao:outsource-order",),
         "kuaizhizao:plan-management-demand-change": ("kuaizhizao:plan-management-demand-computation",),
+        "kuaicaiwu:customer-statement": ("kuaicaiwu:partner-statement",),
+        "kuaicaiwu:supplier-statement": ("kuaicaiwu:partner-statement",),
+        "kuaicaiwu:outsource-statement": ("kuaicaiwu:partner-statement",),
     }
 
     @classmethod

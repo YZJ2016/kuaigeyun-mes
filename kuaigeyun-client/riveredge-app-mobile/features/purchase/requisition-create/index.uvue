@@ -13,7 +13,7 @@
 		<sheet-picker v-if="departmentOptions.length > 1" title="申请部门" label="申请部门" :options="departmentSheetOptions" :selected-id="departmentId" :selection-text="departmentName" :searchable="false" :disabled="loading || submitting" @choose="chooseDepartment" />
 		<text v-if="departmentOptions.length <= 1 && departmentName != ''" class="label">申请部门：{{ departmentName }}</text>
 		<text class="section">申请明细</text>
-		<sheet-picker title="物料" :options="materialSheetOptions" :selected-id="materialId" :selection-text="chosenMaterial" :loading="materialLoading" :disabled="loading || submitting" :error="hint" @search="onMaterialSearch" @choose="chooseMaterial" />
+		<sheet-picker title="物料" :options="materialSheetOptions" :selected-id="materialId" :selection-text="chosenMaterial" :loading="materialLoading" :disabled="loading || submitting" :error="hint" @open="openMaterials" @search="onMaterialSearch" @choose="chooseMaterial" />
 		<text class="label">申请数量</text>
 		<input class="field" v-model="quantity" type="digit" :disabled="loading || submitting" placeholder="申请数量" />
 		<text class="label">建议单价</text>
@@ -21,7 +21,11 @@
 		<action-button label="加入明细" tone="secondary" :disabled="loading || submitting" @press="addLine" />
 		<view v-for="(line, index) in lines" :key="index" class="card">
 			<text class="title">{{ line.label }}</text>
-			<text class="sub">数量 {{ line.quantityText }} {{ line.unit }}</text>
+			<text class="sub">单位 {{ line.unit }}</text>
+			<text class="label">申请数量</text>
+			<input class="field" v-model="line.quantityText" type="digit" :disabled="loading || submitting" placeholder="申请数量" />
+			<text class="label">建议单价</text>
+			<input class="field" v-model="line.priceText" type="digit" :disabled="loading || submitting" placeholder="建议单价（可选）" />
 			<action-button label="删除" tone="secondary" :compact="true" :disabled="loading || submitting" @press="removeLine(index)" />
 		</view>
 		<text v-if="hint != ''" class="error">{{ hint }}</text>
@@ -43,18 +47,18 @@
 	import DateField from '../../../shared/ui/date-field.uvue'
 	import SheetPicker from '../../../shared/ui/sheet-picker.uvue'
 	import HomeLink from '../../../shared/ui/home-link.uvue'
-	import { errorText, fieldId, fieldText } from '../../../shared/api/fields.uts'
+	import { errorText, fieldId, fieldNumber, fieldText } from '../../../shared/api/fields.uts'
+	import { automaticMembershipDepartment, fetchMyMembershipDepartments, MembershipDepartment } from '../../../shared/api/membership.uts'
 	import { SheetOption, sheetOption } from '../../../shared/ui/sheet-option.uts'
 	import {
 		MaterialOption,
-		MembershipDepartment,
 		MATERIALS,
 		REQUISITIONS,
+		apiGet,
 		apiGetRows,
 		apiPost,
-		fetchMyMembershipDepartments,
+		apiPut,
 		isDateText,
-		joinParts,
 		mapMaterial,
 		materialLabel,
 		putText,
@@ -62,7 +66,6 @@
 		withQuery
 	} from '../http.uts'
 	import { advanceRequisitionSubmit } from '../audit.uts'
-	import { navigateToPage } from '../../../shared/ui/navigate.uts'
 
 	type DraftLine = {
 		materialId : number
@@ -74,8 +77,21 @@
 		unit : string
 		quantityText : string
 		priceText : string
+		requiredDate : string
+		supplierId : number
+		notes : string
+		demandComputationItemId : number
+		salesForecastItemId : number
+		workOrderId : number
+		workOrderCode : string
+		auxQuantityText : string
+		auxUnit : string
+		unitConversionRateText : string
+		attachments : any
 	}
 
+	const editId = ref(0)
+	const originalLoaded = ref(false)
 	const requisitionName = ref('')
 	const requisitionDate = ref('')
 	const requiredDate = ref('')
@@ -114,6 +130,14 @@
 	const savingSubmit = ref(false)
 	const submitting = computed((): boolean => savingDraft.value || savingSubmit.value)
 	let materialTicket = 0
+	let departmentLoaded = false
+	let originalLoading = false
+
+	function openMaterials() : void {
+		if (materialOptions.value.length == 0 && !materialLoading.value) {
+			searchMaterials()
+		}
+	}
 
 	function onMaterialSearch(keyword : string) : void {
 		materialKeyword.value = keyword
@@ -124,7 +148,6 @@
 		const mine = materialTicket + 1
 		materialTicket = mine
 		materialLoading.value = true
-		hint.value = ''
 		try {
 			let query = 'limit=50&isActive=true'
 			const keyword = materialKeyword.value.trim()
@@ -199,15 +222,24 @@
 			model: material.model,
 			unit: material.unit != '' ? material.unit : '件',
 			quantityText: qty,
-			priceText: price
+			priceText: price,
+			requiredDate: '',
+			supplierId: 0,
+			notes: '',
+			demandComputationItemId: 0,
+			salesForecastItemId: 0,
+			workOrderId: 0,
+			workOrderCode: '',
+			auxQuantityText: '',
+			auxUnit: '',
+			unitConversionRateText: '',
+			attachments: null
 		} as DraftLine)
 		materialId.value = 0
 		chosenMaterial.value = ''
 		quantity.value = ''
 		unitPrice.value = ''
 	}
-
-	let departmentLoaded = false
 
 	/** 任职部门带出：有主部门取主部门，仅一个任职取该任职，多个任职不默认第一项。 */
 	async function loadDepartments() : Promise<void> {
@@ -216,23 +248,15 @@
 		try {
 			const list = await fetchMyMembershipDepartments()
 			departmentOptions.value = list
-			let auto : MembershipDepartment | null = null
-			for (let i = 0; i < list.length; i++) {
-				if (list[i].isPrimary) {
-					auto = list[i]
-					break
+			if (departmentId.value <= 0) {
+				const auto = automaticMembershipDepartment(list)
+				if (auto != null) {
+					departmentId.value = (auto as MembershipDepartment).id
+					departmentName.value = (auto as MembershipDepartment).name
 				}
 			}
-			if (auto == null && list.length == 1) {
-				auto = list[0]
-			}
-			if (auto != null) {
-				const target = auto as MembershipDepartment
-				departmentId.value = target.id
-				departmentName.value = target.name
-			}
-		} catch (_err) {
-			// 任职读取失败不阻断建单，部门留空由用户后续在电脑端补
+		} catch (err) {
+			hint.value = errorText(err)
 		}
 	}
 
@@ -250,9 +274,104 @@
 		lines.value.splice(index, 1)
 	}
 
-	function buildBody() : UTSJSONObject | null {
+	function lineRequiredDate(row : UTSJSONObject, headerDate : string) : string {
+		const rowDate = fieldText(row, 'required_date')
+		return rowDate == headerDate ? '' : rowDate
+	}
+
+	async function loadOriginal() : Promise<void> {
+		if (editId.value <= 0 || originalLoaded.value || originalLoading) { return }
+		originalLoading = true
+		loading.value = true
+		hint.value = ''
+		try {
+			const body = await apiGet(REQUISITIONS + '/' + editId.value)
+			if (body == null) {
+				throw new Error('采购申请详情为空')
+			}
+			requisitionName.value = fieldText(body, 'requisition_name')
+			requisitionDate.value = fieldText(body, 'requisition_date')
+			requiredDate.value = fieldText(body, 'required_date')
+			notes.value = fieldText(body, 'notes')
+			departmentId.value = Math.floor(fieldNumber(body, 'department_id'))
+			departmentName.value = fieldText(body, 'department_name')
+			const rawItems = body.getArray('items')
+			const nextLines : DraftLine[] = []
+			if (rawItems != null) {
+				for (let i = 0; i < rawItems.length; i++) {
+					const item = rawItems[i]
+					if (!(item instanceof UTSJSONObject)) { continue }
+					const row = item as UTSJSONObject
+					const code = fieldText(row, 'material_code')
+					const name = fieldText(row, 'material_name')
+					const spec = fieldText(row, 'material_spec')
+					const model = fieldText(row, 'material_model')
+					const material = new MaterialOption()
+					material.id = Math.floor(fieldNumber(row, 'material_id'))
+					material.code = code
+					material.name = name
+					material.spec = spec
+					material.model = model
+					material.unit = fieldText(row, 'unit')
+					nextLines.push({
+						materialId: material.id,
+						label: materialLabel(material),
+						code: code,
+						name: name,
+						spec: spec,
+						model: model,
+						unit: fieldText(row, 'unit') != '' ? fieldText(row, 'unit') : '件',
+						quantityText: fieldText(row, 'quantity'),
+						priceText: fieldText(row, 'suggested_unit_price'),
+						requiredDate: lineRequiredDate(row, requiredDate.value),
+						supplierId: Math.floor(fieldNumber(row, 'supplier_id')),
+						notes: fieldText(row, 'notes'),
+						demandComputationItemId: Math.floor(fieldNumber(row, 'demand_computation_item_id')),
+						salesForecastItemId: Math.floor(fieldNumber(row, 'sales_forecast_item_id')),
+						workOrderId: Math.floor(fieldNumber(row, 'work_order_id')),
+						workOrderCode: fieldText(row, 'work_order_code'),
+						auxQuantityText: fieldText(row, 'aux_quantity'),
+						auxUnit: fieldText(row, 'aux_unit'),
+						unitConversionRateText: fieldText(row, 'unit_conversion_rate'),
+						attachments: row['attachments']
+					} as DraftLine)
+				}
+			}
+			lines.value = nextLines
+			originalLoaded.value = true
+		} catch (err) {
+			hint.value = errorText(err)
+		} finally {
+			originalLoading = false
+			loading.value = false
+			loadSettled.value = true
+		}
+	}
+
+	function validateLines() : boolean {
+		for (let i = 0; i < lines.value.length; i++) {
+			const line = lines.value[i]
+			const qty = parseFloat(line.quantityText.trim())
+			if (line.quantityText.trim() == '' || isNaN(qty) || qty <= 0) {
+				hint.value = '第 ' + (i + 1).toString() + ' 行申请数量要大于 0'
+				return false
+			}
+			const priceText = line.priceText.trim()
+			if (priceText != '' && (isNaN(parseFloat(priceText)) || parseFloat(priceText) < 0)) {
+				hint.value = '第 ' + (i + 1).toString() + ' 行建议单价不能是负数'
+				return false
+			}
+		}
+		return true
+	}
+
+	function buildBody(forEdit : boolean) : UTSJSONObject | null {
+		hint.value = ''
 		if (lines.value.length == 0) {
 			hint.value = '请至少加入一条明细'
+			return null
+		}
+		if (!validateLines()) {
 			return null
 		}
 		const requisitionDateText = requisitionDate.value.trim()
@@ -265,15 +384,25 @@
 			hint.value = '要求到货日期格式为 YYYY-MM-DD'
 			return null
 		}
+		const autoDepartment = automaticMembershipDepartment(departmentOptions.value)
+		if (departmentOptions.value.length > 1 && autoDepartment == null && departmentId.value <= 0) {
+			hint.value = '请选择申请部门'
+			return null
+		}
 		const body = new UTSJSONObject()
-		body.set('skipPostCreateLifecycle', true)
+		if (!forEdit) {
+			body.set('skipPostCreateLifecycle', true)
+		}
 		putText(body, 'requisition_name', requisitionName.value)
 		putText(body, 'requisition_date', requisitionDateText)
 		putText(body, 'required_date', requiredText)
-		putText(body, 'notes', notes.value)
+		body.set('notes', notes.value.trim())
 		if (departmentId.value > 0) {
 			body.set('department_id', departmentId.value)
-			putText(body, 'department_name', departmentName.value)
+			body.set('department_name', departmentName.value.trim())
+		} else {
+			body.set('department_id', null)
+			body.set('department_name', null)
 		}
 		const items : UTSJSONObject[] = []
 		for (let i = 0; i < lines.value.length; i++) {
@@ -285,9 +414,35 @@
 			putText(item, 'material_spec', line.spec)
 			putText(item, 'material_model', line.model)
 			item.set('unit', line.unit)
-			item.set('quantity', parseFloat(line.quantityText))
-			if (line.priceText != '') {
-				item.set('suggested_unit_price', parseFloat(line.priceText))
+			item.set('quantity', parseFloat(line.quantityText.trim()))
+			if (line.priceText.trim() != '') {
+				item.set('suggested_unit_price', parseFloat(line.priceText.trim()))
+			}
+			const lineDate = line.requiredDate != '' ? line.requiredDate : requiredText
+			putText(item, 'required_date', lineDate)
+			if (line.supplierId > 0) {
+				item.set('supplier_id', line.supplierId)
+			}
+			putText(item, 'notes', line.notes)
+			if (line.demandComputationItemId > 0) {
+				item.set('demand_computation_item_id', line.demandComputationItemId)
+			}
+			if (line.salesForecastItemId > 0) {
+				item.set('sales_forecast_item_id', line.salesForecastItemId)
+			}
+			if (line.workOrderId > 0) {
+				item.set('work_order_id', line.workOrderId)
+			}
+			putText(item, 'work_order_code', line.workOrderCode)
+			if (line.auxQuantityText.trim() != '') {
+				item.set('aux_quantity', parseFloat(line.auxQuantityText.trim()))
+			}
+			putText(item, 'aux_unit', line.auxUnit)
+			if (line.unitConversionRateText.trim() != '') {
+				item.set('unit_conversion_rate', parseFloat(line.unitConversionRateText.trim()))
+			}
+			if (line.attachments != null) {
+				item.set('attachments', line.attachments)
 			}
 			items.push(item)
 		}
@@ -295,15 +450,22 @@
 		return body
 	}
 
+	async function saveRequisition() : Promise<UTSJSONObject | null> {
+		const forEdit = editId.value > 0
+		const body = buildBody(forEdit)
+		if (body == null) { return null }
+		if (forEdit) {
+			return await apiPut(REQUISITIONS + '/' + editId.value, body)
+		}
+		return await apiPost(REQUISITIONS, body)
+	}
+
 	async function saveDraft() : Promise<void> {
 		if (loading.value || submitting.value) { return }
-		hint.value = ''
-		const body = buildBody()
-		if (body == null) { return }
 		savingDraft.value = true
 		try {
-			const created = await apiPost(REQUISITIONS, body)
-			const id = fieldId(created)
+			const saved = await saveRequisition()
+			const id = fieldId(saved)
 			uni.showToast({ title: '已保存草稿', icon: 'none' })
 			if (id > 0) {
 				uni.redirectTo({ url: '/features/purchase/requisition-detail/index?id=' + id })
@@ -319,17 +481,14 @@
 
 	async function saveAndSubmit() : Promise<void> {
 		if (loading.value || submitting.value) { return }
-		hint.value = ''
-		const body = buildBody()
-		if (body == null) { return }
 		savingSubmit.value = true
 		try {
-			const created = await apiPost(REQUISITIONS, body)
-			const id = fieldId(created)
+			const saved = await saveRequisition()
+			const id = fieldId(saved)
 			if (id <= 0) {
-				throw new Error('创建结果缺少单据编号')
+				throw new Error('保存结果缺少单据编号')
 			}
-			await advanceRequisitionSubmit(created)
+			await advanceRequisitionSubmit(saved)
 			uni.showToast({ title: '已提交审核', icon: 'none' })
 			uni.redirectTo({ url: '/features/purchase/requisition-detail/index?id=' + id })
 		} catch (err) {
@@ -339,8 +498,24 @@
 		}
 	}
 
+	function readQueryId(options : OnLoadOptions) : number {
+		const raw = options['id']
+		if (raw == null) { return 0 }
+		const parsed = Math.floor(parseFloat('' + raw))
+		return isNaN(parsed) ? 0 : parsed
+	}
+
+	onLoad((options : OnLoadOptions) => {
+		editId.value = readQueryId(options)
+		if (editId.value > 0) {
+			uni.setNavigationBarTitle({ title: '编辑采购申请' })
+		}
+	})
+
 	onShow(() => {
-		if (requisitionDate.value == '') {
+		if (editId.value > 0) {
+			loadOriginal()
+		} else if (requisitionDate.value == '') {
 			requisitionDate.value = todayDate()
 		}
 		loadSettled.value = true

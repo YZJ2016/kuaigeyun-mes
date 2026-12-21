@@ -47,6 +47,14 @@ import {
   formatCurrencyAmount,
 } from '../../../../../utils/format';
 import { useResourcePermissions } from '../../../../../hooks/useResourcePermissions';
+import {
+  LEGACY_PARTNER_STATEMENT_RESOURCE,
+  PARTNER_STATEMENT_KIND_RESOURCE,
+  lockedPartnerStatementKind,
+  mergeStatementPermissionGates,
+  partnerStatementListPath,
+  type PartnerStatementKind,
+} from '../../../utils/partnerStatementAccess';
 import { useDetailDrawerFeatures } from '../../../../../hooks/useDetailDrawerFeatures';
 import { isDetailTimeFieldHidden } from '../../../../kuaizhizao/constants/detailDrawerTimeFields';
 import { useKuaizhizaoPrintModal } from '../../../../kuaizhizao/hooks/useKuaizhizaoPrintModal';
@@ -84,7 +92,7 @@ import {
 import './partner-statement-scroll.less';
 
 const PS = 'app.kuaicaiwu.partnerStatement';
-const PARTNER_STATEMENT_RESOURCE = 'kuaicaiwu:partner-statement';
+const PARTNER_STATEMENT_RESOURCE = LEGACY_PARTNER_STATEMENT_RESOURCE;
 const PARTNER_STATEMENT_ENTITY = 'partner_statement';
 
 const money = (v: number | string | undefined) =>
@@ -135,7 +143,10 @@ function PartnerStatementHeaderControls({
 const PartnerStatementDetailPage: React.FC = () => {
   const { t } = useTranslation();
   const { message } = App.useApp();
-  const statementPerms = useResourcePermissions(PARTNER_STATEMENT_RESOURCE);
+  const legacyStatementPerms = useResourcePermissions(PARTNER_STATEMENT_RESOURCE);
+  const customerStatementPerms = useResourcePermissions(PARTNER_STATEMENT_KIND_RESOURCE.Customer);
+  const supplierStatementPerms = useResourcePermissions(PARTNER_STATEMENT_KIND_RESOURCE.Supplier);
+  const outsourceStatementPerms = useResourcePermissions(PARTNER_STATEMENT_KIND_RESOURCE.Outsource);
   const { openPrint, PrintModal } = useKuaizhizaoPrintModal();
   const { basicUpdatedAtEnabled, timeFieldHidden } = useDetailDrawerFeatures();
   const hideStatementTimeField = (fieldKey: string) =>
@@ -146,6 +157,23 @@ const PartnerStatementDetailPage: React.FC = () => {
   const navigate = useNavigate();
   const [loading, setLoading] = useState(true);
   const [data, setData] = useState<PartnerStatement | null>(null);
+  const statementPerms = useMemo(() => {
+    const kind = (String(data?.partner_type || lockedPartnerStatementKind(location.pathname) || 'Supplier').trim() || 'Supplier') as PartnerStatementKind;
+    const typeGates =
+      kind === 'Customer'
+        ? customerStatementPerms
+        : kind === 'Outsource'
+          ? outsourceStatementPerms
+          : supplierStatementPerms;
+    return mergeStatementPermissionGates(typeGates, legacyStatementPerms);
+  }, [
+    data?.partner_type,
+    location.pathname,
+    customerStatementPerms,
+    supplierStatementPerms,
+    outsourceStatementPerms,
+    legacyStatementPerms,
+  ]);
   const [localLines, setLocalLines] = useState<PartnerStatementLine[]>([]);
   const [localSummary, setLocalSummary] = useState<{
     opening_balance?: number;
@@ -389,6 +417,10 @@ const PartnerStatementDetailPage: React.FC = () => {
     if (pt === 'Outsource') return 'Outsource';
     return 'Supplier';
   }, [data?.partner_type]);
+  const statementBackPath = partnerStatementListPath(
+    (lockedPartnerStatementKind(location.pathname)
+      || (partnerKind as PartnerStatementKind)),
+  );
 
   const lineColumns = usePartnerStatementLineColumns({
     t,
@@ -563,7 +595,7 @@ const PartnerStatementDetailPage: React.FC = () => {
 
   const pageActions = data ? (
     <>
-      <Button onClick={() => navigate('/apps/kuaicaiwu/finance-management/partner-statements')}>{t('common.back')}</Button>
+      <Button onClick={() => navigate(statementBackPath)}>{t('common.back')}</Button>
       {businessAmountEditable ? (
         <Button loading={savingLines} disabled={!linesDirty} onClick={() => void handleSaveLines()}>
           {t(`${PS}.detail.saveLines`)}

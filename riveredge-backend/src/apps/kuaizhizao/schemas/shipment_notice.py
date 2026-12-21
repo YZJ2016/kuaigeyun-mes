@@ -19,6 +19,7 @@ from apps.kuaizhizao.schemas.document_line_dual_quantity import (
     DocumentLineDualQuantitySchemaMixin,
 )
 from apps.kuaizhizao.schemas.document_staff import DocumentStaffSchemaMixin
+from apps.kuaizhizao.schemas.document_lifecycle import DocumentLifecycleIntentMixin
 
 from apps.kuaizhizao.services.document_action_policy.types import ShipmentNoticeCapabilities
 
@@ -53,7 +54,7 @@ class ShipmentNoticeBase(DocumentStaffSchemaMixin, BaseSchema):
     review_status: str = Field("草稿", max_length=20, description="审核状态")
 
 
-class ShipmentNoticeCreate(ShipmentNoticeBase):
+class ShipmentNoticeCreate(DocumentLifecycleIntentMixin, ShipmentNoticeBase):
     """发货通知单创建schema"""
     items: Optional[List["ShipmentNoticeItemCreate"]] = Field(None, description="通知明细列表")
 

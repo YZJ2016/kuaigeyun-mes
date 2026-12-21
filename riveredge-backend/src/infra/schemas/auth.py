@@ -367,6 +367,10 @@ class CurrentUserResponse(BaseModel):
     )
     position: Optional[dict] = Field(None, description="职位信息（轻量）")
     roles: List[dict] = Field(default_factory=list, description="角色信息（轻量）")
+    requires_password_change: bool = Field(
+        default=False,
+        description="是否须先修改登录密码后再使用系统",
+    )
 
 
 class AccessCheckRequest(BaseModel):

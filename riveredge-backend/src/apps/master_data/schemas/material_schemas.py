@@ -48,6 +48,7 @@ class MaterialGroupBase(BaseModel):
     parent_id: Optional[int] = Field(None, alias="parentId", description="父分组ID（用于层级结构）")
     description: Optional[str] = Field(None, description="描述")
     is_active: bool = Field(True, alias="isActive", description="是否启用")
+    sync_enabled: bool = Field(True, alias="syncEnabled", description="是否同步到外部系统（关闭后本组及下级分组物料不再对外发送）")
     
     model_config = ConfigDict(
         populate_by_name=True,  # 允许同时使用字段名和别名
@@ -100,6 +101,7 @@ class MaterialGroupUpdate(BaseModel):
     parent_id: Optional[int] = Field(None, alias="parentId", description="父分组ID")
     description: Optional[str] = Field(None, description="描述")
     is_active: Optional[bool] = Field(None, alias="isActive", description="是否启用")
+    sync_enabled: Optional[bool] = Field(None, alias="syncEnabled", description="是否同步到外部系统；关闭后本组及下级分组物料不再对外发送")
     process_route_id: Optional[int] = Field(
         None,
         alias="processRouteId",
@@ -184,6 +186,7 @@ class MaterialBase(BaseModel):
     brand: Optional[str] = Field(None, max_length=100, description="品牌")
     model: Optional[str] = Field(None, max_length=100, description="型号")
     texture: Optional[str] = Field(None, max_length=100, description="材质（如：钢、塑料、铝合金等）")
+    texture_ref_id: Optional[int] = Field(None, alias="textureId", description="材质档案ID（选择后 texture 为档案显示名快照）")
     images: Optional[List[str]] = Field(None, description="物料附件文件 UUID 列表（图片、PDF、DWG 等）")
     weight: Optional[Decimal] = Field(None, ge=0, description="重量 (kg)")
     volume: Optional[Decimal] = Field(None, ge=0, description="体积 (m³)")
@@ -339,6 +342,7 @@ class MaterialUpdate(BaseModel):
     brand: Optional[str] = Field(None, max_length=100, description="品牌")
     model: Optional[str] = Field(None, max_length=100, description="型号")
     texture: Optional[str] = Field(None, max_length=100, description="材质")
+    texture_ref_id: Optional[int] = Field(None, alias="textureId", description="材质档案ID；传 null 清除引用")
     images: Optional[List[str]] = Field(None, description="物料附件文件 UUID 列表（图片、PDF、DWG 等）")
     weight: Optional[Decimal] = Field(None, ge=0, description="重量 (kg)")
     volume: Optional[Decimal] = Field(None, ge=0, description="体积 (m³)")

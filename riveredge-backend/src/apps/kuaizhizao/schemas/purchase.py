@@ -519,6 +519,7 @@ class PurchaseOrderListParams(BaseModel):
     column_filters: Optional[str] = None
     pending_my_review: Optional[bool] = None
     lifecycle_stage: Optional[str] = None
+    lifecycle_stage_in: Optional[str] = None
     skip: int = 0
     limit: int = 20
 

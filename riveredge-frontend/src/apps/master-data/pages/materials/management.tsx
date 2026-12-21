@@ -66,6 +66,7 @@ import {
   SettingOutlined,
   QuestionCircleOutlined,
   SafetyCertificateOutlined,
+  MoreOutlined,
 } from '@ant-design/icons'
 import {
   ActionType,
@@ -642,6 +643,11 @@ function buildMaterialEditFormValues(material: Material): Record<string, unknown
     brand: material.brand,
     model: material.model,
     texture: material.texture ?? (material as any).texture,
+    textureId:
+      material.textureRefId
+      ?? (material as any).texture_ref_id
+      ?? (material as any).textureId
+      ?? null,
     weight: Number(material.weight ?? (material as any).weight ?? 0) || undefined,
     volume: Number(material.volume ?? (material as any).volume ?? 0) || undefined,
     barcode: material.barcode ?? (material as any).barcode,
@@ -4643,6 +4649,210 @@ const MaterialsManagementPage: React.FC = () => {
         },
       },
       {
+        title: t('common.remark'),
+        dataIndex: 'description',
+        hideInSearch: true,
+        ellipsis: true,
+        // @ts-expect-error UniTable defaultShow：列设置可再打开
+        defaultShow: false,
+        render: (_, record) => record.description || '-',
+      },
+      {
+        title: t('app.master-data.materials.texture'),
+        dataIndex: 'texture',
+        hideInSearch: true,
+        ellipsis: true,
+        // @ts-expect-error UniTable defaultShow：列设置可再打开
+        defaultShow: false,
+        render: (_, record) => record.texture || '-',
+      },
+      {
+        title: t('app.master-data.materialForm.barcode'),
+        dataIndex: 'barcode',
+        hideInSearch: true,
+        ellipsis: true,
+        // @ts-expect-error UniTable defaultShow：列设置可再打开
+        defaultShow: false,
+        render: (_, record) => record.barcode ?? (record as any).barcode ?? '-',
+      },
+      {
+        title: t('app.master-data.materialForm.inventoryUnit'),
+        dataIndex: 'inventoryUnit',
+        hideInSearch: true,
+        // @ts-expect-error UniTable defaultShow：列设置可再打开
+        defaultShow: false,
+        render: (_, record) => {
+          const unit = record.inventoryUnit ?? (record as any).inventory_unit ?? record.baseUnit
+          const option = baseUnitOptions.find((opt) => opt.value === unit)
+          return option ? option.label : unit || '-'
+        },
+      },
+      {
+        title: t('app.master-data.materialForm.inventoryCategory.label'),
+        dataIndex: 'inventoryCategory',
+        hideInSearch: true,
+        ellipsis: true,
+        // @ts-expect-error UniTable defaultShow：列设置可再打开
+        defaultShow: false,
+        render: (_, record) =>
+          record.inventoryCategory ?? (record as any).inventory_category ?? '-',
+      },
+      {
+        title: t('app.master-data.materialForm.serialManaged'),
+        dataIndex: 'serialManaged',
+        hideInSearch: true,
+        // @ts-expect-error UniTable defaultShow：列设置可再打开
+        defaultShow: false,
+        render: (_, record) =>
+          renderMasterYesNoTag(
+            t,
+            record.serialManaged ?? (record as { serial_managed?: boolean }).serial_managed,
+            'common.yes',
+            'common.no',
+          ),
+      },
+      {
+        title: t('app.master-data.materialForm.shelfLifeDays'),
+        dataIndex: 'shelfLifeDays',
+        hideInSearch: true,
+        // @ts-expect-error UniTable defaultShow：列设置可再打开
+        defaultShow: false,
+        render: (_, record) => {
+          const managed = record.shelfLifeManaged ?? (record as any).shelf_life_managed
+          const days = record.shelfLifeDays ?? (record as any).shelf_life_days
+          if (!managed || days == null) return '-'
+          return String(days)
+        },
+      },
+      {
+        title: t('app.master-data.materialForm.isGiftable'),
+        dataIndex: 'isGiftable',
+        hideInSearch: true,
+        // @ts-expect-error UniTable defaultShow：列设置可再打开
+        defaultShow: false,
+        render: (_, record) =>
+          renderMasterYesNoTag(
+            t,
+            record.isGiftable ?? (record as any).is_giftable ?? false,
+            'common.yes',
+            'common.no',
+          ),
+      },
+      {
+        title: t('app.master-data.materialForm.weight'),
+        dataIndex: 'weight',
+        hideInSearch: true,
+        // @ts-expect-error UniTable defaultShow：列设置可再打开
+        defaultShow: false,
+        render: (_, record) => {
+          const v = record.weight ?? (record as any).weight
+          return v != null && Number(v) !== 0 ? String(v) : '-'
+        },
+      },
+      {
+        title: t('app.master-data.materialForm.volume'),
+        dataIndex: 'volume',
+        hideInSearch: true,
+        // @ts-expect-error UniTable defaultShow：列设置可再打开
+        defaultShow: false,
+        render: (_, record) => {
+          const v = record.volume ?? (record as any).volume
+          return v != null && Number(v) !== 0 ? String(v) : '-'
+        },
+      },
+      {
+        title: t('app.master-data.materialForm.referenceCost'),
+        dataIndex: 'referenceCost',
+        hideInSearch: true,
+        // @ts-expect-error UniTable defaultShow：列设置可再打开
+        defaultShow: false,
+        render: (_, record) => {
+          const v = record.referenceCost ?? (record as any).reference_cost
+          return v != null && v !== '' ? String(v) : '-'
+        },
+      },
+      {
+        title: t('app.master-data.materialForm.countryOfOrigin'),
+        dataIndex: 'countryOfOrigin',
+        hideInSearch: true,
+        ellipsis: true,
+        // @ts-expect-error UniTable defaultShow：列设置可再打开
+        defaultShow: false,
+        render: (_, record) =>
+          record.countryOfOrigin ?? (record as any).country_of_origin ?? '-',
+      },
+      {
+        title: t('app.master-data.materialForm.customsCode'),
+        dataIndex: 'customsCode',
+        hideInSearch: true,
+        ellipsis: true,
+        // @ts-expect-error UniTable defaultShow：列设置可再打开
+        defaultShow: false,
+        render: (_, record) => record.customsCode ?? (record as any).customs_code ?? '-',
+      },
+      {
+        title: t('app.master-data.materials.processRoute'),
+        dataIndex: 'processRouteName',
+        hideInSearch: true,
+        ellipsis: true,
+        // @ts-expect-error UniTable defaultShow：列设置可再打开
+        defaultShow: false,
+        render: (_, record) => getMaterialProcessRouteName(record),
+      },
+      {
+        title: t('app.master-data.materialForm.inspectionMode'),
+        dataIndex: 'inspectionMode',
+        hideInSearch: true,
+        // @ts-expect-error UniTable defaultShow：列设置可再打开
+        defaultShow: false,
+        render: (_, record) => {
+          const mode = record.inspectionMode ?? (record as any).inspection_mode ?? 'none'
+          if (mode === 'simple') return t('app.master-data.materialForm.inspectionModeSimple')
+          if (mode === 'plan') return t('app.master-data.materialForm.inspectionModePlan')
+          return t('app.master-data.materialForm.inspectionModeNone')
+        },
+      },
+      {
+        title: t('field.operation.overReportMode'),
+        dataIndex: 'overReportMode',
+        hideInSearch: true,
+        // @ts-expect-error UniTable defaultShow：列设置可再打开
+        defaultShow: false,
+        render: (_, record) => {
+          const mode = record.overReportMode ?? (record as any).over_report_mode ?? 'none'
+          const value = record.overReportValue ?? (record as any).over_report_value
+          if (mode === 'fixed') {
+            return `${t('field.operation.overReportModeFixed')}${value != null ? ` ${value}` : ''}`
+          }
+          if (mode === 'percent') {
+            return `${t('field.operation.overReportModePercent')}${value != null ? ` ${value}` : ''}`
+          }
+          return t('field.operation.overReportModeNone')
+        },
+      },
+      {
+        title: t('common.createdBy'),
+        dataIndex: 'createdByName',
+        hideInSearch: true,
+        ellipsis: true,
+        // @ts-expect-error UniTable defaultShow：列设置可再打开
+        defaultShow: false,
+        render: (_, record) =>
+          record.createdByName
+          ?? (record as any).created_by_name
+          ?? (record as any).creator_name
+          ?? '-',
+      },
+      {
+        title: t('common.createdAt'),
+        dataIndex: 'createdAt',
+        hideInSearch: true,
+        // @ts-expect-error UniTable defaultShow：列设置可再打开
+        defaultShow: false,
+        render: (_, record) =>
+          formatMasterDateTimeCell(record.createdAt ?? (record as any).created_at),
+      },
+      {
         title: t('common.createdAt'),
         dataIndex: 'created_at_range',
         valueType: 'dateRange',
@@ -4875,11 +5085,31 @@ const MaterialsManagementPage: React.FC = () => {
             loadingTip: t('app.master-data.materials.loadingGroups'),
             titleRender: (node) => {
               const searchLabel = (node as DataNode & { searchLabel?: string }).searchLabel
-              if (!searchLabel) return node.title
+              const key = String(node.key)
+              const canOpenMenu = key !== 'all' && key !== 'no-group'
+              const label = searchLabel || (typeof node.title === 'string' ? node.title : '')
               return (
-                <Tooltip title={searchLabel} mouseEnterDelay={0.4}>
-                  <span className="material-group-tree-title-text">{searchLabel}</span>
-                </Tooltip>
+                <span className="material-group-tree-title-row">
+                  <Tooltip title={label} mouseEnterDelay={0.4}>
+                    <span className="material-group-tree-title-text">{label || node.title}</span>
+                  </Tooltip>
+                  {canOpenMenu ? (
+                    <Button
+                      type="text"
+                      size="small"
+                      className="material-group-tree-more"
+                      icon={<MoreOutlined />}
+                      aria-label={t('common.more')}
+                      onClick={(event) => {
+                        event.preventDefault()
+                        event.stopPropagation()
+                        const groupId = parseInt(key, 10)
+                        const group = materialGroups.find((g) => g.id === groupId)
+                        handleGroupContextMenu(event, group || null)
+                      }}
+                    />
+                  ) : null}
+                </span>
               )
             },
             onRightClick: info => {
@@ -6050,12 +6280,14 @@ const MaterialsManagementPage: React.FC = () => {
             border: `1px solid ${token.colorBorderSecondary}`,
             borderRadius: token.borderRadiusLG,
             boxShadow: token.boxShadowSecondary,
-            overflow: 'hidden',
+            overflow: 'visible',
+            maxWidth: 280,
           }}
           onClick={() => setContextMenuVisible(false)}
         >
           <Menu
             items={materialGroupContextMenuItems}
+            style={{ maxWidth: 280 }}
             onClick={({ key }) => {
               switch (key) {
                 case 'edit':

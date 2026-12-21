@@ -23,6 +23,12 @@ _UNIT_CATALOG_PATH_RE = re.compile(
     re.IGNORECASE,
 )
 
+# 材质目录只读（物料编辑材质下拉）
+_TEXTURE_CATALOG_PATH_RE = re.compile(
+    r"/materials/textures(?:/|$)",
+    re.IGNORECASE,
+)
+
 # 物料主档列表检索（单据行选料 / 移动端关键字查询，不含子资源）
 _MATERIAL_LIST_SEARCH_RE = re.compile(r"/materials/?(?:\?|$)", re.IGNORECASE)
 
@@ -62,6 +68,17 @@ AFFILIATE_READ_ENTRIES: tuple[AffiliateReadEntry, ...] = (
             build_permission_code(_MASTER_DATA_APP, "material", "read"),
         ),
         reason="物料表单单位下拉与单位目录只读",
+    ),
+    AffiliateReadEntry(
+        id="master_data_texture_catalog_read",
+        app_code=_MASTER_DATA_APP,
+        method="GET",
+        path_pattern=_TEXTURE_CATALOG_PATH_RE,
+        permission_codes=(
+            build_permission_code(_MASTER_DATA_APP, "material-texture", "read"),
+            build_permission_code(_MASTER_DATA_APP, "material", "read"),
+        ),
+        reason="物料表单材质下拉与材质目录只读",
     ),
     AffiliateReadEntry(
         id="master_data_material_list_document_line_pick",

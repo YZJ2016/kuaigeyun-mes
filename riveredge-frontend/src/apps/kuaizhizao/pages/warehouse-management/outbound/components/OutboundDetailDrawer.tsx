@@ -229,16 +229,18 @@ export const OutboundDetailDrawer: React.FC<OutboundDetailDrawerProps> = ({
         {
           title:
             effective.outbound_type === 'production_picking'
-              ? t('app.kuaizhizao.warehouseOutbound.field.picker')
+              ? t('app.kuaizhizao.warehouseOutbound.field.requester')
               : t('app.kuaizhizao.warehouseOutbound.col.operatorPerson'),
           dataIndex: 'operator_name',
-          render: (_, record) => resolveOutboundHubOperator(record) || '-',
+          render: (_, record) =>
+            effective.outbound_type === 'production_picking'
+              ? String(record.picker_name ?? '').trim() || '-'
+              : resolveOutboundHubOperator(record) || '-',
         },
         ...(effective.outbound_type === 'production_picking'
           ? [
               {
-                // 领用部门（id + 名称快照）：退料单的经办部门从这里带
-                title: t('field.document.department'),
+                title: t('app.kuaizhizao.warehouseOutbound.field.pickDepartment'),
                 dataIndex: 'pick_department_name' as const,
                 render: (_: unknown, record: OutboundDetailRecord) =>
                   String(record.pick_department_name ?? '').trim() || '—',

@@ -14,6 +14,9 @@ export interface MaterialGroup {
   parentId?: number;
   description?: string;
   isActive: boolean;
+  /** 是否同步到外部系统（关闭后本组及下级分组物料不再对外发送） */
+  syncEnabled?: boolean;
+  sync_enabled?: boolean;
   processRouteId?: number;
   processRouteName?: string;
   process_route_id?: number;
@@ -58,6 +61,7 @@ export interface MaterialGroupCreate {
   parentId?: number;
   description?: string;
   isActive?: boolean;
+  syncEnabled?: boolean;
   processRouteId?: number | null;
   inspectionStages?: Record<string, { mode?: string; planId?: number | null }>;
 }
@@ -69,6 +73,7 @@ export interface MaterialGroupUpdate {
   parentId?: number;
   description?: string;
   isActive?: boolean;
+  syncEnabled?: boolean;
   processRouteId?: number | null;
   inspectionStages?: Record<string, { mode?: string; planId?: number | null }>;
 }
@@ -145,6 +150,10 @@ export interface Material {
   brand?: string;
   model?: string;
   texture?: string;
+  /** 材质档案引用ID（texture 为显示名快照） */
+  textureRefId?: number | null;
+  texture_ref_id?: number | null;
+  textureId?: number | null;
   inventoryCategory?: string;
   inventory_category?: string;
   weight?: number;
@@ -316,6 +325,8 @@ export interface MaterialCreate {
   brand?: string;
   model?: string;
   texture?: string;
+  /** 材质档案ID；选择后 texture 由后端写为档案显示名 */
+  textureId?: number | null;
   inventoryCategory?: string;
   extField1?: string;
   extField2?: string;
@@ -356,6 +367,8 @@ export interface MaterialUpdate {
   brand?: string;
   model?: string;
   texture?: string;
+  /** 材质档案ID；选择后 texture 由后端写为档案显示名 */
+  textureId?: number | null;
   inventoryCategory?: string;
   extField1?: string;
   extField2?: string;

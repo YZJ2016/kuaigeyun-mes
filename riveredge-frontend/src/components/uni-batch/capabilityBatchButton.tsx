@@ -248,6 +248,8 @@ export type UniCapabilityBatchButtonProps<T extends { id?: number }> = Omit<
   resolveId?: (key: React.Key, record: T | undefined) => number | null;
   /** 仅允许选中一条（如打印） */
   singleOnly?: boolean;
+  /** 无勾选时仍可点，并把空 id 列表交给 onRunSelected（批量打印当前筛选） */
+  allowEmptyRun?: boolean;
   i18nPrefix?: string;
   /** 仅图标；未传时跟随 UniTable 右侧数据能力簇的宽窄切换 */
   iconOnly?: boolean;
@@ -269,6 +271,7 @@ export function UniCapabilityBatchButton<T extends { id?: number }>({
   onSuccess,
   resolveId,
   singleOnly = false,
+  allowEmptyRun = false,
   i18nPrefix,
   requireConfirm = false,
   disabled: disabledProp,
@@ -285,12 +288,13 @@ export function UniCapabilityBatchButton<T extends { id?: number }>({
 
   const toolbarEnabled = useMemo(() => {
     if (singleOnly && count !== 1) return false;
+    if (allowEmptyRun && count === 0) return Boolean(permAllowed);
     const fn =
       batchAllowed ??
       ((recs: T[], perm: boolean) =>
         defaultAuditBatchAllowed(recs, perm, capabilityKey, (r) => r));
     return fn(selectedRecords, permAllowed);
-  }, [batchAllowed, capabilityKey, count, permAllowed, selectedRecords, singleOnly]);
+  }, [allowEmptyRun, batchAllowed, capabilityKey, count, permAllowed, selectedRecords, singleOnly]);
 
   const disabled = disabledProp ?? !toolbarEnabled;
 
@@ -318,6 +322,11 @@ export function UniCapabilityBatchButton<T extends { id?: number }>({
   const handleAction = useCallback(
     async (keys: React.Key[]) => {
       if (onRunSelected) {
+        if (allowEmptyRun && keys.length === 0) {
+          await onRunSelected([]);
+          onSuccess?.();
+          return;
+        }
         const eligibleIds = collectEligibleIds(keys);
         if (eligibleIds.length === 0) {
           message.warning(notAllowedMessage ?? t(`${capabilityI18nPrefix}.notAllowed`));
@@ -354,6 +363,7 @@ export function UniCapabilityBatchButton<T extends { id?: number }>({
       }
     },
     [
+      allowEmptyRun,
       capabilityI18nPrefix,
       capabilityKey,
       collectEligibleIds,

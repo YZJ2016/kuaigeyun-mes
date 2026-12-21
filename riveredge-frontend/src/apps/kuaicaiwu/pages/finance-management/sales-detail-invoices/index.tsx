@@ -58,6 +58,7 @@ import {
 } from '../../../utils/financeListCore';
 import { formDateRangeFormItemProps } from '../../../../../utils/formDate';
 import { alignProColumns, SALES_DOC_LIST_FIELD_RANK } from '../../../../kuaizhizao/pages/sales-management/shared/documentFieldAlignment';
+import { formatCurrency } from '../../../utils/financeUiLabels';
 import { UniTableStackedPrimaryCell } from '../../../../../components/uni-table/stackedPrimaryColumn';
 import { renderFinanceTypeMarker } from '../../../utils/financeListPresentation';
 import { useResourcePermissions } from '../../../../../hooks/useResourcePermissions';
@@ -68,7 +69,7 @@ import { makeFinanceCustomerSelectRequest } from '../shared/financePartnerRefere
 const P = 'app.kuaicaiwu.salesInvoice';
 const PAGE = 'app.kuaicaiwu.salesDetailInvoice';
 const DETAIL_LIST_BASE = '/apps/kuaicaiwu/finance-management/sales-detail-invoices';
-const SALES_DETAIL_INVOICE_LIST_PERSISTENCE_ID = 'apps.kuaicaiwu.pages.finance-management.sales-detail-invoices.list-v1';
+const SALES_DETAIL_INVOICE_LIST_PERSISTENCE_ID = 'apps.kuaicaiwu.pages.finance-management.sales-detail-invoices.list-v2-currency';
 const SALES_INVOICE_RESOURCE = 'kuaicaiwu:sales-invoice';
 
 function resolveApiErrorMessage(error: unknown, fallback: string): string {
@@ -173,7 +174,7 @@ const SalesDetailInvoicesPage: React.FC = () => {
   const handleBatchDelete = async (keys: React.Key[]) => {
     try {
       for (const id of keys) {
-        await apiRequest(`/apps/kuaizhizao/sales-invoices/${id}`, { method: 'DELETE' });
+        await apiRequest(`/apps/kuaicaiwu/sales-invoices/${id}`, { method: 'DELETE' });
       }
       messageApi.success(t(`${P}.batchDeleteSuccess`, { count: keys.length }));
       setSelectedRowKeys([]);
@@ -337,7 +338,7 @@ const SalesDetailInvoicesPage: React.FC = () => {
     if (!editingRecord) return false;
     setEditSubmitting(true);
     try {
-      await apiRequest(`/apps/kuaizhizao/sales-invoices/${editingRecord.id}`, {
+      await apiRequest(`/apps/kuaicaiwu/sales-invoices/${editingRecord.id}`, {
         method: 'PUT',
         data: payload,
       });
@@ -446,6 +447,18 @@ const SalesDetailInvoicesPage: React.FC = () => {
         formItemProps: formDateRangeFormItemProps,
       },
       {
+        title: t('app.kuaizhizao.warehouseInbound.field.currency'),
+        dataIndex: 'currency',
+        key: 'invoice_currency',
+        width: 88,
+        minWidth: 88,
+        uniTableKeepWidth: true,
+        resizable: false,
+        hideInSearch: true,
+        sorter: true,
+        render: (_, r) => formatCurrency(r.currency, t),
+      },
+      {
         title: t(`${P}.col.taxRate`),
         dataIndex: 'tax_rate',
         width: 88,
@@ -455,6 +468,24 @@ const SalesDetailInvoicesPage: React.FC = () => {
         hideInSearch: true,
         sorter: true,
         render: (_, r) => `${r.tax_rate}%`,
+      },
+      {
+        title: t('app.kuaicaiwu.invoice.col.totalAmount'),
+        key: 'invoice_total_amount',
+        dataIndex: 'total_amount',
+        valueType: 'money',
+        align: 'right',
+        width: 130,
+        minWidth: 130,
+        uniTableKeepWidth: true,
+        resizable: false,
+        hideInSearch: true,
+        sorter: true,
+        render: (_, record) => (
+          <span style={{ fontWeight: 'bold', color: '#1677ff' }}>
+            {formatCurrencyAmount(record.total_amount)}
+          </span>
+        ),
       },
       {
         title: t(`${P}.col.exclTax`),
@@ -479,23 +510,6 @@ const SalesDetailInvoicesPage: React.FC = () => {
         resizable: false,
         hideInSearch: true,
         sorter: true,
-      },
-      {
-        title: t('app.kuaicaiwu.invoice.col.totalAmount'),
-        dataIndex: 'total_amount',
-        valueType: 'money',
-        align: 'right',
-        width: 130,
-        minWidth: 130,
-        uniTableKeepWidth: true,
-        resizable: false,
-        hideInSearch: true,
-        sorter: true,
-        render: (_, record) => (
-          <span style={{ fontWeight: 'bold', color: '#1677ff' }}>
-            {formatCurrencyAmount(record.total_amount)}
-          </span>
-        ),
       },
       {
         title: t(`${P}.col.linkedReceivable`),
@@ -594,7 +608,7 @@ const SalesDetailInvoicesPage: React.FC = () => {
   );
 
   const listColumns = useMemo(
-    () => alignProColumns(columns, SALES_DOC_LIST_FIELD_RANK),
+    () => alignProColumns(columns, { ...SALES_DOC_LIST_FIELD_RANK, invoice_total_amount: 33.45 }),
     [columns],
   );
 

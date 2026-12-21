@@ -25,7 +25,15 @@ import { useCurrentUser } from '../../../../../hooks/useCurrentUser';
 import {
   UniTableStackedPrimaryCell,
 } from '../../../../../components/uni-table/stackedPrimaryColumn';
-import { UNI_TABLE_MARKER_BADGE_COLUMN_DEFAULTS } from '../../../../../utils/uniTableLayoutColumns';
+import { UNI_TABLE_TYPE_COLUMN_DEFAULTS } from '../../../../../utils/uniTableLayoutColumns';
+import {
+  pickProTableFilterValues,
+  withColumnHeaderFilters,
+} from '../../../../../utils/proTableColumnFilters';
+import {
+  capDocumentBatchPrintRows,
+  groupPrintIdsByDocumentType,
+} from '../../../utils/documentBatchPrint';
 import {
   DOCUMENT_LINE_MATERIALS_COLUMN_WIDTH_FLAGS,
   renderDocumentLineMaterialsPreview,
@@ -1035,6 +1043,8 @@ const OutboundPage: React.FC<OutboundHubPageProps> = ({
   };
 
   const listRowsRef = useRef<Map<string, OutboundOrder>>(new Map());
+  const lastListSearchRef = useRef<Record<string, unknown>>({});
+  const lastLifecycleStatusRef = useRef<string[] | undefined>(undefined);
   /** 列表数据写入 ref 后递增，驱动选中行解析重算（避免仅改 ref 时打印按钮不刷新） */
   const [listRowsVersion, setListRowsVersion] = useState(0);
   const [selectedRowKeys, setSelectedRowKeys] = useState<React.Key[]>([]);
@@ -1874,20 +1884,85 @@ const OutboundPage: React.FC<OutboundHubPageProps> = ({
     t,
   ]);
 
-  const canToolbarPrint = useMemo(() => {
-    if (!outboundPerms.canPrint || selectedRowKeys.length !== 1) return false;
-    const row = selectedOutboundForBatch[0];
-    if (row) return isOutboundPrintable(row);
-    // listRowsRef 偶发未命中时，仍按复合 rowKey 判断类型是否可打印
-    const parsed = parseOutboundRowKey(selectedRowKeys[0]);
-    return !!parsed && !!outboundTypeToPrintDocumentType(parsed.type as OutboundOrder['outbound_type']);
-  }, [
-    outboundPerms.canPrint,
-    selectedRowKeys,
-    selectedOutboundForBatch,
-    isOutboundPrintable,
-    parseOutboundRowKey,
-  ]);
+  const canToolbarPrint = outboundPerms.canPrint;
+
+  const handleToolbarPrint = async (keys: React.Key[]) => {
+    const loadFilteredRows = async () => {
+      const typeFilter = outboundTypeFilterRef.current;
+      const searchFormValues = lastListSearchRef.current;
+      const listParams = resolveOutboundHubListParams(
+        {
+          ...(searchFormValues as Record<string, unknown>),
+          outbound_type: typeFilter === 'all' ? undefined : typeFilter,
+          ...(lastLifecycleStatusRef.current?.length === 1
+            ? { status: lastLifecycleStatusRef.current[0] }
+            : {}),
+          hub_scoped_outbound_types: hubScopedOutboundTypes?.length
+            ? [...hubScopedOutboundTypes]
+            : undefined,
+        },
+        undefined,
+      );
+      return fetchAllPaged(async (current, pageSize) => {
+        const result = await fetchOutboundHubList(
+          { current, pageSize, ...listParams },
+          {
+            enrichProductionPickingRecordsWithCustomFields,
+            enrichSalesDeliveryRecordsWithCustomFields,
+          },
+          currentUser,
+        );
+        const filtered = filterOutboundHubRowsByDeepLink(result.data, outboundDeepLinkRef.current);
+        return {
+          data: filtered,
+          total: outboundDeepLinkRef.current ? filtered.length : result.total,
+        };
+      });
+    };
+    let candidates: OutboundOrder[] = [];
+    if (keys.length > 0) {
+      const fromPage = keys
+        .map((key) => resolveOutboundRowByKey(key))
+        .filter((row): row is OutboundOrder => row != null);
+      if (fromPage.length === keys.length) {
+        candidates = fromPage;
+      } else {
+        const allRows = await loadFilteredRows();
+        const keySet = new Set(keys.map((key) => String(key)));
+        candidates = allRows.filter((row) => keySet.has(outboundRowKey(row)));
+      }
+    } else {
+      candidates = await loadFilteredRows();
+    }
+    const printable = candidates.filter((row) => isOutboundPrintable(row));
+    if (printable.length < candidates.length) {
+      messageApi.warning(t('app.kuaizhizao.warehouseOutbound.msg.printNotSupported'));
+    }
+    const capped = capDocumentBatchPrintRows(printable);
+    if (!capped.rows.length) {
+      messageApi.warning(t('common.noData'));
+      return;
+    }
+    if (capped.truncated) {
+      messageApi.warning(t('app.kuaizhizao.documentBatchPrint.truncated', { max: 100 }));
+    }
+    const sessions = groupPrintIdsByDocumentType(
+      capped.rows,
+      (row) => outboundTypeToPrintDocumentType(row.outbound_type),
+      (row) => Number(row.id),
+    );
+    if (!sessions.length) {
+      messageApi.warning(t('app.kuaizhizao.warehouseOutbound.msg.printNotSupported'));
+      return;
+    }
+    for (const session of sessions) {
+      openPrint({
+        documentType: session.documentType,
+        documentId: session.documentIds[0],
+        documentIds: session.documentIds,
+      });
+    }
+  };
 
   const executeDelete = async (record: OutboundOrder) => {
     try {
@@ -2067,15 +2142,33 @@ const OutboundPage: React.FC<OutboundHubPageProps> = ({
       hideInTable: true,
       sorter: true,
     },
-    {
-      title: t('app.kuaizhizao.warehouseOutbound.col.outboundType'),
-      dataIndex: 'outbound_type',
-      ...UNI_TABLE_MARKER_BADGE_COLUMN_DEFAULTS,
-      sorter: true,
-      hideInSearch: true,
-      valueEnum: outboundIssueTypeMarkerValueEnum(t),
-      render: (_, record) => renderOutboundIssueTypeMarkerTag(t, record.outbound_type),
-    },
+    hideOutboundTypeFilter
+      ? {
+          title: t('app.kuaizhizao.warehouseOutbound.col.outboundType'),
+          dataIndex: 'outbound_type',
+          ...UNI_TABLE_TYPE_COLUMN_DEFAULTS,
+          sorter: true,
+          hideInSearch: true,
+          valueEnum: outboundIssueTypeMarkerValueEnum(t),
+          render: (_, record) => renderOutboundIssueTypeMarkerTag(t, record.outbound_type),
+        }
+      : withColumnHeaderFilters(
+          {
+            title: t('app.kuaizhizao.warehouseOutbound.col.outboundType'),
+            dataIndex: 'outbound_type',
+            ...UNI_TABLE_TYPE_COLUMN_DEFAULTS,
+            sorter: true,
+            hideInSearch: true,
+            valueEnum: outboundIssueTypeMarkerValueEnum(t),
+            render: (_, record) => renderOutboundIssueTypeMarkerTag(t, record.outbound_type),
+          },
+          Object.fromEntries(
+            outboundIssueTypeSegmentOptions(t, hubScopedOutboundTypes)
+              .filter((item) => item.value !== 'all')
+              .map((item) => [item.value, { text: item.label }]),
+          ),
+          { filteredValue: outboundTypeFilter === 'all' ? null : [outboundTypeFilter] },
+        ),
     {
       title: t('common.status'),
       dataIndex: 'status',
@@ -2224,28 +2317,69 @@ const OutboundPage: React.FC<OutboundHubPageProps> = ({
       sorter: true,
       render: (_, record) => resolveOutboundHubOperator(record) || '-',
     },
-    ...buildDocumentAuditColumns<Record<string, unknown>>(t),
-    ...(showOutboundAuditColumn ? [outboundAuditColumn] : []),
     {
-      title: t('app.kuaizhizao.warehouseOutbound.col.lifecycle'),
-      dataIndex: 'lifecycle_stage',
-      fixed: 'right',
+      title: t('app.kuaizhizao.otherOutbound.field.picker'),
+      dataIndex: 'picker_name',
+      width: 100,
+      minWidth: 100,
+      uniTableKeepWidth: true,
+      resizable: false,
+      ellipsis: true,
       hideInSearch: true,
       render: (_, record) => {
-        const lifecycle = getOutboundLifecycle(record as Record<string, unknown>, t);
-        return (
-          <UniLifecycle
-            percent={lifecycle.percent}
-            stageName={lifecycle.stageName}
-            status={lifecycle.status}
-            subStages={lifecycle.subStages}
-            showLabel
-            size="small"
-            showCircleTooltip={false}
-          />
-        );
+        if (record.outbound_type !== 'production_picking' && record.outbound_type !== 'other_outbound') {
+          return '';
+        }
+        const name = String(record.picker_name ?? '').trim();
+        return name || '';
       },
     },
+    {
+      title: t('app.kuaizhizao.otherOutbound.field.pickDepartment'),
+      dataIndex: 'pick_department_name',
+      width: 140,
+      minWidth: 140,
+      uniTableKeepWidth: true,
+      resizable: false,
+      ellipsis: true,
+      hideInSearch: true,
+      render: (_, record) => {
+        if (record.outbound_type !== 'production_picking' && record.outbound_type !== 'other_outbound') {
+          return '';
+        }
+        const name = String(record.pick_department_name ?? '').trim();
+        return name || '';
+      },
+    },
+    ...buildDocumentAuditColumns<Record<string, unknown>>(t),
+    ...(showOutboundAuditColumn ? [outboundAuditColumn] : []),
+    withColumnHeaderFilters(
+      {
+        title: t('app.kuaizhizao.warehouseOutbound.col.lifecycle'),
+        dataIndex: 'lifecycle_stage',
+        fixed: 'right',
+        hideInSearch: true,
+        render: (_, record) => {
+          const lifecycle = getOutboundLifecycle(record as Record<string, unknown>, t);
+          return (
+            <UniLifecycle
+              percent={lifecycle.percent}
+              stageName={lifecycle.stageName}
+              status={lifecycle.status}
+              subStages={lifecycle.subStages}
+              showLabel
+              size="small"
+              showCircleTooltip={false}
+            />
+          );
+        },
+      },
+      {
+        pending: { text: t('app.kuaizhizao.warehouseOtherOutbound.status.pending') },
+        posted: { text: t('app.kuaizhizao.warehouseOtherOutbound.status.posted') },
+      },
+      { filterMultiple: true },
+    ),
     ...outboundHubCustomFieldColumns,
     {
       title: t('common.actions'),
@@ -2406,6 +2540,8 @@ const OutboundPage: React.FC<OutboundHubPageProps> = ({
       hideRowExecutionActions,
       showAmount,
       outboundTypeFilter,
+      hideOutboundTypeFilter,
+      hubScopedOutboundTypes,
     ],
   );
 
@@ -2534,7 +2670,7 @@ const OutboundPage: React.FC<OutboundHubPageProps> = ({
         viewTypes={['table', 'help']}
           helpViewConfig={buildDocumentListHelpViewConfig(DOCUMENT_LIST_HELP_KEYS.salesDelivery)}
         columnPersistenceId={
-          columnPersistenceId ?? 'apps.kuaizhizao.pages.warehouse-management.outbound-width-v13'
+          columnPersistenceId ?? 'apps.kuaizhizao.pages.warehouse-management.outbound-width-v14'
         }
         actionRef={actionRef}
         formRef={searchFormRef}
@@ -2677,6 +2813,7 @@ const OutboundPage: React.FC<OutboundHubPageProps> = ({
                 t,
                 sheetName: t('app.kuaizhizao.warehouseOutbound.title'),
                 includeDocTypeColumn: true,
+                includeRecipientColumns: true,
                 direction: 'outbound',
               },
             );
@@ -2685,13 +2822,25 @@ const OutboundPage: React.FC<OutboundHubPageProps> = ({
             messageApi.error((error as { message?: string })?.message || t('common.exportFailed'));
           }
         }}
-        request={async (params, sort, _filter, searchFormValues, meta?: UniTableRequestMeta) => {
+        request={async (params, sort, filter, searchFormValues, meta?: UniTableRequestMeta) => {
           try {
+            const headerTypes = pickProTableFilterValues(filter, 'outbound_type');
+            if (!hideOutboundTypeFilter && filter && 'outbound_type' in filter) {
+              const nextType = headerTypes[0] || 'all';
+              if (nextType !== outboundTypeFilterRef.current) {
+                outboundTypeFilterRef.current = nextType;
+                setOutboundTypeFilter(nextType);
+              }
+            }
+            const headerStatuses = pickProTableFilterValues(filter, 'lifecycle_stage');
+            lastLifecycleStatusRef.current = headerStatuses.length ? headerStatuses : undefined;
+            lastListSearchRef.current = (searchFormValues ?? {}) as Record<string, unknown>;
             const typeFilter = outboundTypeFilterRef.current;
             const listParams = resolveOutboundHubListParams(
               {
                 ...(searchFormValues as Record<string, unknown>),
                 outbound_type: typeFilter === 'all' ? undefined : typeFilter,
+                ...(headerStatuses.length === 1 ? { status: headerStatuses[0] } : {}),
                 hub_scoped_outbound_types: hubScopedOutboundTypes?.length
                   ? [...hubScopedOutboundTypes]
                   : undefined,
@@ -2989,26 +3138,11 @@ const OutboundPage: React.FC<OutboundHubPageProps> = ({
           },
         }}
         showPrintButton={outboundPerms.canPrint}
+        printAllowBatchSelection
         printButtonDisabled={!canToolbarPrint}
         printButtonText={t('components.uniAction.print')}
-        onPrint={() => {
-          const key = selectedRowKeys[0];
-          const row =
-            selectedOutboundForBatch[0] ??
-            (key != null ? resolveOutboundRowByKey(key) : undefined);
-          if (row) {
-            handlePrint(row);
-            return;
-          }
-          const parsed = key != null ? parseOutboundRowKey(key) : null;
-          const docType = parsed
-            ? outboundTypeToPrintDocumentType(parsed.type as OutboundOrder['outbound_type'])
-            : null;
-          if (parsed && docType) {
-            openPrint({ documentType: docType, documentId: parsed.id });
-            return;
-          }
-          messageApi.warning(t('app.kuaizhizao.warehouseOutbound.msg.printNotSupported'));
+        onPrint={(keys) => {
+          void handleToolbarPrint(keys);
         }}
       />
 

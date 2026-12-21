@@ -2334,6 +2334,7 @@ class ReportingService(AppBaseService[ReportingRecord]):
         if str(getattr(reporting_record, "status", "") or "").strip() == "draft":
             from apps.kuaizhizao.services.manual_create_auto_lifecycle import (
                 apply_manual_create_auto_submit,
+                explicit_save_draft_requested,
             )
 
             applied = await apply_manual_create_auto_submit(
@@ -2341,6 +2342,7 @@ class ReportingService(AppBaseService[ReportingRecord]):
                 node_key="reporting_record",
                 entity_id=int(reporting_record.id),
                 operator_id=reported_by,
+                skip=explicit_save_draft_requested(reporting_data),
             )
             if applied:
                 reporting_record = await ReportingRecord.get(

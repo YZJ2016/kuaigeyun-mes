@@ -150,6 +150,7 @@ export async function listPurchaseInquiries(params: {
   skip?: number;
   limit?: number;
   lifecycle_stage?: string;
+  lifecycle_stage_in?: string;
   keyword?: string;
   inquiry_code?: string;
   inquiry_name?: string;

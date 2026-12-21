@@ -5,7 +5,7 @@ import type { SyncTargetField } from '../../../../../components/sync-from-source
 export const SUPPLIER_SYNC_TARGET_FIELDS: SyncTargetField[] = [
   { value: 'code', labelKey: 'app.master-data.suppliers.syncField.code', required: true },
   { value: 'name', labelKey: 'app.master-data.suppliers.syncField.name', required: true },
-  { value: 'short_name', labelKey: 'app.master-data.suppliers.syncField.shortName' },
+  { value: 'short_name', labelKey: 'app.master-data.suppliers.syncField.serialIdentifier' },
   { value: 'category', labelKey: 'app.master-data.suppliers.syncField.category' },
   { value: 'is_active', labelKey: 'app.master-data.suppliers.syncField.isActive' },
 ];

@@ -48,6 +48,10 @@ import {
   getPoItemReceivableMax,
   normalizePurchaseOrderDetail,
 } from './inboundPoReceiptEntryUtils';
+import {
+  persistablePurchaseReceiptBatchNumber,
+  resolvePurchaseReceiptPreviewSupplierCode,
+} from './purchaseReceiptDraftBatch';
 import { lineLocationSelectionRequired } from '../../../../../components/uni-wh-dropdown';
 import { loadPullWarehouseReferenceOptions } from '../../../../../components/uni-pull-query';
 import {
@@ -110,6 +114,7 @@ const InboundPoPullEntryPage: React.FC = () => {
   const [order, setOrder] = useState<PurchaseOrder | null>(null);
   const [quantities, setQuantities] = useState<Record<number, number>>({});
   const [batchNumbers, setBatchNumbers] = useState<Record<number, string>>({});
+  const [previewBatchNumbers, setPreviewBatchNumbers] = useState<Record<number, string>>({});
   const [lineWh, setLineWh] = useState<Record<number, number>>({});
   const [lineWhName, setLineWhName] = useState<Record<number, string>>({});
   const [lineLoc, setLineLoc] = useState<Record<number, number | undefined>>({});
@@ -348,6 +353,7 @@ const InboundPoPullEntryPage: React.FC = () => {
             (preview.items || []).forEach((it: { item_id: number; batch_number?: string }) => {
               if (it.batch_number) batchMap[it.item_id] = it.batch_number;
             });
+            setPreviewBatchNumbers(batchMap);
             setBatchNumbers(batchMap);
           })
           .catch(() => {
@@ -418,10 +424,18 @@ const InboundPoPullEntryPage: React.FC = () => {
       }
       setGeneratingBatchId(poItemId);
       try {
+        const supplierCode = await resolvePurchaseReceiptPreviewSupplierCode(
+          order?.supplier_id,
+          PURCHASE_INBOUND_WH_HOST,
+        );
         const res = await materialBatchApi.generate(meta.materialUuid, {
           ruleId: meta.defaultBatchRuleId ?? undefined,
+          preview: true,
+          ...(supplierCode ? { supplierCode } : {}),
         });
-        setBatchNumbers((prev) => ({ ...prev, [poItemId]: res.batch_no }));
+        const previewNo = String(res.batch_no ?? '').trim();
+        setPreviewBatchNumbers((prev) => ({ ...prev, [poItemId]: previewNo }));
+        setBatchNumbers((prev) => ({ ...prev, [poItemId]: previewNo }));
         messageApi.success(t('app.kuaizhizao.warehouseOtherInbound.msg.batchGenerated'));
       } catch (e: unknown) {
         messageApi.error(
@@ -431,7 +445,7 @@ const InboundPoPullEntryPage: React.FC = () => {
         setGeneratingBatchId(null);
       }
     },
-    [materialMeta, messageApi, t, trackingFlags],
+    [materialMeta, messageApi, order?.supplier_id, t, trackingFlags],
   );
 
   const handleGenerateSerial = async (poItemId: number, qty: number) => {
@@ -470,7 +484,15 @@ const InboundPoPullEntryPage: React.FC = () => {
     return {
       purchaseOrderId: Number(order!.id),
       quantities: { ...quantities },
-      batchNumbers: { ...batchNumbers },
+      batchNumbers: Object.fromEntries(
+        Object.entries(batchNumbers).flatMap(([id, value]) => {
+          const persisted = persistablePurchaseReceiptBatchNumber(
+            value,
+            previewBatchNumbers[Number(id)],
+          );
+          return persisted ? [[Number(id), persisted]] : [];
+        }),
+      ),
       lineWh: { ...lineWh },
       lineLoc: { ...lineLoc },
       lineLocCode: { ...lineLocCode },
@@ -527,17 +549,6 @@ const InboundPoPullEntryPage: React.FC = () => {
       const rid = it.id;
       const materialLabel = it.material_code || it.material_name || '-';
       const meta = materialMeta[rid];
-      if (isMaterialBatchEntryEnabled(trackingFlags, meta?.batchManaged)) {
-        if (!String(batchNumbers[rid] ?? '').trim()) {
-          messageApi.error(
-            t('app.kuaizhizao.warehouseOutbound.confirm.batchRequired', {
-              material: materialLabel,
-              batches: '—',
-            }),
-          );
-          return;
-        }
-      }
       if (isMaterialSerialEntryEnabled(trackingFlags, meta?.serialManaged)) {
         const serialList = (serials[rid] ?? []).map((s) => String(s).trim()).filter(Boolean);
         const expected = Math.floor(qty);

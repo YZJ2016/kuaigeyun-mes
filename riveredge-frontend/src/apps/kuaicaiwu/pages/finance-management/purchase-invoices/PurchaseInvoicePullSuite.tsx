@@ -86,6 +86,7 @@ import {
   getChineseInvoiceTypeOptions,
   getPaymentMethodOptions,
 } from '../../../utils/financeSharedOptions';
+import { getCurrencySelectOptions } from '../../../utils/financeUiLabels';
 import {
   LedgerAccountFormFields,
   resolveLedgerAccountNote,
@@ -326,6 +327,7 @@ function PurchaseInvoicePullSuite({ listActionRef, inboundNavState, pageMode }, 
         invoice_number: values.invoice_number,
         invoice_date: formatDateTime(values.invoice_date || dayjs(), 'YYYY-MM-DD'),
         invoice_type: values.invoice_type || '增值税专用发票',
+        currency: String(values.currency || 'CNY'),
         ...(values.payment_terms_days != null && values.payment_terms_days !== ''
           ? { payment_terms_days: Number(values.payment_terms_days) }
           : {}),
@@ -946,6 +948,7 @@ function PurchaseInvoicePullSuite({ listActionRef, inboundNavState, pageMode }, 
           ? formatDateTime(values.payment_due_date, 'YYYY-MM-DD')
           : null,
         invoice_type: values.invoice_type || '增值税专用发票',
+        currency: String(values.currency || pullPreviewData.currency || 'CNY'),
         tax_rate: taxRate,
         invoice_amount: invoiceAmount,
         // 始终传价税合计，与后端含税真源一致；不含税录入在分位钳制后也须走合计反算
@@ -1239,6 +1242,7 @@ function PurchaseInvoicePullSuite({ listActionRef, inboundNavState, pageMode }, 
       }),
       ...deptDefaults,
       invoice_type: '增值税专用发票',
+      currency: pullPreviewData.currency || 'CNY',
       tax_rate: taxRate,
       amount_input_mode: 'tax_inclusive' as InvoiceAmountInputMode,
       invoice_amount: defaultIncl,
@@ -1341,6 +1345,7 @@ function PurchaseInvoicePullSuite({ listActionRef, inboundNavState, pageMode }, 
         createForm.setFieldsValue({
           supplier_id: source.supplier_id,
           invoice_type: source.invoice_type,
+          currency: source.currency || 'CNY',
           tax_rate: Number(source.tax_rate ?? 13),
           amount_input_mode: 'tax_inclusive',
           invoice_amount: Number(source.total_amount ?? source.invoice_amount ?? 0),
@@ -1642,6 +1647,14 @@ function PurchaseInvoicePullSuite({ listActionRef, inboundNavState, pageMode }, 
             <Row gutter={FORM_LAYOUT.GRID_GUTTER}>
               <Col span={12}>
                 <ProFormSelect
+                  name="currency"
+                  label={t('app.kuaizhizao.warehouseInbound.field.currency')}
+                  options={getCurrencySelectOptions(t)}
+                  rules={[{ required: true, message: t('app.kuaicaiwu.gl.exchangeRate.currencyRequired') }]}
+                />
+              </Col>
+              <Col span={12}>
+                <ProFormSelect
                   name="tax_rate"
                   label={t(`${P}.col.taxRate`)}
                   options={TAX_RATE_OPTIONS}
@@ -1819,6 +1832,7 @@ function PurchaseInvoicePullSuite({ listActionRef, inboundNavState, pageMode }, 
               initialValues={{
                 invoice_type: '增值税专用发票',
                 invoice_date: dayjs(),
+                currency: 'CNY',
                 tax_rate: 13,
                 amount_input_mode: 'tax_inclusive' as InvoiceAmountInputMode,
                 discount_amount: 0,
@@ -1875,6 +1889,13 @@ function PurchaseInvoicePullSuite({ listActionRef, inboundNavState, pageMode }, 
           colProps={financeColHalf}
         />
         <Typography.Title level={5}>{t('app.kuaicaiwu.invoice.form.sectionAmount')}</Typography.Title>
+        <ProFormSelect
+          name="currency"
+          label={t('app.kuaizhizao.warehouseInbound.field.currency')}
+          options={getCurrencySelectOptions(t)}
+          rules={[{ required: true, message: t('app.kuaicaiwu.gl.exchangeRate.currencyRequired') }]}
+          colProps={financeColHalf}
+        />
         <ProFormField
           name="tax_rate"
           label={t(`${P}.col.taxRate`)}

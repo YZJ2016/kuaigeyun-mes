@@ -245,6 +245,20 @@ async def _bootstrap_repair_participation(
     )
 
 
+def resolve_synced_equipment_status(
+    *,
+    has_open_fault: bool,
+    has_arrived_repair: bool,
+    has_active_repair: bool,
+) -> str:
+    """由未闭环故障与到场维修派生设备主数据状态。"""
+    if has_open_fault:
+        return "维修中" if has_arrived_repair else "报修中"
+    if has_active_repair:
+        return "维修中"
+    return "正常"
+
+
 async def sync_equipment_status_from_faults(
     tenant_id: int,
     equipment_id: int,
@@ -254,8 +268,9 @@ async def sync_equipment_status_from_faults(
 
     规则：
     - 当前状态为停用/报废/校验中 → 不动
-    - 存在进行中维修 → 维修中
-    - 否则存在待处理/处理中故障 → 故障
+    - 存在已到场签到的进行中维修 → 维修中
+    - 存在未闭环故障且维修尚未到场 → 报修中
+    - 存在无报修来源的进行中维修 → 维修中
     - 否则 → 正常
     """
     equipment = await Equipment.filter(
@@ -269,22 +284,29 @@ async def sync_equipment_status_from_faults(
     if current in EQUIPMENT_STATUS_PROTECTED:
         return current
 
-    has_active_repair = await EquipmentRepair.filter(
+    active_repair_query = EquipmentRepair.filter(
         tenant_id=tenant_id,
         equipment_id=equipment_id,
         status="进行中",
         deleted_at__isnull=True,
+    )
+    has_active_repair = await active_repair_query.exists()
+    has_open_fault = await EquipmentFault.filter(
+        tenant_id=tenant_id,
+        equipment_id=equipment_id,
+        status__in=list(_OPEN_FAULT_STATUSES),
+        deleted_at__isnull=True,
     ).exists()
-    if has_active_repair:
-        target = "维修中"
-    else:
-        has_open_fault = await EquipmentFault.filter(
-            tenant_id=tenant_id,
-            equipment_id=equipment_id,
-            status__in=list(_OPEN_FAULT_STATUSES),
-            deleted_at__isnull=True,
+    has_arrived_repair = False
+    if has_open_fault:
+        has_arrived_repair = await active_repair_query.filter(
+            arrival_at__isnull=False,
         ).exists()
-        target = "故障" if has_open_fault else "正常"
+    target = resolve_synced_equipment_status(
+        has_open_fault=has_open_fault,
+        has_arrived_repair=has_arrived_repair,
+        has_active_repair=has_active_repair,
+    )
 
     if current != target:
         equipment.status = target

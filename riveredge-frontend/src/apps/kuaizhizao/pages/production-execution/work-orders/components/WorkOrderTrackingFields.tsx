@@ -10,7 +10,9 @@ import { ThunderboltOutlined } from '@ant-design/icons'
 import { ProFormDependency, ProFormSwitch } from '@ant-design/pro-components'
 import { ThemedSegmented } from '../../../../../../components/themed-segmented'
 import { batchRuleApi, serialRuleApi } from '../../../../../master-data/services/batchSerialRules'
-import { materialApi, materialBatchApi, materialSerialApi } from '../../../../../master-data/services/material'
+import { materialApi, materialBatchApi } from '../../../../../master-data/services/material'
+import { workOrderApi } from '../../../../services/work-order'
+import type { WorkOrderBomLineRow } from './WorkOrderBomLinesDetail'
 
 export type WorkOrderTrackingMaterialInfo = {
   batchManaged?: boolean
@@ -30,6 +32,7 @@ type Props = {
   formRef: React.RefObject<any>
   productId?: number
   productList?: ProductOption[]
+  bomLines?: WorkOrderBomLineRow[]
   disabled?: boolean
 }
 
@@ -114,6 +117,7 @@ export const WorkOrderTrackingFields: React.FC<Props> = ({
   formRef,
   productId,
   productList = [],
+  bomLines = [],
   disabled,
 }) => {
   const { t } = useTranslation()
@@ -336,10 +340,19 @@ export const WorkOrderTrackingFields: React.FC<Props> = ({
 
       if (showSerialFields && serialEntryMode === 'rule') {
         const serialRuleId = formRef.current?.getFieldValue('serial_rule_id')
-        const res = await materialSerialApi.generate(materialUuid, Math.floor(previewQty), {
-          ruleId: serialRuleId ?? materialInfo?.defaultSerialRuleId ?? undefined,
+        const res = await workOrderApi.previewTracking({
+          product_id: Number(productId),
+          quantity: Math.floor(previewQty),
+          serial_rule_id: serialRuleId ?? materialInfo?.defaultSerialRuleId ?? undefined,
+          bom_lines: bomLines
+            .filter((line) => line.material_id != null && Number(line.material_id) > 0)
+            .map((line) => ({
+              material_id: Number(line.material_id),
+              material_code: line.material_code,
+              batch_no: line.batch_no,
+            })),
         })
-        serialNos = res.serial_nos || []
+        serialNos = res.planned_serial_nos || []
         formRef.current?.setFieldValue('planned_serial_nos', serialNos)
       }
 
@@ -358,7 +371,7 @@ export const WorkOrderTrackingFields: React.FC<Props> = ({
     } finally {
       setPreviewLoading(false)
     }
-  }, [formRef, materialUuid, materialInfo, message, showBatchFields, showSerialFields, serialEntryMode, t])
+  }, [formRef, materialUuid, materialInfo, message, showBatchFields, showSerialFields, serialEntryMode, t, productId, bomLines])
 
   const showPreviewButton =
     !disabled &&

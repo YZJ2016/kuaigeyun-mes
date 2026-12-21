@@ -333,6 +333,13 @@ class BatchRuleService:
         """
         off = max(0, int(preview_offset or 0))
         components = rule.get_rule_components()
+        if components:
+            # 资料型字段（图号/材质编码/供应商序列号标识码/工单原材料批次）在消耗
+            # 流水前先校验，缺失即拒绝发号，禁止把 [FIELD:x] 占位写入正式批号。
+            from core.services.business.code_generation_service import (
+                validate_strict_rule_context,
+            )
+            validate_strict_rule_context(components, context)
         if not components:
             # 无组件时使用默认：{YYYYMMDD}-{序号}
             today = today_site_str()

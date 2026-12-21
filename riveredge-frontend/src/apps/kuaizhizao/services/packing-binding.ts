@@ -19,6 +19,7 @@ export interface PackingBindingListParams {
   packing_material_name?: string;
   binding_method?: string;
   seal_status?: string;
+  seal_status_in?: string;
   source_type?: string;
   bound_at_start_date?: string;
   bound_at_end_date?: string;

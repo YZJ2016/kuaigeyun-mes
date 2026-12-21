@@ -192,6 +192,7 @@ class PurchaseInvoiceBase(BaseSchema):
     payment_terms_days: Optional[int] = Field(None, ge=0, description="付款账期（天）")
     payment_due_date: Optional[date] = Field(None, description="付款到期日")
     invoice_type: str = Field(..., max_length=20, description="发票类型")
+    currency: Optional[str] = Field(None, max_length=10, description="币种")
     tax_rate: Decimal = Field(..., ge=0, le=100, description="税率（百分比，如 13 表示 13%）")
     invoice_amount: Decimal = Field(..., ge=0, description="未税金额")
     tax_amount: Decimal = Field(..., ge=0, description="税额（服务端按未税金额×税率计算，入参可忽略）")
@@ -282,6 +283,7 @@ class PurchaseInvoiceUpdate(BaseSchema):
     payment_terms_days: Optional[int] = Field(None, ge=0)
     payment_due_date: Optional[date] = None
     invoice_type: Optional[str] = Field(None, max_length=20)
+    currency: Optional[str] = Field(None, max_length=10, description="币种")
     tax_rate: Optional[Decimal] = Field(None, ge=0, le=100, description="税率（百分比）")
     invoice_amount: Optional[Decimal] = Field(None, ge=0, description="未税金额")
     tax_amount: Optional[Decimal] = Field(None, ge=0, description="税额")
@@ -836,6 +838,7 @@ class SalesInvoiceBase(BaseSchema):
         description="立账方式 immediate 已立账 | by_invoice 发票立账",
     )
     invoice_type: str = Field("增值税专用发票", max_length=50, description="发票类型")
+    currency: Optional[str] = Field(None, max_length=10, description="币种")
     tax_rate: Decimal = Field(..., ge=0, le=100, description="税率（%，必填）")
     invoice_amount: Decimal = Field(..., description="不含税金额（红字发票为负）")
     tax_amount: Decimal = Field(..., description="税额（红字发票为负）")
@@ -880,6 +883,7 @@ class SalesInvoiceUpdate(BaseSchema):
     invoice_number: Optional[str] = Field(None, max_length=100)
     invoice_date: Optional[date] = None
     invoice_type: Optional[str] = Field(None, max_length=50)
+    currency: Optional[str] = Field(None, max_length=10, description="币种")
     tax_rate: Optional[Decimal] = None
     invoice_amount: Optional[Decimal] = None
     tax_amount: Optional[Decimal] = None

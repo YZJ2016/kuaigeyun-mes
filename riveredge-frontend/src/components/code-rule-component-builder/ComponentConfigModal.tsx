@@ -53,6 +53,12 @@ const CodeRuleComponentConfigModal: React.FC<CodeRuleComponentConfigModalProps> 
         ...component,
         ...values,
       } as CodeRuleComponent;
+      if (
+        updatedComponent.type === 'form_field'
+        && updatedComponent.field_name !== 'raw_material_batch'
+      ) {
+        delete (updatedComponent as FormFieldComponent).material_code;
+      }
       onSave(updatedComponent);
     });
   };
@@ -162,18 +168,33 @@ const CodeRuleComponentConfigModal: React.FC<CodeRuleComponentConfigModalProps> 
 
       case 'form_field':
         return (
-          <ProFormSelect
-            name="field_name"
-            label={t('components.codeRuleComponentConfig.formField.fieldName')}
-            rules={[{ required: true, message: t('components.codeRuleComponentConfig.formField.fieldNameRequired') }]}
-            options={availableFields.map(field => ({
-              label: `${field.field_label} (${field.field_name})`,
-              value: field.field_name,
-            }))}
-            placeholder={t('components.codeRuleComponentConfig.formField.fieldNamePlaceholder')}
-            initialValue={(component as FormFieldComponent).field_name}
-            extra={t('components.codeRuleComponentConfig.formField.fieldNameExtra')}
-          />
+          <>
+            <ProFormSelect
+              name="field_name"
+              label={t('components.codeRuleComponentConfig.formField.fieldName')}
+              rules={[{ required: true, message: t('components.codeRuleComponentConfig.formField.fieldNameRequired') }]}
+              options={availableFields.map(field => ({
+                label: `${field.field_label} (${field.field_name})`,
+                value: field.field_name,
+              }))}
+              placeholder={t('components.codeRuleComponentConfig.formField.fieldNamePlaceholder')}
+              initialValue={(component as FormFieldComponent).field_name}
+              extra={t('components.codeRuleComponentConfig.formField.fieldNameExtra')}
+            />
+            <ProForm.Item noStyle shouldUpdate={(prev, next) => prev.field_name !== next.field_name}>
+              {() =>
+                form.getFieldValue('field_name') === 'raw_material_batch' ? (
+                  <ProFormText
+                    name="material_code"
+                    label={t('components.codeRuleComponentConfig.formField.materialCode')}
+                    placeholder={t('components.codeRuleComponentConfig.formField.materialCodePlaceholder')}
+                    initialValue={(component as FormFieldComponent).material_code}
+                    extra={t('components.codeRuleComponentConfig.formField.materialCodeExtra')}
+                  />
+                ) : null
+              }
+            </ProForm.Item>
+          </>
         );
 
       default:

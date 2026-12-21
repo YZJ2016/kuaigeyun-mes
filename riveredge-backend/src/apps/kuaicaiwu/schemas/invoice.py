@@ -51,6 +51,7 @@ class InvoiceBase(BaseModel):
     tax_amount: Decimal = Field(..., description="税额")
     total_amount: Decimal = Field(..., description="价税合计")
     tax_rate: Decimal = Field(..., description="税率（必填）")
+    currency: Optional[str] = Field(None, max_length=10, description="币种")
     invoice_date: date = Field(..., description="开票日期")
     received_date: Optional[date] = Field(None, description="收票/开具日期")
     status: str = Field(default="DRAFT", description="状态")
@@ -78,6 +79,7 @@ class InvoiceUpdate(BaseModel):
     tax_amount: Optional[Decimal] = None
     total_amount: Optional[Decimal] = None
     tax_rate: Optional[Decimal] = None
+    currency: Optional[str] = Field(None, max_length=10, description="币种")
     invoice_date: Optional[date] = None
     received_date: Optional[date] = None
     status: Optional[str] = None

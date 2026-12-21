@@ -114,7 +114,7 @@ export const partnerInvoiceFormFields: FieldConfig[] = [
 ];
 
 /** 默认付款方式由 PartnerDefaultPaymentMethodFormField 插入，不占 schema select */
-export const partnerExtendedSettlementFormFieldsBeforeDefaultPayment: FieldConfig[] = [
+export const partnerExtendedSubjectFormFields: FieldConfig[] = [
   {
     name: 'legalRepresentative',
     type: 'text',
@@ -133,6 +133,9 @@ export const partnerExtendedSettlementFormFieldsBeforeDefaultPayment: FieldConfi
     allowClear: true,
     colSpan: 12,
   },
+];
+
+export const partnerExtendedSettlementFormFieldsBeforeDefaultPayment: FieldConfig[] = [
   {
     name: 'paymentTermsDays',
     type: 'number',
@@ -246,6 +249,7 @@ export const partnerDeliveryContactFormFields: FieldConfig[] = [
 ];
 
 const partnerExtendedSettlementFormFields: FieldConfig[] = [
+  ...partnerExtendedSubjectFormFields,
   ...partnerExtendedSettlementFormFieldsBeforeDefaultPayment,
   ...partnerExtendedSettlementFormFieldsAfterDefaultPayment,
 ];

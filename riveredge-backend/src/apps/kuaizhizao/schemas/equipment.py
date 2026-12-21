@@ -18,6 +18,7 @@ EQUIPMENT_ALLOWED_STATUSES = (
     "正常",
     "运行中",
     "待机",
+    "报修中",
     "故障",
     "维修中",
     "停用",
@@ -88,7 +89,7 @@ class EquipmentBase(BaseModel):
     status: str = Field(
         default="正常",
         max_length=50,
-        description="设备状态（正常、运行中、待机、故障、维修中、停用、校验中、报废）",
+        description="设备状态（正常、运行中、待机、报修中、故障、维修中、停用、校验中、报废）",
     )
     is_active: bool = Field(default=True, description="是否启用")
     description: Optional[str] = Field(None, description="描述")
@@ -180,7 +181,7 @@ class EquipmentUpdate(BaseModel):
     status: Optional[str] = Field(
         None,
         max_length=50,
-        description="设备状态（正常、运行中、待机、故障、维修中、停用、校验中、报废）",
+        description="设备状态（正常、运行中、待机、报修中、故障、维修中、停用、校验中、报废）",
     )
     is_active: Optional[bool] = Field(None, description="是否启用")
     description: Optional[str] = Field(None, description="描述")

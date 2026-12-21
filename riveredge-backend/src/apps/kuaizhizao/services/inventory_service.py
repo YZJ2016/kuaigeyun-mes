@@ -1668,6 +1668,7 @@ class InventoryService:
         aux_quantity_delta: Optional[Decimal] = None,
         exact_batch_no: bool = False,
         match_null_location: bool = False,
+        supplier_code: Optional[str] = None,
     ) -> bool:
         """
         增加库存（不开启独立事务）。
@@ -1733,6 +1734,7 @@ class InventoryService:
                 batch_no = await MaterialBatchService.generate_batch_no(
                     tenant_id=tenant_id,
                     material_uuid=str(material.uuid),
+                    supplier_code=supplier_code,
                 )
 
             if ledger_production_date is None and batch_no:

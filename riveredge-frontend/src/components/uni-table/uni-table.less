@@ -570,10 +570,15 @@
   background-color: var(--ant-color-bg-container);
 }
 
+.uni-table-container .ant-pro-table-list-toolbar,
+.uni-table-container .ant-pro-table-list-toolbar-container {
+  overflow: visible;
+}
+
 .uni-table-container .ant-pro-table-list-toolbar-left {
   min-width: 0;
   flex: 1 1 auto;
-  overflow: hidden;
+  overflow: visible;
 }
 
 .uni-table-list-toolbar-left-host {
@@ -1174,5 +1179,25 @@
   &:hover {
     color: var(--ant-color-text-secondary);
     background: transparent !important;
+  }
+}
+
+/* 树表：表头名称留出与展开钮相同空位；物料树展开钮对齐名称首行 */
+.uni-table-container .ant-table-wrapper:has(.ant-table-tbody .ant-table-row-expand-icon):not(:has(.ant-table-selection-column))
+  .ant-table-thead
+  > tr
+  > th:first-child,
+.uni-table-container .ant-table-wrapper:has(.ant-table-selection-column):has(.ant-table-tbody .ant-table-row-expand-icon)
+  .ant-table-thead
+  > tr
+  > th.ant-table-selection-column
+  + th {
+  padding-inline-start: 32px;
+}
+
+.uni-table-container .ant-table-tbody .ant-table-cell-with-append:has(.uni-table-stacked-primary-cell) {
+  .ant-table-row-expand-icon {
+    margin-top: 2px;
+    vertical-align: top;
   }
 }

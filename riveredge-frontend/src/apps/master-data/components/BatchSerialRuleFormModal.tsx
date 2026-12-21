@@ -34,6 +34,7 @@ import {
   SERIAL_RULE_AVAILABLE_FIELDS,
 } from '../constants/serialRuleConstants';
 import type { CodeRuleComponent } from '../../../types/codeRuleComponent';
+import { isReservedDemoRuleCode } from '../constants/ruleDemoPresets';
 
 export type BatchSerialRuleKind = 'batch' | 'serial';
 
@@ -62,6 +63,7 @@ export const BatchSerialRuleFormModal: React.FC<BatchSerialRuleFormModalProps> =
   const formRef = useRef<ProFormInstance>();
   const [formLoading, setFormLoading] = useState(false);
   const [ruleComponents, setRuleComponents] = useState<CodeRuleComponent[]>([]);
+  const [editingCode, setEditingCode] = useState<string | null>(null);
   const isEdit = Boolean(editUuid);
   const isSerial = kind === 'serial';
 
@@ -92,6 +94,7 @@ export const BatchSerialRuleFormModal: React.FC<BatchSerialRuleFormModalProps> =
     if (!open) return;
     formRef.current?.resetFields();
     if (!editUuid) {
+      setEditingCode(null);
       formRef.current?.setFieldsValue({ seqStart: 1, seqStep: 1, isActive: true });
       setRuleComponents([...defaultComponents]);
       return;
@@ -102,6 +105,7 @@ export const BatchSerialRuleFormModal: React.FC<BatchSerialRuleFormModalProps> =
         const detail = isSerial
           ? await serialRuleApi.get(editUuid)
           : await batchRuleApi.get(editUuid);
+        setEditingCode(detail.code);
         formRef.current?.setFieldsValue({
           name: detail.name,
           code: detail.code,
@@ -200,6 +204,14 @@ export const BatchSerialRuleFormModal: React.FC<BatchSerialRuleFormModalProps> =
               const code = String(value ?? '').trim();
               if (code === reservedCode) {
                 return Promise.reject(new Error(reservedCodeMessage));
+              }
+              if (
+                isReservedDemoRuleCode(kind, code) &&
+                !(isEdit && editingCode === code)
+              ) {
+                return Promise.reject(
+                  new Error(t('app.master-data.seqRules.demoCodeReserved')),
+                );
               }
               return Promise.resolve();
             },

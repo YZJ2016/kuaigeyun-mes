@@ -13,6 +13,7 @@ from datetime import datetime, date
 from typing import Optional, List
 from pydantic import Field
 from core.schemas.base import BaseSchema
+from apps.kuaizhizao.schemas.document_lifecycle import DocumentLifecycleIntentMixin
 from apps.kuaizhizao.services.document_action_policy.types import ReceiptNoticeCapabilities
 
 
@@ -42,7 +43,7 @@ class ReceiptNoticeBase(BaseSchema):
     review_status: str = Field("草稿", max_length=20, description="审核状态")
 
 
-class ReceiptNoticeCreate(ReceiptNoticeBase):
+class ReceiptNoticeCreate(DocumentLifecycleIntentMixin, ReceiptNoticeBase):
     """收货通知单创建schema"""
     items: Optional[List["ReceiptNoticeItemCreate"]] = Field(None, description="通知明细列表")
 

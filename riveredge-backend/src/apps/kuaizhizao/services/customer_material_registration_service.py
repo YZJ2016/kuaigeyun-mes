@@ -808,6 +808,7 @@ class CustomerMaterialRegistrationService(AppBaseService[CustomerMaterialRegistr
         limit: int = 100,
         customer_id: Optional[int] = None,
         status: Optional[str] = None,
+        status_in: Optional[str] = None,
         registration_date_start: Optional[str] = None,
         registration_date_end: Optional[str] = None,
         keyword: Optional[str] = None,
@@ -823,8 +824,13 @@ class CustomerMaterialRegistrationService(AppBaseService[CustomerMaterialRegistr
         query = CustomerMaterialRegistration.filter(tenant_id=tenant_id, deleted_at__isnull=True)
         if customer_id:
             query = query.filter(customer_id=customer_id)
-        if status:
-            query = query.filter(status=status)
+        from core.utils.list_query_csv import resolve_single_or_in
+
+        status_values = resolve_single_or_in(status, status_in)
+        if len(status_values) == 1:
+            query = query.filter(status=status_values[0])
+        elif len(status_values) > 1:
+            query = query.filter(status__in=status_values)
 
         query, order_clause = apply_warehouse_registration_list_filters(
             query,

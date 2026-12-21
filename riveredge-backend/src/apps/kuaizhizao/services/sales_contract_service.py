@@ -768,6 +768,7 @@ class SalesContractService(AppBaseService[SalesContract]):
             return await self.submit_contract(tenant_id, contract.id, created_by)
         from apps.kuaizhizao.services.manual_create_auto_lifecycle import (
             apply_manual_create_auto_submit,
+            explicit_save_draft_requested,
         )
 
         applied = await apply_manual_create_auto_submit(
@@ -775,6 +776,7 @@ class SalesContractService(AppBaseService[SalesContract]):
             node_key="sales_contract",
             entity_id=int(contract.id),
             operator_id=created_by,
+            skip=explicit_save_draft_requested(data),
         )
         if applied:
             return await self.get_contract_by_id(tenant_id, int(contract.id))
@@ -788,6 +790,7 @@ class SalesContractService(AppBaseService[SalesContract]):
         skip: int = 0,
         limit: int = 100,
         status: Optional[str] = None,
+        status_in: Optional[str] = None,
         contract_type: Optional[str] = None,
         keyword: Optional[str] = None,
         customer_id: Optional[int] = None,
@@ -801,8 +804,13 @@ class SalesContractService(AppBaseService[SalesContract]):
     ) -> SalesContractListResponse:
         qs = SalesContract.filter(tenant_id=tenant_id, deleted_at__isnull=True)
         qs = await self._apply_sales_contract_list_scope(qs, tenant_id, current_user)
-        if status:
-            qs = qs.filter(status=status)
+        from core.utils.list_query_csv import resolve_single_or_in
+
+        status_values = resolve_single_or_in(status, status_in)
+        if len(status_values) == 1:
+            qs = qs.filter(status=status_values[0])
+        elif len(status_values) > 1:
+            qs = qs.filter(status__in=status_values)
         if contract_type:
             qs = qs.filter(contract_type=contract_type)
         if customer_id is not None and int(customer_id) > 0:

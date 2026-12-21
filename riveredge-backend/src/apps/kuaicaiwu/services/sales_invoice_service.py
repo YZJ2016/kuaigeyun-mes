@@ -1414,7 +1414,16 @@ class SalesInvoiceService(AppBaseService[Invoice]):
                 )
         else:
             raise BusinessLogicError(f"不支持的加载源单类型: {st}")
-        return preview
+        from apps.kuaicaiwu.services.invoice_currency import (
+            attach_sales_invoice_preview_currency,
+        )
+
+        return await attach_sales_invoice_preview_currency(
+            tenant_id,
+            preview,
+            source_type=st,
+            source_ids=ids,
+        )
 
     async def assert_pull_create_allowed(
         self,

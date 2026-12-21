@@ -59,13 +59,14 @@ import {
 import { formDateRangeFormItemProps } from '../../../../../utils/formDate';
 import type { PurchaseInvoiceListParams } from '../../../types/finance/purchase-invoice';
 import { alignProColumns, SALES_DOC_LIST_FIELD_RANK } from '../../../../kuaizhizao/pages/sales-management/shared/documentFieldAlignment';
+import { formatCurrency } from '../../../utils/financeUiLabels';
 import { createListAuditPhaseColumn } from '../../../../kuaizhizao/pages/sales-management/shared/listAuditPhaseColumn';
 import { UniTableStackedPrimaryCell } from '../../../../../components/uni-table/stackedPrimaryColumn';
 import { buildDocumentListHelpViewConfig, DOCUMENT_LIST_HELP_KEYS } from '../../../../../components/page-help-wiki';
 
 const P = 'app.kuaicaiwu.purchaseInvoice';
 const LIST_BASE = '/apps/kuaicaiwu/finance-management/purchase-invoices';
-const PURCHASE_INVOICE_LIST_PERSISTENCE_ID = 'apps.kuaicaiwu.pages.finance-management.purchase-invoices.list-v9-summary-only';
+const PURCHASE_INVOICE_LIST_PERSISTENCE_ID = 'apps.kuaicaiwu.pages.finance-management.purchase-invoices.list-v10-currency';
 const PURCHASE_INVOICE_RESOURCE = 'kuaicaiwu:purchase-invoice';
 
 function resolveApiErrorMessage(error: unknown, fallback: string): string {
@@ -413,8 +414,21 @@ const PurchaseInvoiceList: React.FC = () => {
         sorter: true,
       },
       {
+        title: t('app.kuaizhizao.warehouseInbound.field.currency'),
+        dataIndex: 'currency',
+        key: 'invoice_currency',
+        width: 88,
+        minWidth: 88,
+        uniTableKeepWidth: true,
+        resizable: false,
+        hideInSearch: true,
+        sorter: true,
+        render: (_, r) => formatCurrency(r.currency, t),
+      },
+      {
         title: t(`${P}.col.taxRate`),
         dataIndex: 'tax_rate',
+        key: 'tax_rate',
         width: 88,
         minWidth: 88,
         uniTableKeepWidth: true,
@@ -422,6 +436,20 @@ const PurchaseInvoiceList: React.FC = () => {
         hideInSearch: true,
         sorter: true,
         render: (_, r) => `${r.tax_rate}%`,
+      },
+      {
+        title: t(`${P}.col.totalAmount`),
+        key: 'invoice_total_amount',
+        dataIndex: 'total_amount',
+        align: 'right',
+        width: 130,
+        minWidth: 130,
+        uniTableKeepWidth: true,
+        resizable: false,
+        hideInSearch: true,
+        sorter: true,
+        render: (_, r) =>
+          renderDocumentAmountDisplay(r.total_amount, PURCHASE_INVOICE_RESOURCE, 'total_amount'),
       },
       {
         title: t(`${P}.col.exclTax`),
@@ -461,19 +489,6 @@ const PurchaseInvoiceList: React.FC = () => {
         sorter: true,
         render: (_, r) =>
           renderDocumentAmountDisplay(r.discount_amount, PURCHASE_INVOICE_RESOURCE, 'discount_amount'),
-      },
-      {
-        title: t(`${P}.form.billingAmount`),
-        dataIndex: 'total_amount',
-        align: 'right',
-        width: 130,
-        minWidth: 130,
-        uniTableKeepWidth: true,
-        resizable: false,
-        hideInSearch: true,
-        sorter: true,
-        render: (_, r) =>
-          renderDocumentAmountDisplay(r.total_amount, PURCHASE_INVOICE_RESOURCE, 'total_amount'),
       },
       {
         title: t('app.kuaicaiwu.common.invoiceDate'),
@@ -587,7 +602,7 @@ const PurchaseInvoiceList: React.FC = () => {
   );
 
   const listColumns = useMemo(
-    () => alignProColumns(columns, SALES_DOC_LIST_FIELD_RANK),
+    () => alignProColumns(columns, { ...SALES_DOC_LIST_FIELD_RANK, invoice_total_amount: 33.45 }),
     [columns],
   );
 

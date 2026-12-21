@@ -170,6 +170,7 @@ export function DashboardCalendarWeatherClock({
               compact
               mini
               showRefresh={false}
+              style={{ width: 'auto', maxWidth: '100%', marginLeft: 'auto' }}
             />
           </div>
         </div>

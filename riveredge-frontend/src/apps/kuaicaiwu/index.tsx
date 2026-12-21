@@ -181,6 +181,12 @@ const KuaicaiwuApp: React.FC = () => {
       <Route path="finance-management/settlement" element={withPageSuspense(SettlementPage)} />
       <Route path="finance-management/partner-statements" element={withPageSuspense(PartnerStatementsPage)} />
       <Route path="finance-management/partner-statements/:id" element={withPageSuspense(PartnerStatementDetailPage)} />
+      <Route path="finance-management/customer-statements" element={withPageSuspense(PartnerStatementsPage)} />
+      <Route path="finance-management/customer-statements/:id" element={withPageSuspense(PartnerStatementDetailPage)} />
+      <Route path="finance-management/supplier-statements" element={withPageSuspense(PartnerStatementsPage)} />
+      <Route path="finance-management/supplier-statements/:id" element={withPageSuspense(PartnerStatementDetailPage)} />
+      <Route path="finance-management/outsource-statements" element={withPageSuspense(PartnerStatementsPage)} />
+      <Route path="finance-management/outsource-statements/:id" element={withPageSuspense(PartnerStatementDetailPage)} />
       <Route path="finance-management/price-settlement" element={withPageSuspense(PriceSettlementPage)} />
       <Route
         path="finance-management/aging-analysis"

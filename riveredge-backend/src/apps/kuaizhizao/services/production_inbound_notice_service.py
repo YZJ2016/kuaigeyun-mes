@@ -224,15 +224,20 @@ class ProductionInboundNoticeService(AppBaseService[ProductionInboundNotice]):
             notice = await ProductionInboundNotice.get(tenant_id=tenant_id, id=notice.id)
             notice_id = int(notice.id)
 
-        from apps.kuaizhizao.services.manual_create_auto_lifecycle import apply_manual_create_auto_submit
+        from apps.kuaizhizao.services.manual_create_auto_lifecycle import (
+            apply_manual_create_auto_submit,
+            explicit_save_draft_requested,
+        )
 
+        save_draft_only = explicit_save_draft_requested(data)
         await apply_manual_create_auto_submit(
             tenant_id=tenant_id,
             node_key="production_inbound_notice",
             entity_id=notice_id,
             operator_id=created_by,
+            skip=save_draft_only,
         )
-        if await self.business_config_service.auto_notify_warehouse_on_production_inbound_notice(
+        if not save_draft_only and await self.business_config_service.auto_notify_warehouse_on_production_inbound_notice(
             tenant_id
         ):
             await self.notify_warehouse(tenant_id, notice_id, created_by)
@@ -297,12 +302,18 @@ class ProductionInboundNoticeService(AppBaseService[ProductionInboundNotice]):
         limit: int = 20,
         keyword: Optional[str] = None,
         status: Optional[str] = None,
+        status_in: Optional[str] = None,
         work_order_id: Optional[int] = None,
         viewer_id: Optional[int] = None,
     ) -> ProductionInboundNoticeListPaginatedResponse:
+        from core.utils.list_query_csv import resolve_single_or_in
+
         q = ProductionInboundNotice.filter(tenant_id=tenant_id, deleted_at__isnull=True)
-        if status:
-            q = q.filter(status=status)
+        status_values = resolve_single_or_in(status, status_in)
+        if len(status_values) == 1:
+            q = q.filter(status=status_values[0])
+        elif len(status_values) > 1:
+            q = q.filter(status__in=status_values)
         if work_order_id:
             q = q.filter(work_order_id=int(work_order_id))
         kw = str(keyword or "").strip()

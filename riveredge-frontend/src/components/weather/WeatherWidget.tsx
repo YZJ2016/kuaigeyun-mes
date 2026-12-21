@@ -272,7 +272,7 @@ export const WeatherWidget: React.FC<WeatherWidgetProps> = ({
         display: 'flex',
         alignItems: 'center',
         gap: itemGap,
-        width: '100%',
+        width: style?.width ?? '100%',
         minWidth: 0,
       }}
     >

@@ -45,7 +45,7 @@ export const SupplierContactsFormTable: React.FC<SupplierContactsFormTableProps>
               style={{ margin: 0 }}
               rules={[{ max: 100, message: t('field.supplier.contactPersonMaxLength') }]}
             >
-              <Input placeholder={t('field.supplier.contactPersonPlaceholder')} size="small" allowClear />
+              <Input placeholder={t('field.supplier.contactPersonPlaceholder')}  allowClear />
             </Form.Item>
           ),
         },
@@ -57,7 +57,6 @@ export const SupplierContactsFormTable: React.FC<SupplierContactsFormTableProps>
             <Form.Item name={[index, 'contactTitle']} style={{ margin: 0 }}>
               <Select
                 placeholder={t('field.supplier.contactTitlePlaceholder')}
-                size="small"
                 allowClear
                 showSearch
                 optionFilterProp="label"
@@ -91,7 +90,7 @@ export const SupplierContactsFormTable: React.FC<SupplierContactsFormTableProps>
               style={{ margin: 0 }}
               rules={[{ max: 20, message: t('field.supplier.phoneMaxLength') }]}
             >
-              <Input placeholder={t('field.supplier.phonePlaceholder')} size="small" allowClear />
+              <Input placeholder={t('field.supplier.phonePlaceholder')}  allowClear />
             </Form.Item>
           ),
         },
@@ -108,7 +107,7 @@ export const SupplierContactsFormTable: React.FC<SupplierContactsFormTableProps>
                 { max: 100, message: t('field.supplier.emailMaxLength') },
               ]}
             >
-              <Input placeholder={t('field.supplier.emailPlaceholder')} size="small" allowClear />
+              <Input placeholder={t('field.supplier.emailPlaceholder')}  allowClear />
             </Form.Item>
           ),
         },

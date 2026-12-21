@@ -77,13 +77,20 @@ class MaterialGroup(BaseModel):
         null=True,
         description="分场景默认质检策略（组内物料未单独配置 inspection_stages 时继承）",
     )
-    
+
+    # 外部同步开关：默认开启；任一级上级关闭时，本组及下级物料对外发送均被阻断
+    #（有效状态判定见 services/material_group_sync_state.py，入站接入与对外发送共用）。
+    sync_enabled = fields.BooleanField(
+        default=True,
+        description="是否同步到外部系统（关闭后本组及下级分组的物料不再对外发送）",
+    )
+
     # 状态信息
     is_active = fields.BooleanField(default=True, description="是否启用")
-    
+
     # 软删除字段
     deleted_at = fields.DatetimeField(null=True, description="删除时间（软删除）")
-    
+
     def __str__(self):
         """字符串表示"""
         return f"{self.code} - {self.name}"
@@ -238,6 +245,12 @@ class Material(BaseModel):
     brand = fields.CharField(max_length=100, null=True, description="品牌")
     model = fields.CharField(max_length=100, null=True, description="型号")
     texture = fields.CharField(max_length=100, null=True, description="材质（如：钢、塑料、铝合金等）")
+    texture_ref = fields.ForeignKeyField(
+        "models.MaterialTexture",
+        related_name="materials",
+        null=True,
+        description="材质档案引用（texture 文本为显示名快照，档案改名时按本引用级联更新）",
+    )
     inventory_category = fields.CharField(
         max_length=32,
         null=True,

@@ -186,6 +186,7 @@ class PurchaseInvoiceTaxService:
                 invoice_date=orig.invoice_date,
                 invoice_type=orig.invoice_type,
                 tax_period=orig.tax_period,
+                currency=str(getattr(orig, "currency", None) or "CNY"),
                 tax_rate=orig.tax_rate,
                 invoice_amount=neg_excl,
                 tax_amount=neg_tax,

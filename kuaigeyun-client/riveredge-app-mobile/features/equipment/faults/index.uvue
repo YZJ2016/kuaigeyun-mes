@@ -20,6 +20,10 @@
 		<view class="card" v-if="openedText.length > 0">
 			<text class="title">故障详情</text>
 			<text class="hint">{{ openedText }}</text>
+			<view v-if="canArrive && completeUuid.length == 0">
+				<action-button label="开始维修" tone="primary" :disabled="loading || detailLoading" :busy="busy" busy-label="提交中" @press="submitArrive" />
+				<text v-if="formError.length > 0" class="error">{{ formError }}</text>
+			</view>
 			<view v-if="completeUuid.length > 0">
 				<text class="hint" id="fault-field-result">维修结果：{{ repairResult.length > 0 ? repairResult : '请选择' }}</text>
 				<view class="choices">
@@ -37,7 +41,7 @@
 				<action-button label="填写维修结果" tone="primary" :disabled="loading || detailLoading" :busy="busy" busy-label="提交中" @press="submitComplete" />
 				<text v-if="formError.length > 0" class="error">{{ formError }}</text>
 			</view>
-			<text v-else-if="openedPending" class="hint">这条故障还没有可完工的维修单</text>
+			<text v-else-if="openedPending && !canArrive" class="hint">这条故障还没有可完工的维修单</text>
 		</view>
 		<view class="card">
 			<text class="title">新建故障</text>
@@ -106,6 +110,9 @@
 	const queryUuid = ref('')
 	const openedText = ref('')
 	const openedPending = ref(false)
+	const openedFaultUuid = ref('')
+	const openedEquipmentUuid = ref('')
+	const canArrive = ref(false)
 	const completeUuid = ref('')
 	const repairResult = ref('')
 	const faultCauseText = ref('')
@@ -190,6 +197,7 @@
 
 	function clearComplete(): void {
 		completeUuid.value = ''
+		canArrive.value = false
 		repairResult.value = ''
 		faultCauseText.value = ''
 		repairContentText.value = ''
@@ -326,10 +334,14 @@
 				fieldText(body, 'fault_description')
 			])
 			openedPending.value = status == '待处理' || status == '处理中'
+			openedFaultUuid.value = fieldText(body, 'uuid')
+			openedEquipmentUuid.value = fieldText(body, 'equipment_uuid')
 			clearComplete()
 			if (openedText.value.length == 0) {
 				errorText.value = '未打开故障'
 				openedPending.value = false
+				openedFaultUuid.value = ''
+				openedEquipmentUuid.value = ''
 			} else if (openedPending.value) {
 				await findRepair(faultUuid)
 			}
@@ -357,9 +369,42 @@
 			const arrival = fieldText(row, 'arrival_at')
 			if (uuid.length > 0 && status == '进行中' && arrival.length > 0) {
 				completeUuid.value = uuid
+				canArrive.value = false
 				return
 			}
 		}
+		canArrive.value = openedFaultUuid.value.length > 0 && openedEquipmentUuid.value.length > 0
+	}
+
+	async function submitArrive(): Promise<void> {
+		if (busy.value) {
+			return
+		}
+		const faultUuid = openedFaultUuid.value
+		const equipmentUuid = openedEquipmentUuid.value
+		if (faultUuid.length == 0 || equipmentUuid.length == 0) {
+			formError.value = '这条故障缺少设备，不能开始维修'
+			return
+		}
+		busy.value = true
+		formError.value = ''
+		messageText.value = ''
+		try {
+			const data = new UTSJSONObject()
+			data.set('equipment_uuid', equipmentUuid)
+			await request({
+				url: '/api/v1/apps/kuaizhizao/equipment-faults/' + encodeURIComponent(faultUuid) + '/arrive',
+				method: 'POST',
+				data: data
+			})
+			messageText.value = '已开始维修'
+			busy.value = false
+			await openFault(faultUuid)
+			return
+		} catch (e) {
+			formError.value = readError(e)
+		}
+		busy.value = false
 	}
 
 	async function submitComplete(): Promise<void> {

@@ -392,6 +392,16 @@ class MergeSettlementService:
             tenant_id, "SALES_INVOICE_CODE", prefix=f"SI{today_site_str()}"
         )
 
+        from apps.kuaicaiwu.services.invoice_currency import resolve_sales_invoice_currency
+
+        sales_currency = await resolve_sales_invoice_currency(
+            tenant_id,
+            request_currency=getattr(data, "currency", None),
+            source_type="receivable",
+            source_ids=[sid for sid, _ in lines],
+            receivable_id=receivable_id,
+        )
+
         async with in_transaction():
             create_payload = {
                 "tenant_id": tenant_id,
@@ -400,6 +410,7 @@ class MergeSettlementService:
                 "invoice_number": data.invoice_number or "",
                 "invoice_date": data.invoice_date,
                 "invoice_type": data.invoice_type or "增值税专用发票",
+                "currency": sales_currency,
                 "partner_id": customer_id,
                 "partner_name": customer_name,
                 "tax_rate": float(rate),
@@ -530,8 +541,9 @@ class MergeSettlementService:
             payable_id=payable_id if len(lines) == 1 else None,
             payable_code=payable_code,
             notes=data.notes,
-            source_type="payable" if len(lines) == 1 else None,
-            source_id=payable_id if len(lines) == 1 else None,
+            source_type="payable",
+            source_id=int(lines[0][0]),
+            source_ids=[sid for sid, _ in lines],
         )
 
         allocated_code = await self.purchase_invoice_svc.generate_code(

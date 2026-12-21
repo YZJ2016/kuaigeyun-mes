@@ -11,6 +11,7 @@ from typing import Dict, List, Optional
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 from apps.kuaizhizao.constants.price_type import DEFAULT_PURCHASE_PRICE_TYPE, normalize_price_type
+from apps.kuaizhizao.schemas.document_lifecycle import DocumentLifecycleIntentMixin
 from apps.kuaizhizao.services.document_action_policy.types import PurchaseInquiryCapabilities
 from core.schemas.base import BaseSchema
 
@@ -129,7 +130,7 @@ class UpsertSupplierQuoteRequest(BaseModel):
     items: List[PurchaseSupplierQuoteItemBase] = Field(default_factory=list)
 
 
-class PurchaseInquiryCreate(BaseModel):
+class PurchaseInquiryCreate(DocumentLifecycleIntentMixin, BaseModel):
     model_config = ConfigDict(populate_by_name=True)
 
     inquiry_code: Optional[str] = None

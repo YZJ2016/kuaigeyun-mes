@@ -402,8 +402,13 @@ class IncomingInspectionService(AppBaseService[IncomingInspection]):
         """获取来料检验单列表"""
         query = IncomingInspection.filter(tenant_id=tenant_id, deleted_at__isnull=True)
 
-        if filters.get('status'):
-            query = query.filter(status=filters['status'])
+        from core.utils.list_query_csv import resolve_single_or_in
+
+        incoming_status_values = resolve_single_or_in(filters.get('status'), filters.get('status_in'))
+        if len(incoming_status_values) == 1:
+            query = query.filter(status=incoming_status_values[0])
+        elif len(incoming_status_values) > 1:
+            query = query.filter(status__in=incoming_status_values)
         if filters.get('quality_status'):
             query = query.filter(quality_status=filters['quality_status'])
         if filters.get('supplier_id'):
@@ -3618,8 +3623,13 @@ class ProcessInspectionService(AppBaseService[ProcessInspection]):
         await self._heal_duplicate_pending_process_inspections(tenant_id)
         query = ProcessInspection.filter(tenant_id=tenant_id, deleted_at__isnull=True)
 
-        if filters.get('status'):
-            query = query.filter(status=filters['status'])
+        from core.utils.list_query_csv import resolve_single_or_in
+
+        process_status_values = resolve_single_or_in(filters.get('status'), filters.get('status_in'))
+        if len(process_status_values) == 1:
+            query = query.filter(status=process_status_values[0])
+        elif len(process_status_values) > 1:
+            query = query.filter(status__in=process_status_values)
         if filters.get('quality_status'):
             query = query.filter(quality_status=filters['quality_status'])
         if filters.get('work_order_id'):
@@ -5322,8 +5332,13 @@ class FinishedGoodsInspectionService(AppBaseService[FinishedGoodsInspection]):
         """获取成品检验单列表"""
         query = FinishedGoodsInspection.filter(tenant_id=tenant_id, deleted_at__isnull=True)
 
-        if filters.get('status'):
-            query = query.filter(status=filters['status'])
+        from core.utils.list_query_csv import resolve_single_or_in
+
+        finished_status_values = resolve_single_or_in(filters.get('status'), filters.get('status_in'))
+        if len(finished_status_values) == 1:
+            query = query.filter(status=finished_status_values[0])
+        elif len(finished_status_values) > 1:
+            query = query.filter(status__in=finished_status_values)
         if filters.get('quality_status'):
             query = query.filter(quality_status=filters['quality_status'])
         if filters.get('work_order_id'):

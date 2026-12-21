@@ -199,6 +199,7 @@ export const MaterialGroupFormModal: React.FC<MaterialGroupFormModalProps> = ({
               parentId: group.parentId,
               description: group.description,
               isActive: group.isActive,
+              syncEnabled: group.syncEnabled ?? (group as { sync_enabled?: boolean }).sync_enabled ?? true,
               processRouteId:
                 group.processRouteId ??
                 (group as { process_route_id?: number }).process_route_id ??
@@ -210,6 +211,7 @@ export const MaterialGroupFormModal: React.FC<MaterialGroupFormModalProps> = ({
             }
           : {
               isActive: true,
+              syncEnabled: true,
               ...(parentIdPreset != null ? { parentId: parentIdPreset } : {}),
             }
       }
@@ -287,6 +289,21 @@ export const MaterialGroupFormModal: React.FC<MaterialGroupFormModalProps> = ({
                 <ProFormSwitch
                   name="isActive"
                   label={t('app.master-data.materials.enabledStatusLabel')}
+                  checkedChildren={t('common.enabled')}
+                  unCheckedChildren={t('common.disabled')}
+                />
+                <ProFormSwitch
+                  name="syncEnabled"
+                  label={
+                    <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+                      <span>{t('app.master-data.materials.groupSyncEnabledLabel')}</span>
+                      <Tooltip title={t('app.master-data.materials.groupSyncEnabledHint')}>
+                        <QuestionCircleOutlined
+                          style={{ color: 'rgba(0,0,0,.45)', fontSize: 14, cursor: 'help' }}
+                        />
+                      </Tooltip>
+                    </span>
+                  }
                   checkedChildren={t('common.enabled')}
                   unCheckedChildren={t('common.disabled')}
                 />

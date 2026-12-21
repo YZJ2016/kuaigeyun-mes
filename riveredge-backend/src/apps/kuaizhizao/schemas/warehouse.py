@@ -19,6 +19,7 @@ from apps.kuaizhizao.services.document_action_policy.types import (
     InboundHubCapabilities,
     OutboundHubCapabilities,
 )
+from apps.kuaizhizao.schemas.document_lifecycle import DocumentLifecycleIntentMixin
 from apps.kuaizhizao.schemas.document_line_dual_quantity import (
     DocumentLineDualQuantitySchemaMixin,
 )
@@ -79,7 +80,7 @@ class ProductionPickingBlankItemCreate(DocumentLineDualQuantitySchemaMixin, Base
     notes: Optional[str] = Field(None, description="行备注")
 
 
-class ProductionPickingCreate(ProductionPickingBase):
+class ProductionPickingCreate(DocumentLifecycleIntentMixin, ProductionPickingBase):
     """生产领料单创建schema"""
     items: Optional[List[ProductionPickingBlankItemCreate]] = Field(
         None, description="领料明细（空白建单必填）"
@@ -929,7 +930,7 @@ class SalesDeliveryBase(DocumentStaffSchemaMixin, BaseSchema):
         return apply_payment_method_mix_to_mapping(data)
 
 
-class SalesDeliveryCreate(SalesDeliveryBase):
+class SalesDeliveryCreate(DocumentLifecycleIntentMixin, SalesDeliveryBase):
     """销售出库单创建schema"""
     items: Optional[List["SalesDeliveryItemCreate"]] = Field(None, description="出库明细列表")
 
@@ -1309,7 +1310,7 @@ class PurchaseReceiptItemResponse(PurchaseReceiptItemBase):
 
 # === 采购入库单（主表，需要在明细之后定义） ===
 
-class PurchaseReceiptCreate(PurchaseReceiptBase):
+class PurchaseReceiptCreate(DocumentLifecycleIntentMixin, PurchaseReceiptBase):
     """采购入库单创建schema"""
     items: Optional[List[PurchaseReceiptItemCreate]] = Field(default_factory=list, description="入库单明细列表")
 
@@ -1437,7 +1438,7 @@ class SalesReturnBase(DocumentStaffSchemaMixin, BaseSchema):
     attachments: Optional[List[dict]] = Field(None, description="附件列表")
 
 
-class SalesReturnCreate(SalesReturnBase):
+class SalesReturnCreate(DocumentLifecycleIntentMixin, SalesReturnBase):
     """销售退货单创建schema"""
     items: Optional[List["SalesReturnItemCreate"]] = Field(None, description="退货明细列表")
 
@@ -1617,7 +1618,7 @@ class PurchaseReturnBase(BaseSchema):
     attachments: Optional[List[dict]] = Field(None, description="附件列表")
 
 
-class PurchaseReturnCreate(PurchaseReturnBase):
+class PurchaseReturnCreate(DocumentLifecycleIntentMixin, PurchaseReturnBase):
     """采购退货单创建schema"""
     items: Optional[List["PurchaseReturnItemCreate"]] = Field(None, description="退货明细列表")
 
@@ -2004,6 +2005,9 @@ class OtherOutboundCreate(OtherOutboundBase):
 class OtherOutboundItemEditLine(DocumentLineDualQuantitySchemaMixin, BaseSchema):
     """其他出库单明细编辑行（确认出库前）"""
     id: int = Field(..., description="明细ID")
+    material_id: Optional[int] = Field(None, description="物料ID（换料时传入，服务端按物料重写编码/名称/规格/单位快照）")
+    warehouse_id: Optional[int] = Field(None, description="行出库仓库ID（换仓时传入）")
+    warehouse_name: Optional[str] = Field(None, max_length=100, description="行出库仓库名称（展示兜底，真源按仓库ID）")
     outbound_quantity: Optional[float] = Field(None, gt=0, description="出库数量")
     unit_price: Optional[float] = Field(None, ge=0, description="单价（选填，不自动带价）")
     location_id: Optional[int] = Field(None, description="库位ID")

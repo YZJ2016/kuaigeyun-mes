@@ -460,9 +460,10 @@ class AuthService:
             ...     )
             ... )
         """
-        from infra.domain.tenant.tenant_access import require_operational_tenant_by_id
-
-        tenant = await require_operational_tenant_by_id(data.tenant_id)
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="已关闭凭组织编号自行注册加入",
+        )
         
         # 检查组织内用户名是否已存在（排除已软删除的用户，允许复用被删用户的用户名）
         # spec 143：注册过程以目标组织身份执行（查询被过滤到该组织）
@@ -644,8 +645,14 @@ class AuthService:
         user_service = UserService()
         tenant_service = TenantService()
         
-        # 确定要使用的组织 ID
-        tenant_id = data.tenant_id
+        # 匿名按组织编号加入已关闭；个人注册只进入默认组织
+        if data.tenant_id is not None:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="已关闭凭组织编号自行注册加入",
+            )
+
+        tenant_id = None
         
         # 如果没有提供 tenant_id，使用默认组织
         if tenant_id is None:
@@ -1012,6 +1019,36 @@ class AuthService:
             from infra.domain.tenant.tenant_access import require_operational_tenant_by_id
 
             await require_operational_tenant_by_id(final_tenant_id)
+
+        from core.domain.security.password_policy import (
+            is_default_sequential_password,
+            login_password_disposition,
+        )
+
+        if is_default_sequential_password(data.password):
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="当前口令已停用，请联系管理员重置密码",
+            )
+
+        if not is_infra_admin and final_tenant_id is not None:
+            from core.services.security.password_policy_service import PasswordPolicyService
+            from core.services.security.password_user_utils import build_password_user_context
+
+            password_policy = await PasswordPolicyService.get_policy(final_tenant_id)
+            disposition = login_password_disposition(
+                data.password,
+                password_policy,
+                user_context=build_password_user_context(user),
+            )
+            if disposition == "refuse":
+                raise HTTPException(
+                    status_code=status.HTTP_403_FORBIDDEN,
+                    detail="当前口令已停用，请联系管理员重置密码",
+                )
+            if disposition == "force_change" and not bool(getattr(user, "must_change_password", False)):
+                user.must_change_password = True
+                await user.save(update_fields=["must_change_password", "updated_at"])
         
         # 6. 生成登录结果（总入口组织列表仅含本次密码验过的租户）
         result = await self.generate_login_result(

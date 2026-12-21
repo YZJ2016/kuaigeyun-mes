@@ -41,7 +41,11 @@ export type WorkOrderOperationFormRow = {
   piece_rate?: number
   work_requirement?: string
   is_outsourced?: boolean
+  outsource_kind?: string
+  outsource_lead_time_days?: number
   outsource_supplier_name?: string
+  default_outsource_supplier_id?: number
+  default_outsource_supplier_name?: string
   has_reporting?: boolean
 }
 

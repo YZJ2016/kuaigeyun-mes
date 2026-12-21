@@ -91,6 +91,11 @@ import { UniWorkflowActions } from '../../../../../components/uni-workflow-actio
 import { UniLifecycleStepper } from '../../../../../components/uni-lifecycle';
 import { DocumentTrackingTimelineBody, useDocumentTracking } from '../../../../../components/document-tracking-panel';
 import { LIST_LIFECYCLE_STAGE_FIELD } from '../../../../../utils/listLifecycleStage';
+import {
+  encodeSingleOrInQuery,
+  pickProTableFilterValues,
+  withColumnHeaderFilters,
+} from '../../../../../utils/proTableColumnFilters';
 import { buildFutureDateShortcutFieldProps, FutureDatePicker } from '../../../../../utils/futureDatePickerShortcuts';
 import { ListUniLifecycleCell } from '../../sales-management/shared/ListUniLifecycleCell';
 import { createListAuditPhaseColumn } from '../../sales-management/shared/listAuditPhaseColumn';
@@ -663,7 +668,11 @@ const PurchaseInquiriesPage: React.FC = () => {
       }
     } else {
       const flowExtras = documentFlowSubmitExtrasRef.current;
-      const createPayload = flowExtras ? { ...payload, ...flowExtras } : payload;
+      const createPayload = {
+        ...payload,
+        ...(flowExtras ?? {}),
+        ...(shouldCommit ? {} : { skipPostCreateLifecycle: true }),
+      };
       const doc = await createPurchaseInquiry(createPayload);
       savedId = doc.id;
       if (flowExtras) {
@@ -1333,17 +1342,21 @@ const PurchaseInquiriesPage: React.FC = () => {
       formItemProps: formDateRangeFormItemProps,
     },
     ...(purchaseInquiryAuditColumn ? [purchaseInquiryAuditColumn] : []),
-    {
-      title: t('app.kuaizhizao.purchaseInquiry.colLifecycle'),
-      key: 'lifecycle',
-      dataIndex: LIST_LIFECYCLE_STAGE_FIELD,
-      fixed: 'right',
-      valueType: 'select',
-      valueEnum: purchaseInquiryLifecycleValueEnum,
-      render: (_, record) => (
-        <ListUniLifecycleCell lifecycle={getPurchaseInquiryLifecycle(record as Record<string, unknown>)} />
-      ),
-    },
+    withColumnHeaderFilters(
+      {
+        title: t('app.kuaizhizao.purchaseInquiry.colLifecycle'),
+        key: 'lifecycle',
+        dataIndex: LIST_LIFECYCLE_STAGE_FIELD,
+        fixed: 'right',
+        valueType: 'select',
+        valueEnum: purchaseInquiryLifecycleValueEnum,
+        render: (_, record) => (
+          <ListUniLifecycleCell lifecycle={getPurchaseInquiryLifecycle(record as Record<string, unknown>)} />
+        ),
+      },
+      purchaseInquiryLifecycleValueEnum,
+      { filterMultiple: true },
+    ),
     {
       title: t('common.actions'),
       key: 'option',
@@ -1543,21 +1556,25 @@ const PurchaseInquiriesPage: React.FC = () => {
           return <DocumentPushProgressBar percent={percent} />;
         },
       },
-      {
-        title: t('app.kuaizhizao.purchaseInquiry.colLifecycle'),
-        dataIndex: LIST_LIFECYCLE_STAGE_FIELD,
-        fixed: 'right',
-        hideInSearch: false,
-        valueEnum: purchaseInquiryLifecycleValueEnum,
-        render: (_, record) => (
-          <ListUniLifecycleCell
-            lifecycle={getPurchaseInquiryLifecycle({
-              status: record.status,
-              review_status: record.review_status,
-            } as Record<string, unknown>)}
-          />
-        ),
-      },
+      withColumnHeaderFilters(
+        {
+          title: t('app.kuaizhizao.purchaseInquiry.colLifecycle'),
+          dataIndex: LIST_LIFECYCLE_STAGE_FIELD,
+          fixed: 'right',
+          hideInSearch: false,
+          valueEnum: purchaseInquiryLifecycleValueEnum,
+          render: (_, record) => (
+            <ListUniLifecycleCell
+              lifecycle={getPurchaseInquiryLifecycle({
+                status: record.status,
+                review_status: record.review_status,
+              } as Record<string, unknown>)}
+            />
+          ),
+        },
+        purchaseInquiryLifecycleValueEnum,
+        { filterMultiple: true },
+      ),
         ],
         GLOBAL_DOC_DETAIL_TABLE_FIELD_RANK,
       ),
@@ -1568,14 +1585,31 @@ const PurchaseInquiriesPage: React.FC = () => {
     async (
       params: Record<string, unknown>,
       sort?: Record<string, 'ascend' | 'descend' | null>,
-      _filter?: Record<string, unknown>,
+      filter?: Record<string, unknown>,
       searchFormValues?: Record<string, unknown>,
     ) => {
-      const apiParams = resolvePurchaseInquiryListApiParams(
-        params,
-        sort,
-        searchFormValues,
-      ) as Parameters<typeof listPurchaseInquiries>[0];
+      const headerStages = pickProTableFilterValues(
+        filter as Record<string, (React.Key | boolean)[] | null> | undefined,
+        LIST_LIFECYCLE_STAGE_FIELD,
+      );
+      const mergedSearch = {
+        ...(searchFormValues ?? {}),
+        ...(headerStages.length === 1
+          ? { [LIST_LIFECYCLE_STAGE_FIELD]: headerStages[0] }
+          : {}),
+      };
+      const apiParams = {
+        ...resolvePurchaseInquiryListApiParams(
+          params,
+          sort,
+          headerStages.length > 1
+            ? { ...(searchFormValues ?? {}), [LIST_LIFECYCLE_STAGE_FIELD]: undefined }
+            : mergedSearch,
+        ),
+        ...(headerStages.length > 1
+          ? encodeSingleOrInQuery(LIST_LIFECYCLE_STAGE_FIELD, headerStages)
+          : {}),
+      } as Parameters<typeof listPurchaseInquiries>[0];
       const list = await listPurchaseInquiries(apiParams);
       const inquiries = list.data ?? [];
       // 行缓存唯一真源：onTableDataChange（prefetch 会走本 request，禁止在此覆盖）

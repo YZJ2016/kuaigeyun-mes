@@ -79,7 +79,12 @@ export function buildSalesContractLifecycleValueEnum(
 export function resolveSalesContractListLifecycleParams(
   searchFormValues?: Record<string, unknown> | null,
   params?: Record<string, unknown> | null,
-): { status?: string } {
+): { status?: string; status_in?: string } {
+  const stageIn =
+    typeof searchFormValues?.lifecycle_stage_in === 'string'
+      ? searchFormValues.lifecycle_stage_in.trim()
+      : '';
+  if (stageIn) return { status_in: stageIn };
   const stage = resolveListLifecycleStageFromSearch(searchFormValues, params, {
     allowedStages: [...SALES_CONTRACT_LIFECYCLE_STAGE_LABELS, '已关闭'],
   });
@@ -110,7 +115,10 @@ export function resolveSalesContractListApiParams(
     limit: params.pageSize || 20,
     keyword: pickListSearchKeyword(searchFormValues),
     contract_code: pickSearchString(searchFormValues, 'contract_code'),
-    status: lifecycleParams.status ?? pickSearchString(searchFormValues, 'status'),
+    status: lifecycleParams.status_in
+      ? undefined
+      : lifecycleParams.status ?? pickSearchString(searchFormValues, 'status'),
+    status_in: lifecycleParams.status_in,
     customer_id:
       customerIdRaw != null && Number.isFinite(Number(customerIdRaw))
         ? Number(customerIdRaw)

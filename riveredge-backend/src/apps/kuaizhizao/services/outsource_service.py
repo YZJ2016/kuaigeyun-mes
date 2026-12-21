@@ -1198,6 +1198,7 @@ class OutsourceService(AppBaseService[OutsourceOrder]):
         work_order_id: Optional[int] = None,
         supplier_id: Optional[int] = None,
         status: Optional[str] = None,
+        status_in: Optional[str] = None,
         code: Optional[str] = None,
         work_order_code: Optional[str] = None,
         operation_name: Optional[str] = None,
@@ -1249,8 +1250,13 @@ class OutsourceService(AppBaseService[OutsourceOrder]):
             query = query.filter(work_order_id=work_order_id)
         if supplier_id:
             query = query.filter(supplier_id=supplier_id)
-        if status:
-            query = query.filter(status=status)
+        from core.utils.list_query_csv import resolve_single_or_in
+
+        status_values = resolve_single_or_in(status, status_in)
+        if len(status_values) == 1:
+            query = query.filter(status=status_values[0])
+        elif len(status_values) > 1:
+            query = query.filter(status__in=status_values)
         c = (code or "").strip()
         if c:
             query = query.filter(code__icontains=c)

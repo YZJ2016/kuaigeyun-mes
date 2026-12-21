@@ -32,6 +32,7 @@ from core.utils.timezone_utils import (
     today_site_str,
     to_api_isoformat,
 )
+from core.utils.list_query_csv import resolve_single_or_in
 from apps.common.audit_actor import audit_response_fields
 from apps.kuaizhizao.constants.work_order_inbound_status import (
     WORK_ORDER_INBOUND_ALLOWED_STATUSES,
@@ -511,6 +512,17 @@ def sales_delivery_confirm_blocked_by_review(
     if not audit_required:
         return False
     return str(review_status or "").strip() not in _SALES_DELIVERY_REVIEW_APPROVED
+
+
+def _apply_list_status_filter(query, filters: Dict[str, Any]):
+    values = resolve_single_or_in(filters.get("status"), filters.get("status_in"))
+    if len(values) == 1:
+        return query.filter(status=values[0])
+    if len(values) > 1:
+        return query.filter(status__in=values)
+    return query
+
+
 _PULL_LINE_CARRY_FIELDS = (
     "notes",
     "production_date",
@@ -3002,7 +3014,15 @@ class ProductionPickingService(AppBaseService[ProductionPicking]):
                 str(picking_data.picking_code or "").strip()
                 or await self.generate_code(tenant_id, "PRODUCTION_PICKING_CODE", prefix=f"PP{today}")
             )
-            initial_status, initial_review = await self._resolve_picking_create_status(tenant_id)
+            from apps.kuaizhizao.services.manual_create_auto_lifecycle import (
+                explicit_save_draft_requested,
+            )
+
+            save_draft_only = explicit_save_draft_requested(picking_data)
+            if save_draft_only:
+                initial_status, initial_review = "草稿", "草稿"
+            else:
+                initial_status, initial_review = await self._resolve_picking_create_status(tenant_id)
             payload = picking_data.model_dump(
                 exclude_unset=True, exclude={"created_by", "items", "picking_code"}
             )
@@ -3026,9 +3046,12 @@ class ProductionPickingService(AppBaseService[ProductionPicking]):
                 tenant_id, work_order_id, picking, created_by
             )
 
-        detail = await self._start_production_picking_approval_after_create(
-            tenant_id, int(created_picking_id), created_by
-        )
+        if save_draft_only:
+            detail = await self.get_production_picking_by_id(tenant_id, int(created_picking_id))
+        else:
+            detail = await self._start_production_picking_approval_after_create(
+                tenant_id, int(created_picking_id), created_by
+            )
         return ProductionPickingResponse.model_validate(detail.model_dump())
 
     async def _link_work_order_to_production_picking(
@@ -3101,7 +3124,15 @@ class ProductionPickingService(AppBaseService[ProductionPicking]):
                 str(picking_data.picking_code or "").strip()
                 or await self.generate_code(tenant_id, "PRODUCTION_PICKING_CODE", prefix=f"PP{today}")
             )
-            initial_status, initial_review = await self._resolve_picking_create_status(tenant_id)
+            from apps.kuaizhizao.services.manual_create_auto_lifecycle import (
+                explicit_save_draft_requested,
+            )
+
+            save_draft_only = explicit_save_draft_requested(picking_data)
+            if save_draft_only:
+                initial_status, initial_review = "草稿", "草稿"
+            else:
+                initial_status, initial_review = await self._resolve_picking_create_status(tenant_id)
             resolved_picker_id = (
                 int(picking_data.picker_id) if picking_data.picker_id and int(picking_data.picker_id) > 0 else None
             )
@@ -3268,9 +3299,12 @@ class ProductionPickingService(AppBaseService[ProductionPicking]):
                 )
                 await ProductionPickingItem.bulk_create(line_rows)
 
-        detail = await self._start_production_picking_approval_after_create(
-            tenant_id, int(created_picking_id), created_by
-        )
+        if save_draft_only:
+            detail = await self.get_production_picking_by_id(tenant_id, int(created_picking_id))
+        else:
+            detail = await self._start_production_picking_approval_after_create(
+                tenant_id, int(created_picking_id), created_by
+            )
         return ProductionPickingResponse.model_validate(detail.model_dump())
 
     async def get_production_picking_by_id(self, tenant_id: int, picking_id: int) -> ProductionPickingWithItemsResponse:
@@ -3370,8 +3404,7 @@ class ProductionPickingService(AppBaseService[ProductionPicking]):
         query = ProductionPicking.filter(tenant_id=tenant_id, deleted_at__isnull=True)
 
         # 应用过滤条件
-        if filters.get('status'):
-            query = query.filter(status=filters['status'])
+        query = _apply_list_status_filter(query, filters)
         if filters.get('work_order_id'):
             wo_filter_id = int(filters["work_order_id"])
             item_picking_ids = await ProductionPickingItem.filter(
@@ -6875,8 +6908,7 @@ class ProductionReturnService(AppBaseService[ProductionReturn]):
                 current_user=current_user,
                 resource=INBOUND_SCOPE_RESOURCE,
             )
-        if filters.get("status"):
-            query = query.filter(status=filters["status"])
+        query = _apply_list_status_filter(query, filters)
         if filters.get("work_order_id"):
             query = query.filter(work_order_id=filters["work_order_id"])
         if filters.get("picking_id"):
@@ -7905,8 +7937,7 @@ class FinishedGoodsReceiptService(AppBaseService[FinishedGoodsReceipt]):
             )
 
         # 应用过滤条件
-        if filters.get('status'):
-            query = query.filter(status=filters['status'])
+        query = _apply_list_status_filter(query, filters)
         if filters.get('work_order_id'):
             query = query.filter(work_order_id=filters['work_order_id'])
         if filters.get("warehouse_id"):
@@ -10105,10 +10136,16 @@ class SalesDeliveryService(AppBaseService[SalesDelivery]):
         # 未在创建时校验批号的单据（如发货通知下推）不能自动确认出库，否则 confirm 会因缺批号失败。
         # 确认须在建单事务提交后执行（应收生成禁止与出库主事务嵌套）；失败则清理刚建的待出库单，
         # 禁止「提示无库存/保存失败却仍残留单据」（对齐借料自动出库失败不留单的产品预期）。
+        from apps.kuaizhizao.services.manual_create_auto_lifecycle import (
+            explicit_save_draft_requested,
+        )
+
+        save_draft_only = explicit_save_draft_requested(delivery_data)
         if (
             auto_confirm_sales_delivery
             and created_delivery_id
             and require_batch_serial_on_create
+            and not save_draft_only
         ):
             delivery_obj = await SalesDelivery.get_or_none(tenant_id=tenant_id, id=created_delivery_id)
             if delivery_obj and delivery_obj.status == "待出库":
@@ -10140,7 +10177,7 @@ class SalesDeliveryService(AppBaseService[SalesDelivery]):
                         f"销售出库自动确认失败，已冲回库存: {confirm_exc}"
                     ) from confirm_exc
 
-        if not skip_manual_create_auto_submit:
+        if not skip_manual_create_auto_submit and not save_draft_only:
             from apps.kuaizhizao.services.manual_create_auto_lifecycle import (
                 apply_manual_create_auto_submit,
             )
@@ -10429,8 +10466,7 @@ class SalesDeliveryService(AppBaseService[SalesDelivery]):
         )
 
         # 应用过滤条件
-        if filters.get('status'):
-            query = query.filter(status=filters['status'])
+        query = _apply_list_status_filter(query, filters)
         if filters.get('sales_order_id'):
             query = query.filter(sales_order_id=filters['sales_order_id'])
         if filters.get('customer_id'):
@@ -14078,8 +14114,14 @@ class PurchaseReceiptService(AppBaseService[PurchaseReceipt]):
         skip_manual_create_auto_submit: bool = False,
     ) -> PurchaseReceiptResponse:
         """创建采购入库单"""
-        auto_confirm_purchase_receipt = await self.business_config_service.auto_confirm_purchase_receipt(
-            tenant_id
+        from apps.kuaizhizao.services.manual_create_auto_lifecycle import (
+            explicit_save_draft_requested,
+        )
+
+        save_draft_only = explicit_save_draft_requested(receipt_data)
+        auto_confirm_purchase_receipt = (
+            await self.business_config_service.auto_confirm_purchase_receipt(tenant_id)
+            and not save_draft_only
         )
         created_receipt_id: Optional[int] = None
         response: Optional[PurchaseReceiptResponse] = None
@@ -14307,18 +14349,11 @@ class PurchaseReceiptService(AppBaseService[PurchaseReceipt]):
             total_quantity = Decimal(0)
             total_amount = Decimal(0)
             
-            # 获取供应商编码（用于批号规则变量）
-            supplier_code = None
             location_required, _ = await _get_warehouse_policy_flags(tenant_id)
             config = await self.business_config_service.get_business_config(tenant_id)
             quality_params = config.get("parameters", {}).get("quality", {})
             require_incoming_inspection = bool(quality_params.get("require_incoming_inspection_for_receipt"))
             supplier_id = getattr(receipt_data, "supplier_id", None)
-            if supplier_id:
-                from apps.master_data.models.supplier import Supplier
-                supplier = await Supplier.get_or_none(tenant_id=tenant_id, id=supplier_id, deleted_at__isnull=True)
-                if supplier:
-                    supplier_code = supplier.code
 
             pending_po_received: Dict[int, Decimal] = {}
             snap_supplier_id = int(supplier_id or 0) or None
@@ -14355,7 +14390,6 @@ class PurchaseReceiptService(AppBaseService[PurchaseReceipt]):
                     poi_by_id[int(poi.id)] = poi
 
             receipt_items = list(receipt_data.items or [])
-            from apps.kuaizhizao.services.batch_serial_helper import ensure_batch_no_for_item
             from apps.kuaizhizao.utils.document_line_material_snapshot import (
                 enrich_line_dicts_with_partner_snapshots,
                 snapshot_kwargs_for_orm,
@@ -14417,9 +14451,7 @@ class PurchaseReceiptService(AppBaseService[PurchaseReceipt]):
                         pending_po_received.get(purchase_order_item_id, Decimal("0")) + receipt_quantity
                     )
                 
-                # 批号管理物料：未填写批号时自动生成
                 from apps.master_data.models.material import Material
-                from apps.kuaizhizao.services.batch_serial_helper import ensure_batch_no_for_item
                 material = await Material.get_or_none(tenant_id=tenant_id, id=item_data.material_id, deleted_at__isnull=True)
                 if not material:
                     raise ValidationError(f"物料不存在: {item_data.material_id}")
@@ -14429,14 +14461,6 @@ class PurchaseReceiptService(AppBaseService[PurchaseReceipt]):
                     item_dict["material_name"] = str(material.name or "").strip()
                 if not item_dict.get("material_code") or not item_dict.get("material_name"):
                     raise ValidationError(f"物料 {item_data.material_id} 缺少编码或名称")
-                batch_no = await ensure_batch_no_for_item(
-                    tenant_id=tenant_id,
-                    material=material,
-                    item_data=item_data,
-                    supplier_code=supplier_code,
-                )
-                if batch_no is not None:
-                    item_dict["batch_number"] = batch_no
                 material_label = item_dict.get("material_name") or item_dict.get("material_code") or "未知物料"
                 await _resolve_line_location_into_mapping(
                     tenant_id,
@@ -15718,14 +15742,7 @@ class PurchaseReceiptService(AppBaseService[PurchaseReceipt]):
                 config = await self.business_config_service.get_business_config(tenant_id)
                 quality_params = config.get("parameters", {}).get("quality", {})
                 require_incoming_inspection = bool(quality_params.get("require_incoming_inspection_for_receipt"))
-                supplier_code = None
                 supplier_id = getattr(receipt, "supplier_id", None) or getattr(receipt_data, "supplier_id", None)
-                if supplier_id:
-                    from apps.master_data.models.supplier import Supplier
-
-                    supplier = await Supplier.get_or_none(tenant_id=tenant_id, id=supplier_id, deleted_at__isnull=True)
-                    if supplier:
-                        supplier_code = supplier.code
                 location_required, _ = await _get_warehouse_policy_flags(tenant_id)
                 pending_po_received: Dict[int, Decimal] = {}
                 snap_supplier_id = int(supplier_id or 0) or None
@@ -15761,7 +15778,6 @@ class PurchaseReceiptService(AppBaseService[PurchaseReceipt]):
                     for poi in await PurchaseOrderItem.filter(tenant_id=tenant_id, id__in=poi_ids):
                         poi_by_id[int(poi.id)] = poi
 
-                from apps.kuaizhizao.services.batch_serial_helper import ensure_batch_no_for_item
                 from apps.kuaizhizao.utils.document_line_material_snapshot import (
                     enrich_line_dicts_with_partner_snapshots,
                     snapshot_kwargs_for_orm,
@@ -15871,22 +15887,6 @@ class PurchaseReceiptService(AppBaseService[PurchaseReceipt]):
                         tenant_id, item_dict, effective_header_warehouse_id
                     )
 
-                    from apps.master_data.models.material import Material
-                    from apps.kuaizhizao.services.batch_serial_helper import ensure_batch_no_for_item
-
-                    material = await Material.get_or_none(
-                        tenant_id=tenant_id,
-                        id=getattr(item_data, "material_id", None),
-                        deleted_at__isnull=True,
-                    )
-                    auto_batch_no = None
-                    if material:
-                        auto_batch_no = await ensure_batch_no_for_item(
-                            tenant_id=tenant_id,
-                            material=material,
-                            item_data=item_data,
-                            supplier_code=supplier_code,
-                        )
                     # 行税率必填：只认入库行自己的税率（含显式 0%），不回查订单行或入库单头
                     line_tax_pct = _purchase_receipt_persisted_line_tax_rate(getattr(item_data, "tax_rate", None))
                     if line_tax_pct is None:
@@ -15915,8 +15915,6 @@ class PurchaseReceiptService(AppBaseService[PurchaseReceipt]):
                     item_dict["qualified_quantity"] = resolved_qualified_qty
                     item_dict["unqualified_quantity"] = resolved_unqualified_qty
                     item_dict["quality_status"] = resolved_quality_status
-                    if auto_batch_no is not None:
-                        item_dict["batch_number"] = auto_batch_no
                     poi_id = int(item_dict.get("purchase_order_item_id") or 0)
                     item_dict["purchase_order_item_id"] = poi_id if poi_id > 0 else None
 
@@ -15999,8 +15997,7 @@ class PurchaseReceiptService(AppBaseService[PurchaseReceipt]):
             )
 
         # 应用过滤条件
-        if filters.get('status'):
-            query = query.filter(status=filters['status'])
+        query = _apply_list_status_filter(query, filters)
         if filters.get('purchase_order_id'):
             query = query.filter(purchase_order_id=filters['purchase_order_id'])
         if filters.get("warehouse_id"):
@@ -16804,6 +16801,18 @@ class PurchaseReceiptService(AppBaseService[PurchaseReceipt]):
             from apps.master_data.models.material import Material
             from apps.kuaizhizao.services.batch_serial_helper import ensure_batch_no_for_item
 
+            # 采购入库确认发号使用本单供应商，避免回退到物料默认供应商
+            supplier_code = None
+            supplier_id = getattr(receipt, "supplier_id", None)
+            if supplier_id:
+                from apps.master_data.models.supplier import Supplier
+
+                supplier = await Supplier.get_or_none(
+                    tenant_id=tenant_id, id=supplier_id, deleted_at__isnull=True
+                )
+                if supplier:
+                    supplier_code = supplier.code
+
             items = await PurchaseReceiptItem.filter(
                 tenant_id=tenant_id, receipt_id=receipt_id
             ).all()
@@ -16814,7 +16823,9 @@ class PurchaseReceiptService(AppBaseService[PurchaseReceipt]):
                     continue
                 
                 if material.batch_managed and not item.batch_number:
-                    batch_no = await ensure_batch_no_for_item(tenant_id, material, item)
+                    batch_no = await ensure_batch_no_for_item(
+                        tenant_id, material, item, supplier_code=supplier_code
+                    )
                     if batch_no:
                         item.batch_number = batch_no
                         await item.save()
@@ -16969,6 +16980,7 @@ class PurchaseReceiptService(AppBaseService[PurchaseReceipt]):
                             **_inventory_posting_call_kwargs(posting),
                             warehouse_id=line_wh,
                             batch_no=item.batch_number or None,
+                            supplier_code=supplier_code,
                             **InventoryService.location_kwargs_from_line_item(item),
                             serial_nos=_parse_serial_numbers(getattr(item, "serial_numbers", None)) or None,
                             source_type="purchase_receipt",
@@ -18199,6 +18211,7 @@ class SalesReturnService(AppBaseService[SalesReturn]):
             if not skip_manual_create_auto_submit:
                 from apps.kuaizhizao.services.manual_create_auto_lifecycle import (
                     apply_manual_create_auto_submit,
+                    explicit_save_draft_requested,
                 )
 
                 await apply_manual_create_auto_submit(
@@ -18206,6 +18219,7 @@ class SalesReturnService(AppBaseService[SalesReturn]):
                     node_key="sales_return",
                     entity_id=int(return_obj.id),
                     operator_id=created_by,
+                    skip=explicit_save_draft_requested(return_data),
                 )
                 return_obj = await SalesReturn.get(tenant_id=tenant_id, id=return_obj.id)
 
@@ -19766,8 +19780,7 @@ class SalesReturnService(AppBaseService[SalesReturn]):
             orphan_resource=SALES_RETURN_SCOPE_RESOURCE,
         )
 
-        if filters.get('status'):
-            query = query.filter(status=filters['status'])
+        query = _apply_list_status_filter(query, filters)
         if filters.get('sales_delivery_id'):
             query = query.filter(sales_delivery_id=filters['sales_delivery_id'])
         if filters.get('customer_id'):
@@ -21270,6 +21283,7 @@ class PurchaseReturnService(AppBaseService[PurchaseReturn]):
         if not skip_manual_create_auto_submit:
             from apps.kuaizhizao.services.manual_create_auto_lifecycle import (
                 apply_manual_create_auto_submit,
+                explicit_save_draft_requested,
             )
 
             await apply_manual_create_auto_submit(
@@ -21277,6 +21291,7 @@ class PurchaseReturnService(AppBaseService[PurchaseReturn]):
                 node_key="purchase_return",
                 entity_id=int(return_obj.id),
                 operator_id=created_by,
+                skip=explicit_save_draft_requested(return_data),
             )
         return await self.get_purchase_return_by_id(tenant_id, return_obj.id)
     async def pull_from_purchase_order(
@@ -23038,8 +23053,7 @@ class PurchaseReturnService(AppBaseService[PurchaseReturn]):
 
         query = PurchaseReturn.filter(tenant_id=tenant_id, deleted_at__isnull=True)
 
-        if filters.get('status'):
-            query = query.filter(status=filters['status'])
+        query = _apply_list_status_filter(query, filters)
         if filters.get('purchase_receipt_id'):
             query = query.filter(purchase_receipt_id=filters['purchase_receipt_id'])
         if filters.get('supplier_id'):
@@ -23799,8 +23813,7 @@ class OtherInboundService(AppBaseService[OtherInbound]):
 
         query = OtherInbound.filter(tenant_id=tenant_id, deleted_at__isnull=True)
 
-        if filters.get("status"):
-            query = query.filter(status=filters["status"])
+        query = _apply_list_status_filter(query, filters)
         if filters.get("reason_type"):
             query = query.filter(reason_type=filters["reason_type"])
         if filters.get("warehouse_id"):
@@ -24682,8 +24695,7 @@ class OtherOutboundService(AppBaseService[OtherOutbound]):
         )
 
         query = OtherOutbound.filter(tenant_id=tenant_id)
-        if filters.get("status"):
-            query = query.filter(status=filters["status"])
+        query = _apply_list_status_filter(query, filters)
         if filters.get("reason_type"):
             query = query.filter(reason_type=filters["reason_type"])
         pick_department = str(filters.get("pick_department_name") or "").strip()
@@ -24831,8 +24843,14 @@ class OtherOutboundService(AppBaseService[OtherOutbound]):
                     set(existing),
                     {int(line.id) for line in outbound_data.items},
                 )
+                def _line_edited_material_id(line: Any) -> int:
+                    """编辑行生效物料：换料时取行上新物料，否则保留原行物料。"""
+                    if line.material_id is not None and int(line.material_id or 0) > 0:
+                        return int(line.material_id)
+                    return int(existing[int(line.id)].material_id)
+
                 material_ids = list(
-                    {int(existing[int(line.id)].material_id) for line in outbound_data.items if int(line.id) in existing}
+                    {_line_edited_material_id(line) for line in outbound_data.items if int(line.id) in existing}
                 )
                 materials = (
                     await Material.filter(
@@ -24844,11 +24862,21 @@ class OtherOutboundService(AppBaseService[OtherOutbound]):
                     else []
                 )
                 material_by_id = {m.id: m for m in materials}
+                wh_by_id = await _load_active_warehouses_by_ids(
+                    tenant_id,
+                    [
+                        int(line.warehouse_id)
+                        for line in outbound_data.items
+                        if line.warehouse_id is not None and int(line.warehouse_id or 0) > 0
+                    ],
+                )
+                unit_lookup = await _load_unit_name_lookup(tenant_id)
+                warehouse_params = await _load_warehouse_params(tenant_id)
                 # 行上没给生产日期 / 有效期的，按保存后的批号从批号档案取一次快照
                 batch_dates = await load_batch_date_snapshots(
                     tenant_id,
                     [
-                        (existing[int(line.id)].material_id, batch_no)
+                        (_line_edited_material_id(line), batch_no)
                         for line in outbound_data.items
                         for batch_no in (
                             [b for b, _q in _clean_outbound_batch_allocations(line.batch_allocations)]
@@ -24862,6 +24890,50 @@ class OtherOutboundService(AppBaseService[OtherOutbound]):
                     if not item:
                         raise ValidationError(f"出库明细不存在或不属于本单: {line.id}")
                     item_updates: dict = {}
+                    line_fields = getattr(line, "model_fields_set", set()) or set()
+                    edited_material_id = _line_edited_material_id(line)
+                    mat = material_by_id.get(edited_material_id)
+                    material_switched = edited_material_id != int(item.material_id)
+                    if material_switched:
+                        if not mat:
+                            raise ValidationError(f"物料不存在或已删除: {edited_material_id}")
+                        from apps.kuaizhizao.utils.material_unit_utils import (
+                            resolve_material_inventory_unit,
+                        )
+
+                        item_updates["material_id"] = int(mat.id)
+                        item_updates["material_code"] = str(mat.main_code or getattr(mat, "code", "") or "").strip()
+                        item_updates["material_name"] = str(mat.name or "").strip()
+                        item_updates["material_spec"] = getattr(mat, "specification", None)
+                        item_updates["material_unit"] = await _canonical_material_unit(
+                            tenant_id,
+                            unit=resolve_material_inventory_unit(mat),
+                            material=mat,
+                            unit_lookup=unit_lookup,
+                        )
+                        # 换料后原批号/序列号属于旧物料：行未显式给出时清空，避免按旧料快照误写
+                        if not _clean_outbound_batch_allocations(line.batch_allocations) and line.batch_number is None:
+                            item_updates["batch_number"] = None
+                            item_updates["production_date"] = None
+                            item_updates["expiry_date"] = None
+                        if "serial_numbers" not in line_fields:
+                            item_updates["serial_numbers"] = None
+                    warehouse_switched = False
+                    if "warehouse_id" in line_fields and line.warehouse_id is not None:
+                        new_wh_id = int(line.warehouse_id)
+                        if new_wh_id <= 0:
+                            raise ValidationError(f"物料 {item.material_code} 出库仓库无效: {line.warehouse_id}")
+                        warehouse_switched = new_wh_id != int(item.warehouse_id or 0)
+                        item_updates["warehouse_id"] = new_wh_id
+                        item_updates["warehouse_name"] = _warehouse_name_from_loaded(
+                            wh_by_id,
+                            new_wh_id,
+                            line.warehouse_name,
+                        )
+                        # 换仓后原库位属于旧仓库：行未显式给出库位时清空，由新仓重新选择
+                        if warehouse_switched and "location_id" not in line_fields and "location_code" not in line_fields:
+                            item_updates["location_id"] = None
+                            item_updates["location_code"] = None
                     qty = Decimal(str(item.outbound_quantity or 0))
                     if line.outbound_quantity is not None:
                         qty = Decimal(str(line.outbound_quantity))
@@ -24869,7 +24941,6 @@ class OtherOutboundService(AppBaseService[OtherOutbound]):
                             raise ValidationError(f"物料 {item.material_code} 出库数量须大于 0")
                         item_updates["outbound_quantity"] = qty
 
-                    line_fields = getattr(line, "model_fields_set", set()) or set()
                     if "unit_price" in line_fields and line.unit_price is not None:
                         unit_price = Decimal(str(line.unit_price))
                         if unit_price < 0:
@@ -24931,7 +25002,6 @@ class OtherOutboundService(AppBaseService[OtherOutbound]):
                     elif line.batch_number is not None:
                         item_updates["batch_number"] = str(line.batch_number).strip() or None
 
-                    mat = material_by_id.get(item.material_id)
                     effective_batch = (
                         item_updates.get("batch_number")
                         if "batch_number" in item_updates
@@ -24939,9 +25009,9 @@ class OtherOutboundService(AppBaseService[OtherOutbound]):
                     )
                     if "production_date" not in line_fields and effective_batch:
                         snapshot_production_date, snapshot_expiry_date = batch_dates.get(
-                            normalize_batch_date_key(item.material_id, effective_batch), (None, None)
+                            normalize_batch_date_key(edited_material_id, effective_batch), (None, None)
                         )
-                        if effective_batch != (getattr(item, "batch_number", None) or None):
+                        if material_switched or effective_batch != (getattr(item, "batch_number", None) or None):
                             # 换了批号：日期跟着新批号走
                             item_updates["production_date"] = snapshot_production_date
                             item_updates["expiry_date"] = snapshot_expiry_date
@@ -24960,6 +25030,7 @@ class OtherOutboundService(AppBaseService[OtherOutbound]):
                             serial_numbers=item_updates.get("serial_numbers", getattr(item, "serial_numbers", None)),
                             quantity=qty,
                             scene="其他出库编辑",
+                            warehouse_params=warehouse_params,
                         )
                     if item_updates:
                         await OtherOutboundItem.filter(tenant_id=tenant_id, id=item.id).update(
@@ -25045,12 +25116,14 @@ class OtherOutboundService(AppBaseService[OtherOutbound]):
         )
         first_batch, first_qty = plan.first.batch_number, plan.first.quantity
         unit_price = Decimal(str(item.unit_price or 0))
+        # 换料时 item_update 已带新 material_id：批号档案快照须按编辑后物料取
+        effective_material_id = int(item_update.get("material_id") or item.material_id)
         # 每个拆分行对应一个批号：生产日期 / 有效期按各自批号从批号档案取快照落到行上
         batch_dates = await load_batch_date_snapshots(
-            tenant_id, [(item.material_id, batch_no) for batch_no, _ in cleaned_allocs]
+            tenant_id, [(effective_material_id, batch_no) for batch_no, _ in cleaned_allocs]
         )
         first_production_date, first_expiry_date = batch_dates.get(
-            normalize_batch_date_key(item.material_id, first_batch), (None, None)
+            normalize_batch_date_key(effective_material_id, first_batch), (None, None)
         )
         item_update["batch_number"] = first_batch
         item_update["outbound_quantity"] = first_qty
@@ -25771,8 +25844,7 @@ class MaterialBorrowService(AppBaseService[MaterialBorrow]):
         )
 
         query = MaterialBorrow.filter(tenant_id=tenant_id, deleted_at__isnull=True)
-        if filters.get("status"):
-            query = query.filter(status=filters["status"])
+        query = _apply_list_status_filter(query, filters)
         if filters.get("warehouse_id"):
             query = query.filter(warehouse_id=filters["warehouse_id"])
         if filters.get("scoped_ids") is not None:
@@ -26762,8 +26834,7 @@ class MaterialReturnService(AppBaseService[MaterialReturn]):
         )
 
         query = MaterialReturn.filter(tenant_id=tenant_id, deleted_at__isnull=True)
-        if filters.get("status"):
-            query = query.filter(status=filters["status"])
+        query = _apply_list_status_filter(query, filters)
         if filters.get("borrow_id"):
             query = query.filter(borrow_id=filters["borrow_id"])
         if filters.get("warehouse_id"):

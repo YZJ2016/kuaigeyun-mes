@@ -57,6 +57,11 @@ import {
   pickSearchString,
   pickSearchTriStateBoolean,
 } from '../../../../utils/tableQueryKey';
+import {
+  encodeSingleOrInQuery,
+  pickProTableFilterValues,
+  withColumnHeaderFilters,
+} from '../../../../utils/proTableColumnFilters';
 /**
  * 账户管理列表页面组件
  */
@@ -69,6 +74,7 @@ const UserListPage: React.FC = () => {
   const navigate = useNavigate();
   const [departmentOptions, setDepartmentOptions] = useState<Array<{ label: string; value: string }>>([]);
   const [positionOptions, setPositionOptions] = useState<Array<{ label: string; value: string }>>([]);
+  const [headerFilterUsers, setHeaderFilterUsers] = useState<User[]>([]);
   const [roleOptions, setRoleOptions] = useState<Array<{ label: string; value: string }>>([]);
   const [roleMetaByUuid, setRoleMetaByUuid] = useState<Record<string, UserFormRoleMeta>>({});
   const [userFormOpen, setUserFormOpen] = useState(false);
@@ -177,6 +183,20 @@ const UserListPage: React.FC = () => {
   useEffect(() => {
     loadReferenceOptions();
   }, [loadReferenceOptions]);
+
+  useEffect(() => {
+    let cancelled = false;
+    void getUserList({ page: 1, page_size: 1000 })
+      .then((response) => {
+        if (!cancelled) setHeaderFilterUsers(response.items ?? []);
+      })
+      .catch(() => {
+        if (!cancelled) setHeaderFilterUsers([]);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   useEffect(() => {
     const refresh = () => {
@@ -607,56 +627,80 @@ const UserListPage: React.FC = () => {
         />
       ),
     },
-    {
-      title: t('field.user.username'),
-      dataIndex: 'username',
-      width: 140,
-      minWidth: 140,
-      uniTableKeepWidth: true,
-      resizable: false,
-      ellipsis: true,
-      sorter: true,
-    },
-    {
-      title: t('field.user.fullName'),
-      dataIndex: 'full_name',
-      width: 120,
-      minWidth: 120,
-      uniTableKeepWidth: true,
-      resizable: false,
-      ellipsis: true,
-    },
-    {
-      title: t('field.user.department'),
-      dataIndex: 'department_uuid',
-      width: 140,
-      minWidth: 140,
-      uniTableKeepWidth: true,
-      resizable: false,
-      ellipsis: true,
-      valueType: 'select',
-      fieldProps: {
-        options: departmentOptions,
-        showSearch: true,
+    withColumnHeaderFilters(
+      {
+        title: t('field.user.username'),
+        dataIndex: 'username',
+        width: 140,
+        minWidth: 140,
+        uniTableKeepWidth: true,
+        resizable: false,
+        ellipsis: true,
+        sorter: true,
       },
-      render: (_, record) =>
-        record.department ? resolvePresetDepartmentName(record.department, t) : '-',
-    },
-    {
-      title: t('field.user.position'),
-      dataIndex: 'position_uuid',
-      width: 120,
-      minWidth: 120,
-      uniTableKeepWidth: true,
-      resizable: false,
-      ellipsis: true,
-      valueType: 'select',
-      fieldProps: {
-        options: positionOptions,
+      Object.fromEntries(
+        [...new Set(headerFilterUsers.map((user) => String(user.username || '').trim()).filter(Boolean))].map(
+          (value) => [value, { text: value }],
+        ),
+      ),
+      { filterMultiple: true },
+    ),
+    withColumnHeaderFilters(
+      {
+        title: t('field.user.fullName'),
+        dataIndex: 'full_name',
+        width: 120,
+        minWidth: 120,
+        uniTableKeepWidth: true,
+        resizable: false,
+        ellipsis: true,
       },
-      render: (_, record) =>
-        record.position ? resolvePresetPositionName(record.position, t) : '-',
-    },
+      Object.fromEntries(
+        [...new Set(headerFilterUsers.map((user) => String(user.full_name || '').trim()).filter(Boolean))].map(
+          (value) => [value, { text: value }],
+        ),
+      ),
+      { filterMultiple: true },
+    ),
+    withColumnHeaderFilters(
+      {
+        title: t('field.user.department'),
+        dataIndex: 'department_uuid',
+        width: 140,
+        minWidth: 140,
+        uniTableKeepWidth: true,
+        resizable: false,
+        ellipsis: true,
+        valueType: 'select',
+        fieldProps: {
+          options: departmentOptions,
+          showSearch: true,
+        },
+        render: (_, record) =>
+          record.department ? resolvePresetDepartmentName(record.department, t) : '-',
+      },
+      Object.fromEntries(departmentOptions.map((item) => [item.value, { text: item.label }])),
+      { filterMultiple: true },
+    ),
+    withColumnHeaderFilters(
+      {
+        title: t('field.user.position'),
+        dataIndex: 'position_uuid',
+        width: 120,
+        minWidth: 120,
+        uniTableKeepWidth: true,
+        resizable: false,
+        ellipsis: true,
+        valueType: 'select',
+        fieldProps: {
+          options: positionOptions,
+        },
+        render: (_, record) =>
+          record.position ? resolvePresetPositionName(record.position, t) : '-',
+      },
+      Object.fromEntries(positionOptions.map((item) => [item.value, { text: item.label }])),
+      { filterMultiple: true },
+    ),
     {
       // 角色多枚徽章：唯一 RemainderFlex；抬高 minWidth 避免余量不足时徽章贴边/被裁
       title: t('field.user.roles'),
@@ -679,25 +723,41 @@ const UserListPage: React.FC = () => {
           },
         ),
     },
-    {
-      title: t('field.user.phone'),
-      dataIndex: 'phone',
-      width: 130,
-      minWidth: 130,
-      uniTableKeepWidth: true,
-      resizable: false,
-      ellipsis: true,
-    },
-    {
-      title: t('field.user.email'),
-      dataIndex: 'email',
-      width: 180,
-      minWidth: 180,
-      uniTableKeepWidth: true,
-      resizable: false,
-      ellipsis: true,
-      hideInSearch: true,
-    },
+    withColumnHeaderFilters(
+      {
+        title: t('field.user.phone'),
+        dataIndex: 'phone',
+        width: 130,
+        minWidth: 130,
+        uniTableKeepWidth: true,
+        resizable: false,
+        ellipsis: true,
+      },
+      Object.fromEntries(
+        [...new Set(headerFilterUsers.map((user) => String(user.phone || '').trim()).filter(Boolean))].map(
+          (value) => [value, { text: value }],
+        ),
+      ),
+      { filterMultiple: true },
+    ),
+    withColumnHeaderFilters(
+      {
+        title: t('field.user.email'),
+        dataIndex: 'email',
+        width: 180,
+        minWidth: 180,
+        uniTableKeepWidth: true,
+        resizable: false,
+        ellipsis: true,
+        hideInSearch: true,
+      },
+      Object.fromEntries(
+        [...new Set(headerFilterUsers.map((user) => String(user.email || '').trim()).filter(Boolean))].map(
+          (value) => [value, { text: value }],
+        ),
+      ),
+      { filterMultiple: true },
+    ),
     {
       title: t('field.user.isTenantAdmin'),
       dataIndex: 'is_tenant_admin',
@@ -763,7 +823,7 @@ const UserListPage: React.FC = () => {
             </ActionConfirmPopconfirm>,
           ],
     },
-  ], GLOBAL_DOC_LIST_FIELD_RANK), [t, departmentOptions, positionOptions, handleView, handleEdit, executeResetPassword, handleDelete, handleOpenRoleEdit]);
+  ], GLOBAL_DOC_LIST_FIELD_RANK), [t, departmentOptions, positionOptions, headerFilterUsers, handleView, handleEdit, executeResetPassword, handleDelete, handleOpenRoleEdit]);
 
   /**
    * 详情列定义
@@ -833,7 +893,13 @@ const UserListPage: React.FC = () => {
         columnPersistenceId="pages.system.users.list-v10"
         actionRef={actionRef}
         columns={columns}
-        request={async (params, _, __, searchFormValues) => {
+        request={async (params, _, filter, searchFormValues) => {
+            const headerUsernames = pickProTableFilterValues(filter, 'username');
+            const headerFullNames = pickProTableFilterValues(filter, 'full_name');
+            const headerPhones = pickProTableFilterValues(filter, 'phone');
+            const headerEmails = pickProTableFilterValues(filter, 'email');
+            const headerDepartments = pickProTableFilterValues(filter, 'department_uuid');
+            const headerPositions = pickProTableFilterValues(filter, 'position_uuid');
             const response = await getUserList({
               page: params.current || 1,
               page_size: params.pageSize || 20,
@@ -846,6 +912,12 @@ const UserListPage: React.FC = () => {
               position_uuid: pickSearchString(searchFormValues, 'position_uuid'),
               is_active: pickSearchTriStateBoolean(searchFormValues, 'is_active'),
               is_tenant_admin: pickSearchTriStateBoolean(searchFormValues, 'is_tenant_admin'),
+              ...encodeSingleOrInQuery('username', headerUsernames),
+              ...encodeSingleOrInQuery('full_name', headerFullNames),
+              ...encodeSingleOrInQuery('phone', headerPhones),
+              ...encodeSingleOrInQuery('email', headerEmails),
+              ...encodeSingleOrInQuery('department_uuid', headerDepartments),
+              ...encodeSingleOrInQuery('position_uuid', headerPositions),
             });
           return {
             data: response.items,

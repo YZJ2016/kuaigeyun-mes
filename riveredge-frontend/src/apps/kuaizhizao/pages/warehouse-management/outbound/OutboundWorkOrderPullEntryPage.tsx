@@ -180,10 +180,22 @@ const OutboundWorkOrderPullEntryPage: React.FC = () => {
   const { message: messageApi } = App.useApp();
   const pickDepartmentHook = useOutboundPickDepartmentSelect();
   const operatorHook = useOutboundOperatorSelect({
-    onPersonDepartment: (department) => {
-      pickDepartmentHook.applyPersonDepartment(department);
+    onPersonMemberships: (memberships) => {
+      pickDepartmentHook.applyPersonMemberships(memberships);
     },
   });
+
+  useEffect(() => {
+    const receiverId = operatorHook.receiverId;
+    if (receiverId == null || receiverId <= 0) return;
+    const picked = operatorHook.receiverSelectOptions.find((option) => option.value === receiverId);
+    if (!picked?.memberships) return;
+    pickDepartmentHook.scopePersonMemberships(picked.memberships);
+  }, [
+    operatorHook.receiverId,
+    operatorHook.receiverSelectOptions,
+    pickDepartmentHook.scopePersonMemberships,
+  ]);
   const invalidateMenuBadgeCounts = useInvalidateMenuBadgeCounts();
   const productionPickingAuditRequired = useAuditRequired('production_picking', false);
   const initRef = useRef(false);

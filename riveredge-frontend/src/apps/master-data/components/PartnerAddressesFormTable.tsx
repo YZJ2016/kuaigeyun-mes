@@ -67,7 +67,7 @@ export const PartnerAddressesFormTable: React.FC<PartnerAddressesFormTableProps>
           width: 120,
           render: (_: unknown, __: unknown, index: number) => (
             <Form.Item name={[index, 'addressType']} style={{ margin: 0 }} rules={[{ required: true, message: t('field.partner.addressTypeRequired') }]}>
-              <Select size="small" allowClear options={addressTypeOptions} />
+              <Select  allowClear options={addressTypeOptions} />
             </Form.Item>
           ),
         },
@@ -86,7 +86,6 @@ export const PartnerAddressesFormTable: React.FC<PartnerAddressesFormTableProps>
             >
               <Input
                 placeholder={t('field.partner.addressLinePlaceholder')}
-                size="small"
                 allowClear
                 maxLength={500}
               />
@@ -103,7 +102,7 @@ export const PartnerAddressesFormTable: React.FC<PartnerAddressesFormTableProps>
               style={{ margin: 0 }}
               rules={[{ max: 100, message: t('field.partner.deliveryContactNameMaxLength') }]}
             >
-              <Input placeholder={t('field.partner.deliveryContactNamePlaceholder')} size="small" allowClear />
+              <Input placeholder={t('field.partner.deliveryContactNamePlaceholder')}  allowClear />
             </Form.Item>
           ),
         },
@@ -117,7 +116,7 @@ export const PartnerAddressesFormTable: React.FC<PartnerAddressesFormTableProps>
               style={{ margin: 0 }}
               rules={[{ max: 30, message: t('field.partner.deliveryContactPhoneMaxLength') }]}
             >
-              <Input placeholder={t('field.partner.deliveryContactPhonePlaceholder')} size="small" allowClear />
+              <Input placeholder={t('field.partner.deliveryContactPhonePlaceholder')}  allowClear />
             </Form.Item>
           ),
         },

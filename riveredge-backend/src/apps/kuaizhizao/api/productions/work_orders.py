@@ -354,12 +354,32 @@ async def preview_work_order_tracking(
     )
     if not material:
         raise HTTPException(status_code=404, detail="物料不存在")
-    preview = await WorkOrderTrackingService().preview_tracking_numbers(
+    tracking_service = WorkOrderTrackingService()
+    extra_context = None
+    if body.bom_lines is not None:
+        extra_context = await tracking_service.load_raw_material_batch_extra_context(
+            tenant_id, bom_lines=body.bom_lines
+        )
+    elif body.work_order_id:
+        from apps.kuaizhizao.models.work_order import WorkOrder
+
+        work_order = await WorkOrder.get_or_none(
+            id=body.work_order_id,
+            tenant_id=tenant_id,
+            deleted_at__isnull=True,
+        )
+        if not work_order:
+            raise HTTPException(status_code=404, detail="工单不存在")
+        extra_context = await tracking_service.load_raw_material_batch_extra_context(
+            tenant_id, work_order=work_order
+        )
+    preview = await tracking_service.preview_tracking_numbers(
         tenant_id=tenant_id,
         material=material,
         quantity=body.quantity,
         batch_rule_id=body.batch_rule_id,
         serial_rule_id=body.serial_rule_id,
+        extra_context=extra_context,
     )
     return WorkOrderTrackingPreviewResponse.model_validate(preview)
 
@@ -462,6 +482,7 @@ async def list_work_orders(
     product_name: Optional[str] = Query(None, description="产品名称（模糊搜索）"),
     production_mode: Optional[str] = Query(None, description="生产模式（MTS/MTO）"),
     status: Optional[str] = Query(None, description="工单状态"),
+    status_in: Optional[str] = Query(None, description="逗号分隔状态，与 status 二选一"),
     workshop_id: Optional[int] = Query(None, description="车间ID"),
     work_center_id: Optional[int] = Query(None, description="工作中心ID"),
     assigned_worker_id: Optional[int] = Query(None, description="分配员工ID（本人派工 + 所在班组被指派）"),
@@ -526,6 +547,7 @@ async def list_work_orders(
             product_name=product_name,
             production_mode=production_mode,
             status=status,
+            status_in=status_in,
             workshop_id=workshop_id,
             work_center_id=work_center_id,
             assigned_worker_id=assigned_worker_id,
@@ -2238,6 +2260,7 @@ async def list_outsource_orders(
     work_order_id: Optional[int] = Query(None, description="工单ID"),
     supplier_id: Optional[int] = Query(None, description="供应商ID"),
     status: Optional[str] = Query(None, description="工序委外状态"),
+    status_in: Optional[str] = Query(None, description="逗号分隔状态，与 status 二选一"),
     code: Optional[str] = Query(None, description="工序委外单编码（模糊搜索）"),
     work_order_code: Optional[str] = Query(None, description="工单编码（模糊搜索）"),
     operation_name: Optional[str] = Query(None, description="工序名称（模糊搜索）"),
@@ -2276,6 +2299,7 @@ async def list_outsource_orders(
         work_order_id=work_order_id,
         supplier_id=supplier_id,
         status=status,
+        status_in=status_in,
         code=code,
         work_order_code=work_order_code,
         operation_name=operation_name,

@@ -89,6 +89,10 @@ from apps.kuaizhizao.utils.inventory_helper import (
     get_material_available_quantity,
     get_material_detailed_locations,
 )
+from apps.kuaizhizao.utils.outsource_operation import (
+    OUTSOURCE_KIND_NONE,
+    parse_route_step_outsource,
+)
 from apps.kuaizhizao.models.reporting_record import ReportingRecord
 from apps.kuaizhizao.models.production_picking import ProductionPicking
 from apps.kuaizhizao.models.production_picking_item import ProductionPickingItem
@@ -366,17 +370,28 @@ async def _resolve_assigned_worker_fields(
 
 
 def _work_order_payload_has_manual_bom_lines(work_order_data: Any) -> bool:
-    """工单保存时是否带了手工子件（物料主数据没有 BOM 时，用这些行代替 BOM）。"""
+    """
+    工单保存时是否带了有效手工子件。
+
+    「有效」必须同时满足物料已选择且应发数量大于 0；只有占位行或数量为 0 的行
+    不能替代成品 BOM 参与物料来源校验，避免空白明细绕过开单阻断。
+    """
     lines = getattr(work_order_data, "bom_lines", None) or []
     for line in lines:
         material_id = getattr(line, "material_id", None)
-        if material_id is None and isinstance(line, dict):
-            material_id = line.get("material_id")
+        required_quantity = getattr(line, "required_quantity", None)
+        if isinstance(line, dict):
+            if material_id is None:
+                material_id = line.get("material_id")
+            if required_quantity is None:
+                required_quantity = line.get("required_quantity")
         try:
-            if int(material_id or 0) > 0:
-                return True
-        except (TypeError, ValueError):
+            has_material = int(material_id or 0) > 0
+            has_quantity = Decimal(str(required_quantity or 0)) > 0
+        except (TypeError, ValueError, ArithmeticError):
             continue
+        if has_material and has_quantity:
+            return True
     return False
 
 
@@ -397,14 +412,23 @@ def _first_positive_int(*candidates: Any) -> Optional[int]:
     return None
 
 
+def _iter_route_sequence_steps(operation_sequence: Any) -> List[Dict[str, Any]]:
+    """产品工艺序列是 dict.operations；工艺路线存量也可能直接是步骤列表。"""
+    if isinstance(operation_sequence, list):
+        return [step for step in operation_sequence if isinstance(step, dict)]
+    if isinstance(operation_sequence, dict):
+        return [
+            step
+            for step in (operation_sequence.get("operations") or [])
+            if isinstance(step, dict)
+        ]
+    return []
+
+
 def _route_step_by_operation_id(operation_sequence: Any) -> Dict[int, Dict[str, Any]]:
     """将产品工艺/路线 sequence 按 operation_id 建索引，供手工开单补默认派工。"""
     out: Dict[int, Dict[str, Any]] = {}
-    if not isinstance(operation_sequence, dict):
-        return out
-    for step in operation_sequence.get("operations") or []:
-        if not isinstance(step, dict):
-            continue
+    for step in _iter_route_sequence_steps(operation_sequence):
         oid = step.get("operation_id") or step.get("operationId")
         try:
             op_id = int(oid) if oid is not None else 0
@@ -412,6 +436,18 @@ def _route_step_by_operation_id(operation_sequence: Any) -> Dict[int, Dict[str, 
             op_id = 0
         if op_id > 0:
             out[op_id] = step
+    return out
+
+
+def _route_step_by_operation_uuid(operation_sequence: Any) -> Dict[str, Dict[str, Any]]:
+    """路线模板步骤有时只带工序 UUID；为手工开单建立 UUID 索引。"""
+    out: Dict[str, Dict[str, Any]] = {}
+    for step in _iter_route_sequence_steps(operation_sequence):
+        step_uuid = str(
+            step.get("uuid") or step.get("operation_uuid") or step.get("operationUuid") or ""
+        ).strip()
+        if step_uuid:
+            out[step_uuid] = step
     return out
 
 
@@ -1360,7 +1396,6 @@ class WorkOrderService(AppBaseService[WorkOrder]):
                 is_node = extra_data.get("isNodeOperation")
             is_node = bool(is_node) if is_node is not None else False
 
-            from apps.kuaizhizao.utils.outsource_operation import parse_route_step_outsource
             from apps.kuaizhizao.utils.route_step_ipqc import parse_route_step_ipqc
 
             outsource_meta = parse_route_step_outsource(extra_data if isinstance(extra_data, dict) else {})
@@ -1519,6 +1554,8 @@ class WorkOrderService(AppBaseService[WorkOrder]):
                 status='pending',
                 created_by=created_by,
                 created_by_name=user_info["name"],
+                updated_by=created_by,
+                updated_by_name=user_info["name"],
             )
 
             work_order_operations.append(work_order_op)
@@ -2216,8 +2253,9 @@ class WorkOrderService(AppBaseService[WorkOrder]):
                     route_empty = (OVER_REPORT_NONE, Decimal("0"))
                     wo_head_t = tuple_from_model(work_order)
 
-                    # 手工带工序时仍解析产品工艺/路线：默认派工 + 路线默认/节点超报
+                    # 手工带工序时仍解析产品工艺/路线：默认派工、计划委外 + 路线默认/节点超报
                     route_step_by_op_id: Dict[int, Dict[str, Any]] = {}
+                    route_step_by_op_uuid: Dict[str, Dict[str, Any]] = {}
                     route_def_t = route_empty
                     pr_for_defaults = process_route_resolved
                     if pr_for_defaults is None:
@@ -2235,6 +2273,7 @@ class WorkOrderService(AppBaseService[WorkOrder]):
                             )
                         )
                         route_step_by_op_id = _route_step_by_operation_id(seq_for_defaults)
+                        route_step_by_op_uuid = _route_step_by_operation_uuid(seq_for_defaults)
 
                     for idx, op_data in enumerate(operations, 1):
                         # 验证工序是否存在
@@ -2246,7 +2285,16 @@ class WorkOrderService(AppBaseService[WorkOrder]):
                         
                         if not operation:
                             raise ValidationError(f"工序ID {op_data.operation_id} 不存在")
-                        
+
+                        step_payload = route_step_by_op_id.get(int(operation.id))
+                        if not step_payload:
+                            step_payload = route_step_by_op_uuid.get(
+                                str(getattr(operation, "uuid", "") or ""),
+                                {},
+                            )
+                        # 手工开单 payload 不另建委外入口；快照唯一来自产品工艺/路线步骤。
+                        outsource_meta = parse_route_step_outsource(step_payload)
+
                         # 使用提供的工序数据，如果没有则使用默认值
                         sequence = op_data.sequence if op_data.sequence else idx
                         workshop_id = op_data.workshop_id or work_order.workshop_id
@@ -2302,7 +2350,6 @@ class WorkOrderService(AppBaseService[WorkOrder]):
                             )
                         else:
                             line_t = (OVER_REPORT_NONE, Decimal("0"))
-                        step_payload = route_step_by_op_id.get(int(operation.id)) or {}
                         step_explicit = is_route_step_over_report_explicit(step_payload)
                         step_t = parse_over_report_from_extra(step_payload)
                         orm, orv = merge_over_report_layers(
@@ -2328,12 +2375,21 @@ class WorkOrderService(AppBaseService[WorkOrder]):
                             assigned_station_name=getattr(op_data, "assigned_station_name", None),
                             assigned_equipment_id=getattr(op_data, "assigned_equipment_id", None),
                             assigned_equipment_name=getattr(op_data, "assigned_equipment_name", None),
-                            route_step=route_step_by_op_id.get(int(operation.id)),
+                            route_step=step_payload,
                         )
+                        if outsource_meta["outsource_kind"] != OUTSOURCE_KIND_NONE:
+                            # 与路线自动展开一致：计划委外不占用本厂人员/工位/设备。
+                            assignment["assigned_station_id"] = None
+                            assignment["assigned_station_name"] = None
+                            assignment["assigned_worker_ids"] = []
+                            assignment["assigned_worker_id"] = None
+                            assignment["assigned_worker_name"] = None
+                            assignment["assigned_equipment_id"] = None
+                            assignment["assigned_equipment_name"] = None
                         if not workshop_id:
                             workshop_id = _first_positive_int(
-                                (route_step_by_op_id.get(int(operation.id)) or {}).get("workshop_id"),
-                                (route_step_by_op_id.get(int(operation.id)) or {}).get("workshop_ids"),
+                                step_payload.get("workshop_id"),
+                                step_payload.get("workshop_ids"),
                                 getattr(operation, "default_workshop_ids", None),
                             ) or workshop_id
                             if workshop_id and not workshop_name:
@@ -2383,9 +2439,15 @@ class WorkOrderService(AppBaseService[WorkOrder]):
                             is_node_operation=ino,
                             over_report_mode=orm,
                             over_report_value=orv,
+                            outsource_kind=outsource_meta["outsource_kind"],
+                            outsource_lead_time_days=outsource_meta["outsource_lead_time_days"],
+                            default_outsource_supplier_id=outsource_meta["default_outsource_supplier_id"],
+                            default_outsource_supplier_name=outsource_meta["default_outsource_supplier_name"],
                             status='pending',
                             created_by=created_by,
                             created_by_name=user_info["name"],
+                            updated_by=created_by,
+                            updated_by_name=user_info["name"],
                         )
                         
                         work_order_operations.append(work_order_op)
@@ -2496,6 +2558,7 @@ class WorkOrderService(AppBaseService[WorkOrder]):
             logger.warning(f"工单创建后自动建 FAI 失败: {fai_err}")
         from apps.kuaizhizao.services.manual_create_auto_lifecycle import (
             apply_manual_create_auto_submit,
+            explicit_save_draft_requested,
         )
 
         applied = await apply_manual_create_auto_submit(
@@ -2503,6 +2566,7 @@ class WorkOrderService(AppBaseService[WorkOrder]):
             node_key="work_order",
             entity_id=int(work_order_id_created),
             operator_id=created_by,
+            skip=explicit_save_draft_requested(work_order_data),
         )
         if applied:
             return await self.get_work_order_by_id(tenant_id, int(work_order_id_created))
@@ -3069,6 +3133,7 @@ class WorkOrderService(AppBaseService[WorkOrder]):
         product_name: Optional[str] = None,
         production_mode: Optional[str] = None,
         status: Optional[str] = None,
+        status_in: Optional[str] = None,
         workshop_id: Optional[int] = None,
         work_center_id: Optional[int] = None,
         assigned_worker_id: Optional[int] = None,
@@ -3182,8 +3247,13 @@ class WorkOrderService(AppBaseService[WorkOrder]):
             query = query.filter(product_name__icontains=product_name)
         if production_mode:
             query = query.filter(production_mode=production_mode)
-        if status:
-            query = query.filter(status=status)
+        from core.utils.list_query_csv import resolve_single_or_in
+
+        status_values = resolve_single_or_in(status, status_in)
+        if len(status_values) == 1:
+            query = query.filter(status=status_values[0])
+        elif len(status_values) > 1:
+            query = query.filter(status__in=status_values)
         if unfinished_only:
             query = query.filter(status__in=list(WORK_ORDER_UNFINISHED_TREE_STATUSES))
         if workshop_id:

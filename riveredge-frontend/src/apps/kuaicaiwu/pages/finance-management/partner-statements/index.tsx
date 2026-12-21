@@ -17,7 +17,7 @@ import {
   Divider,
   Input,
 } from 'antd';
-import { useNavigate } from 'react-router-dom';
+import { useLocation, useNavigate } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import type { Dayjs } from 'dayjs';
 import { UniTable } from '../../../../../components/uni-table';
@@ -64,6 +64,13 @@ import type { PartnerStatementLine } from '../../../services/finance/partnerStat
 import { matchPinyinInitials } from '../../../../../utils/pinyin';
 import { useResourcePermissions } from '../../../../../hooks/useResourcePermissions';
 import {
+  LEGACY_PARTNER_STATEMENT_RESOURCE,
+  PARTNER_STATEMENT_KIND_RESOURCE,
+  lockedPartnerStatementKind,
+  mergeStatementPermissionGates,
+  partnerStatementListPath,
+} from '../../../utils/partnerStatementAccess';
+import {
   FINANCE_DOC_PINNED_STATUS_FIELD,
   financeDocCreatedUpdatedColumns,
   partnerStatementSearchColumns,
@@ -93,7 +100,7 @@ const money = (v: number | string | undefined) =>
   formatCurrencyAmount(v ?? 0);
 
 const PS = 'app.kuaicaiwu.partnerStatement';
-const PARTNER_STATEMENT_RESOURCE = 'kuaicaiwu:partner-statement';
+const PARTNER_STATEMENT_RESOURCE = LEGACY_PARTNER_STATEMENT_RESOURCE;
 const PARTNER_STATEMENT_ENTITY = 'partner_statement';
 
 const PARTNER_STATEMENT_INVOICE_PUSH_STATUSES = new Set(['Confirmed', 'Sent', 'LedgerPosted']);
@@ -162,9 +169,41 @@ const PartnerStatementsPage: React.FC = () => {
   const { message: messageApi } = App.useApp();
   const { t } = useTranslation();
   const navigate = useNavigate();
+  const location = useLocation();
+  const lockedKind = lockedPartnerStatementKind(location.pathname);
   const purchaseInvoiceListPath = useOrgInvoiceListPath('purchase');
   const salesInvoiceListPath = useOrgInvoiceListPath('sales');
-  const statementPerms = useResourcePermissions(PARTNER_STATEMENT_RESOURCE);
+  const legacyStatementPerms = useResourcePermissions(PARTNER_STATEMENT_RESOURCE);
+  const customerStatementPerms = useResourcePermissions(PARTNER_STATEMENT_KIND_RESOURCE.Customer);
+  const supplierStatementPerms = useResourcePermissions(PARTNER_STATEMENT_KIND_RESOURCE.Supplier);
+  const outsourceStatementPerms = useResourcePermissions(PARTNER_STATEMENT_KIND_RESOURCE.Outsource);
+  const statementPerms = useMemo(() => {
+    if (lockedKind === 'Customer') {
+      return mergeStatementPermissionGates(customerStatementPerms, legacyStatementPerms);
+    }
+    if (lockedKind === 'Supplier') {
+      return mergeStatementPermissionGates(supplierStatementPerms, legacyStatementPerms);
+    }
+    if (lockedKind === 'Outsource') {
+      return mergeStatementPermissionGates(outsourceStatementPerms, legacyStatementPerms);
+    }
+    return mergeStatementPermissionGates(
+      mergeStatementPermissionGates(customerStatementPerms, supplierStatementPerms),
+      mergeStatementPermissionGates(outsourceStatementPerms, legacyStatementPerms),
+    );
+  }, [
+    lockedKind,
+    customerStatementPerms,
+    supplierStatementPerms,
+    outsourceStatementPerms,
+    legacyStatementPerms,
+  ]);
+  const statementListPath = lockedKind
+    ? partnerStatementListPath(lockedKind)
+    : '/apps/kuaicaiwu/finance-management/partner-statements';
+  useEffect(() => {
+    if (lockedKind) setActiveTab(lockedKind);
+  }, [lockedKind]);
   const purchaseInvoicePerms = useResourcePermissions('kuaicaiwu:purchase-invoice');
   const salesInvoicePerms = useResourcePermissions('kuaicaiwu:sales-invoice');
   const pullPurchaseInvoiceFromStatementAction = useMemo(
@@ -734,7 +773,7 @@ const PartnerStatementsPage: React.FC = () => {
       resetCreate();
       if (partnerType === 'Customer') customerActionRef.current?.reload();
       else supplierActionRef.current?.reload();
-      navigate(`/apps/kuaicaiwu/finance-management/partner-statements/${created.id}`);
+      navigate(`${statementListPath}/${created.id}`);
     } catch (e: any) {
       messageApi.error(e?.message || t(`${PS}.generateFailed`));
     } finally {
@@ -800,7 +839,7 @@ const PartnerStatementsPage: React.FC = () => {
             primary={String(r.partner_name ?? '')}
             secondary={String(r.statement_code ?? '')}
             onSecondaryClick={() =>
-              navigate(`/apps/kuaicaiwu/finance-management/partner-statements/${r.id}`)
+              navigate(`${statementListPath}/${r.id}`)
             }
           />
         ),
@@ -943,7 +982,7 @@ const PartnerStatementsPage: React.FC = () => {
           <Button
             {...rowActionKind('read')}
             onClick={() =>
-              navigate(`/apps/kuaicaiwu/finance-management/partner-statements/${record.id}`)
+              navigate(`${statementListPath}/${record.id}`)
             }
           />
         ),
@@ -954,6 +993,7 @@ const PartnerStatementsPage: React.FC = () => {
     [
       t,
       navigate,
+      statementListPath,
       statusEnum,
       statementPerms.canDelete,
       partnerStatementAuditColumn,
@@ -1217,32 +1257,42 @@ const PartnerStatementsPage: React.FC = () => {
     />
   );
 
+  const outsourceTable = (
+    <UniTable<PartnerStatement>
+      headerTitle={t(`${PS}.tabOutsource`)}
+      actionRef={supplierActionRef}
+      rowKey="id"
+      columnPersistenceId="apps.kuaicaiwu.pages.finance-management.partner-statements.Outsource.list-v4"
+      request={tableRequest('Outsource')}
+      columns={alignProColumns(buildColumns('Supplier'), SALES_DOC_LIST_FIELD_RANK)}
+      skipFuzzyPinyinClientFilter
+      pinnedTabsField={FINANCE_DOC_PINNED_STATUS_FIELD}
+    />
+  );
+  const unlockedTabs = [
+    (legacyStatementPerms.canRead || customerStatementPerms.canRead)
+      ? { key: 'Customer', label: t(`${PS}.tabCustomer`), children: customerTable }
+      : null,
+    (legacyStatementPerms.canRead || supplierStatementPerms.canRead)
+      ? { key: 'Supplier', label: t(`${PS}.tabSupplier`), children: supplierTable }
+      : null,
+    (legacyStatementPerms.canRead || outsourceStatementPerms.canRead)
+      ? { key: 'Outsource', label: t(`${PS}.tabOutsource`), children: outsourceTable }
+      : null,
+  ].filter((tab): tab is { key: string; label: string; children: React.ReactElement } => tab != null);
+
   return (
     <>
+      {lockedKind === 'Customer' ? customerTable : null}
+      {lockedKind === 'Supplier' ? supplierTable : null}
+      {lockedKind === 'Outsource' ? outsourceTable : null}
+      {lockedKind ? null : (
       <MultiTabListPageTemplate
         activeTabKey={activeTab}
         onTabChange={(k) => setActiveTab(k as 'Customer' | 'Supplier' | 'Outsource')}
-        tabs={[
-          { key: 'Customer', label: t(`${PS}.tabCustomer`), children: customerTable },
-          { key: 'Supplier', label: t(`${PS}.tabSupplier`), children: supplierTable },
-          {
-            key: 'Outsource',
-            label: t(`${PS}.tabOutsource`),
-            children: (
-              <UniTable<PartnerStatement>
-                headerTitle={t(`${PS}.tabOutsource`)}
-                actionRef={supplierActionRef}
-                rowKey="id"
-                columnPersistenceId="apps.kuaicaiwu.pages.finance-management.partner-statements.Outsource.list-v4"
-                request={tableRequest('Outsource')}
-                columns={alignProColumns(buildColumns('Supplier'), SALES_DOC_LIST_FIELD_RANK)}
-                skipFuzzyPinyinClientFilter
-                pinnedTabsField={FINANCE_DOC_PINNED_STATUS_FIELD}
-              />
-            ),
-          },
-        ]}
+        tabs={unlockedTabs}
       />
+      )}
 
       <Modal
         title={

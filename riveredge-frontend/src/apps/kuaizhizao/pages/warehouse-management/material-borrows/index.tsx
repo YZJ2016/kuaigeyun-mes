@@ -119,9 +119,15 @@ import {
   normalizeWarehouseListResponse,
   resolveWarehouseDocListParams,
 } from '../../../utils/warehouseListCore';
+import {
+  encodeSingleOrInQuery,
+  pickProTableFilterValues,
+  withColumnHeaderFilters,
+} from '../../../../../utils/proTableColumnFilters';
 import { useNewShortcut } from '../../../../../hooks/useNewShortcut';
 import { withSingleNewShortcutHint } from '../../../../../utils/globalNewShortcut';
 import { fetchAllListItems } from '../../../../../utils/fetchAllListPages';
+import { capDocumentBatchPrintRows } from '../../../utils/documentBatchPrint';
 import {
   enrichStandaloneDocsWithDetail,
   exportWarehouseDocLinesXlsx,
@@ -558,26 +564,30 @@ const MaterialBorrowsPage: React.FC = () => {
     },
     ...buildDocumentAuditColumns<Record<string, unknown>>(t),
     ...materialBorrowCustomFieldColumns,
-    {
-      title: t('app.kuaizhizao.warehouseOutbound.col.lifecycle'),
-      dataIndex: 'lifecycle_stage',
-      fixed: 'right',
-      hideInSearch: true,
-      render: (_, record) => {
-        const lifecycle = getMaterialBorrowLifecycle(record as Record<string, unknown>, t);
-        return (
-          <UniLifecycle
-            percent={lifecycle.percent}
-            stageName={lifecycle.stageName}
-            status={lifecycle.status}
-            subStages={lifecycle.subStages}
-            showLabel
-            size="small"
-            showCircleTooltip={false}
-          />
-        );
+    withColumnHeaderFilters(
+      {
+        title: t('app.kuaizhizao.warehouseOutbound.col.lifecycle'),
+        dataIndex: 'lifecycle_stage',
+        fixed: 'right',
+        hideInSearch: true,
+        render: (_, record) => {
+          const lifecycle = getMaterialBorrowLifecycle(record as Record<string, unknown>, t);
+          return (
+            <UniLifecycle
+              percent={lifecycle.percent}
+              stageName={lifecycle.stageName}
+              status={lifecycle.status}
+              subStages={lifecycle.subStages}
+              showLabel
+              size="small"
+              showCircleTooltip={false}
+            />
+          );
+        },
       },
-    },
+      materialBorrowStatusValueEnum,
+      { filterMultiple: true },
+    ),
     {
       title: t('common.actions'),
       key: 'option',
@@ -709,6 +719,7 @@ const MaterialBorrowsPage: React.FC = () => {
   };
 
   const listRowsRef = useRef<Map<string, MaterialBorrow>>(new Map());
+  const lastListSearchRef = useRef<Record<string, unknown>>({});
   const [selectedRowKeys, setSelectedRowKeys] = useState<React.Key[]>([]);
   const isMaterialBorrowDeletable = (record: MaterialBorrow) => record.status === '待借出' && !!record.id;
   const isMaterialBorrowPrintable = (record: MaterialBorrow) =>
@@ -722,10 +733,7 @@ const MaterialBorrowsPage: React.FC = () => {
     [selectedRowKeys],
   );
 
-  const canToolbarPrint =
-    selectedRowKeys.length === 1 &&
-    !!selectedMaterialBorrowForBatch[0] &&
-    isMaterialBorrowPrintable(selectedMaterialBorrowForBatch[0]);
+  const canToolbarPrint = borrowPerms.canPrint;
 
   const handleBatchDelete = async (keys: React.Key[]) => {
     const rows = keys
@@ -770,9 +778,50 @@ const MaterialBorrowsPage: React.FC = () => {
     }
   };
 
-  const handlePrint = (record: MaterialBorrow) => {
-    if (!record.id) return;
-    openPrint({ documentType: 'material_borrow', documentId: record.id });
+  const handleToolbarPrint = async (keys: React.Key[]) => {
+    let candidates: MaterialBorrow[] = [];
+    if (keys.length > 0) {
+      const fromPage = keys
+        .map((key) => listRowsRef.current.get(String(key)))
+        .filter((row): row is MaterialBorrow => row != null);
+      if (fromPage.length === keys.length) {
+        candidates = fromPage;
+      } else {
+        const listParams = resolveWarehouseDocListParams(lastListSearchRef.current, undefined, {
+          docDateParamPrefix: 'borrow',
+        });
+        const allRows = await fetchAllListItems<MaterialBorrow>((p) =>
+          warehouseApi.materialBorrow.list({ ...listParams, ...p }),
+        );
+        const keySet = new Set(keys.map((key) => String(key)));
+        candidates = allRows.filter((row) => row.id != null && keySet.has(String(row.id)));
+      }
+    } else {
+      const listParams = resolveWarehouseDocListParams(lastListSearchRef.current, undefined, {
+        docDateParamPrefix: 'borrow',
+      });
+      candidates = await fetchAllListItems<MaterialBorrow>((p) =>
+        warehouseApi.materialBorrow.list({ ...listParams, ...p }),
+      );
+    }
+    const printable = candidates.filter((row) => isMaterialBorrowPrintable(row));
+    if (printable.length < candidates.length) {
+      messageApi.warning(t('app.kuaizhizao.warehouseOutbound.msg.printNotSupported'));
+    }
+    const capped = capDocumentBatchPrintRows(printable);
+    if (!capped.rows.length) {
+      messageApi.warning(t('common.noData'));
+      return;
+    }
+    if (capped.truncated) {
+      messageApi.warning(t('app.kuaizhizao.documentBatchPrint.truncated', { max: 100 }));
+    }
+    const ids = capped.rows.map((row) => Number(row.id)).filter((id) => id > 0);
+    openPrint({
+      documentType: 'material_borrow',
+      documentId: ids[0],
+      documentIds: ids,
+    });
   };
 
   const appendBorrowItemsFromMaterials = useCallback(
@@ -1579,9 +1628,15 @@ const MaterialBorrowsPage: React.FC = () => {
           }}
           showSyncButton
           onSync={() => setSyncModalVisible(true)}
-          request={async (params, sort, _filter, searchFormValues, meta?: UniTableRequestMeta) => {
+          request={async (params, sort, filter, searchFormValues, meta?: UniTableRequestMeta) => {
             try {
-              const listParams = resolveWarehouseDocListParams(searchFormValues, sort, {
+              const headerStatuses = pickProTableFilterValues(filter, 'lifecycle_stage');
+              const mergedSearch = {
+                ...(searchFormValues ?? {}),
+                ...encodeSingleOrInQuery('status', headerStatuses),
+              };
+              lastListSearchRef.current = mergedSearch as Record<string, unknown>;
+              const listParams = resolveWarehouseDocListParams(mergedSearch, sort, {
                 docDateParamPrefix: 'borrow',
               });
               const response = await warehouseApi.materialBorrow.list({
@@ -1600,11 +1655,11 @@ const MaterialBorrowsPage: React.FC = () => {
             }
           }}
           showPrintButton
+          printAllowBatchSelection
           printButtonDisabled={!canToolbarPrint}
           printButtonText={t('components.uniAction.print')}
-          onPrint={() => {
-            const row = selectedMaterialBorrowForBatch[0];
-            if (row) handlePrint(row);
+          onPrint={(keys) => {
+            void handleToolbarPrint(keys);
           }}
         />
       </ListPageTemplate>

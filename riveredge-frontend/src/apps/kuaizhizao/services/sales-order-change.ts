@@ -127,6 +127,7 @@ export interface SalesOrderChangeListParams {
   source_order_id?: number;
   status?: string;
   lifecycle_stage?: string;
+  lifecycle_stage_in?: string;
   customer_id?: number;
   change_category?: string;
   keyword?: string;

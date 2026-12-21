@@ -697,6 +697,15 @@ class PurchaseService(AppBaseService[PurchaseOrder]):
                 [item.material_id for item in order_data.items],
                 document_label="采购订单",
             )
+            from apps.kuaizhizao.services.document_material_sync_consistency import (
+                validate_saved_document_material_sync,
+            )
+
+            await validate_saved_document_material_sync(
+                tenant_id=tenant_id,
+                material_ids=[item.material_id for item in order_data.items],
+                document_label="采购订单",
+            )
 
             total_amount, tax_amount, net_amount, header_tax_rate = (
                 compute_purchase_order_header_amounts_from_lines(line_excl_and_tax)
@@ -1240,6 +1249,53 @@ class PurchaseService(AppBaseService[PurchaseOrder]):
                 matched.append(oid)
         return matched
 
+    async def _purchase_order_ids_for_lifecycle_stage(
+        self,
+        tenant_id: int,
+        query,
+        stage: str,
+        order_clause: str,
+        current_user: Optional[CurrentUser] = None,
+    ) -> List[int]:
+        """表头多选时按单个阶段取值：履约阶段走进度，其余走原 status/review_status。"""
+        from apps.kuaizhizao.services.document_lifecycle_service import (
+            normalize_purchase_order_progress_stage,
+        )
+
+        progress = normalize_purchase_order_progress_stage(stage)
+        if progress:
+            return await self._purchase_order_ids_for_progress_stage(
+                tenant_id, query, progress, order_clause
+            )
+        normalized = (stage or "").strip()
+        q = query
+        if normalized in ("草稿", "draft", "DRAFT"):
+            q = q.filter(status="DRAFT")
+        elif normalized in ("待审核", "pending_review", "PENDING_REVIEW"):
+            q = q.filter(status="PENDING_REVIEW")
+        elif normalized in ("已审核", "audited", "AUDITED"):
+            q = q.filter(status="AUDITED")
+        elif normalized in ("已驳回", "rejected", "REJECTED"):
+            q = q.filter(review_status="REJECTED")
+        elif normalized in ("已取消", "cancelled", "CANCELLED"):
+            q = q.filter(status="CANCELLED")
+        elif normalized in ("待我审核", "pending_my_review"):
+            from core.services.approval.pending_my_approval import (
+                entity_ids_pending_my_approval,
+            )
+
+            viewer_id = getattr(current_user, "id", None) if current_user else None
+            mine_ids = await entity_ids_pending_my_approval(
+                tenant_id, "purchase_order", viewer_id
+            )
+            if not mine_ids:
+                return []
+            q = q.filter(id__in=mine_ids)
+        else:
+            q = q.filter(status=normalized)
+        ids = await q.order_by(order_clause, "-id").values_list("id", flat=True)
+        return [int(oid) for oid in ids]
+
     async def list_purchase_orders(
         self,
         tenant_id: int,
@@ -1277,10 +1333,21 @@ class PurchaseService(AppBaseService[PurchaseOrder]):
             normalize_purchase_order_progress_stage,
         )
 
-        progress_stage = normalize_purchase_order_progress_stage(
-            getattr(params, "lifecycle_stage", None)
+        from core.utils.list_query_csv import resolve_single_or_in
+
+        lifecycle_values = resolve_single_or_in(
+            getattr(params, "lifecycle_stage", None),
+            getattr(params, "lifecycle_stage_in", None),
         )
-        if params.status and not progress_stage:
+        progress_stages = [
+            stage
+            for stage in (
+                normalize_purchase_order_progress_stage(value) for value in lifecycle_values
+            )
+            if stage
+        ]
+        progress_stage = progress_stages[0] if len(progress_stages) == 1 else None
+        if params.status and not progress_stages and len(lifecycle_values) <= 1:
             query = query.filter(status=params.status)
         if params.review_status:
             query = query.filter(review_status=params.review_status)
@@ -1433,10 +1500,42 @@ class PurchaseService(AppBaseService[PurchaseOrder]):
         field = order_clause.lstrip("-")
         if field not in PURCHASE_ORDER_SORTABLE_FIELDS:
             order_clause = "-created_at"
-        if progress_stage:
-            matched_ids = await self._purchase_order_ids_for_progress_stage(
-                tenant_id, query, progress_stage, order_clause
-            )
+        if len(lifecycle_values) > 1:
+            matched_ids: List[int] = []
+            seen_ids = set()
+            for stage in lifecycle_values:
+                stage_ids = await self._purchase_order_ids_for_lifecycle_stage(
+                    tenant_id, query, stage, order_clause, current_user
+                )
+                for oid in stage_ids:
+                    oid_int = int(oid)
+                    if oid_int not in seen_ids:
+                        seen_ids.add(oid_int)
+                        matched_ids.append(oid_int)
+            total = len(matched_ids)
+            page_ids = matched_ids[skip : skip + limit]
+            if page_ids:
+                fetched = await PurchaseOrder.filter(
+                    tenant_id=tenant_id,
+                    id__in=page_ids,
+                    deleted_at__isnull=True,
+                ).order_by(order_clause, "-id")
+                by_id = {int(order.id): order for order in fetched}
+                orders = [by_id[oid] for oid in page_ids if oid in by_id]
+            else:
+                orders = []
+        elif progress_stages:
+            matched_ids = []
+            seen_ids = set()
+            for stage in progress_stages:
+                stage_ids = await self._purchase_order_ids_for_progress_stage(
+                    tenant_id, query, stage, order_clause
+                )
+                for oid in stage_ids:
+                    oid_int = int(oid)
+                    if oid_int not in seen_ids:
+                        seen_ids.add(oid_int)
+                        matched_ids.append(oid_int)
             total = len(matched_ids)
             page_ids = matched_ids[skip : skip + limit]
             if page_ids:
@@ -2444,6 +2543,26 @@ class PurchaseService(AppBaseService[PurchaseOrder]):
                         affected_inquiry_item_ids,
                         operator_id=updated_by,
                     )
+
+            from apps.kuaizhizao.services.document_material_sync_consistency import (
+                validate_saved_document_material_sync,
+            )
+
+            saved_material_ids = (
+                [item.material_id for item in order_data.items]
+                if order_data.items is not None
+                else [
+                    row.material_id
+                    for row in await PurchaseOrderItem.filter(
+                        tenant_id=tenant_id, order_id=order_id
+                    ).all()
+                ]
+            )
+            await validate_saved_document_material_sync(
+                tenant_id=tenant_id,
+                material_ids=saved_material_ids,
+                document_label="采购订单",
+            )
 
             if order_data.payment_milestones is not None:
                 from apps.kuaizhizao.services.purchase_order_terms_service import PurchaseOrderTermsService
@@ -4138,7 +4257,7 @@ class PurchaseService(AppBaseService[PurchaseOrder]):
         """
         from apps.master_data.models.material import Material
         from apps.master_data.models.supplier import Supplier
-        from apps.kuaizhizao.services.batch_serial_helper import ensure_batch_no_for_item
+        from apps.master_data.services.material_batch_service import MaterialBatchService
         from decimal import Decimal
 
         order = await self.get_purchase_order_by_id(tenant_id, order_id)
@@ -4183,11 +4302,8 @@ class PurchaseService(AppBaseService[PurchaseOrder]):
             if supplier:
                 supplier_code = supplier.code
 
-        class _ItemData:
-            def __init__(self, batch_number=None):
-                self.batch_number = batch_number
-
         items = []
+        preview_offset_by_material: Dict[int, int] = {}
         material_fallback = await self._load_material_fallback_for_po_items(tenant_id, order_items)
         qty_keys = set(receipt_quantities.keys()) if receipt_quantities else None
         for item in order_items:
@@ -4216,12 +4332,16 @@ class PurchaseService(AppBaseService[PurchaseOrder]):
                 item, material_fallback
             )
             batch_number = None
-            if material:
-                batch_number = await ensure_batch_no_for_item(
+            if material and getattr(material, "batch_managed", False):
+                material_id = int(material.id)
+                preview_offset = preview_offset_by_material.get(material_id, 0)
+                preview_offset_by_material[material_id] = preview_offset + 1
+                batch_number = await MaterialBatchService.generate_batch_no(
                     tenant_id=tenant_id,
-                    material=material,
-                    item_data=_ItemData(),
+                    material_uuid=str(material.uuid),
                     supplier_code=supplier_code,
+                    preview=True,
+                    preview_offset=preview_offset,
                 )
 
             items.append({

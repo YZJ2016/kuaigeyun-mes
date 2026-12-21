@@ -6,6 +6,10 @@ import pytest
 
 from core.domain.security.password_policy import (
     default_simple_reset_password,
+    generate_temporary_password,
+    is_default_sequential_password,
+    is_sequential_digit_password,
+    login_password_disposition,
     password_policy_from_security,
     validate_login_password,
 )
@@ -22,7 +26,40 @@ def test_simple_reset_password_respects_tenant_minimum_length(min_length):
     )
     password = default_simple_reset_password(policy)
     assert len(password) >= min_length
+    assert is_default_sequential_password(password)
+    with pytest.raises(ValueError):
+        validate_login_password(password, policy)
+
+
+@pytest.mark.parametrize(
+    ("password", "expected"),
+    [
+        ("123456", "refuse"),
+        ("12345678", "refuse"),
+        ("1234567890", "refuse"),
+        ("234567", "force_change"),
+        ("987654", "force_change"),
+        ("abcdef", "ok"),
+    ],
+)
+def test_login_password_disposition_separates_default_and_other_sequential(password, expected):
+    policy = password_policy_from_security(
+        {"password_mode": "simple", "password_min_length": 6}
+    )
+    assert login_password_disposition(password, policy) == expected
+    if expected != "ok":
+        assert is_sequential_digit_password(password) or is_default_sequential_password(password)
+
+
+def test_temporary_password_is_not_sequential_and_passes_policy():
+    policy = password_policy_from_security(
+        {"password_mode": "simple", "password_min_length": 8}
+    )
+    password = generate_temporary_password(policy)
+    assert not is_sequential_digit_password(password)
+    assert not is_default_sequential_password(password)
     validate_login_password(password, policy)
+    assert login_password_disposition(password, policy) == "ok"
 
 
 def setup(monkeypatch, *, administrator=False, target_admin=False):

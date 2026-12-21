@@ -158,6 +158,11 @@ import {
 import { getSalesOrderLifecycle, isSalesOrderDeliveryOverdue, isSalesOrderLineDeliveryOverdue, buildSalesOrderLifecycleValueEnum, resolveSalesOrderListApiParams } from '../../../utils/salesOrderLifecycle';
 import { LIST_LIFECYCLE_STAGE_FIELD } from '../../../../../utils/listLifecycleStage';
 import {
+  encodeSingleOrInQuery,
+  pickProTableFilterValues,
+  withColumnHeaderFilters,
+} from '../../../../../utils/proTableColumnFilters';
+import {
   isDraftStatus,
   isPendingReviewStatus,
   isRejectedStatus,
@@ -441,6 +446,7 @@ import { importInChunksViaPerItemCreate } from '../../../../../utils/chunkedBulk
 import { QuantityWithUnitDisplay } from '../../../../../components/quantity-with-unit';
 import { extractProTableSort } from '../../../../../utils/tableQueryKey';
 import { fetchAllListItems } from '../../../../../utils/fetchAllListPages';
+import { capDocumentBatchPrintRows } from '../../../utils/documentBatchPrint';
 import {
   exportSalesOrderItemsXlsx,
   filterFlatRowsByExportKeys,
@@ -942,6 +948,7 @@ const SalesOrdersPage: React.FC = () => {
     [listScopeFilter],
   );
   const rowKeyToOrderIdRef = useRef<Map<string, number>>(new Map());
+  const lastSalesOrderListQueryRef = useRef<Record<string, unknown>>({});
   const [selectedRowKeys, setSelectedRowKeys] = useState<React.Key[]>([]);
   const leaveSalesOrderFormPage = useLeaveFormTab(SALES_ORDER_LIST_PATH);
 
@@ -2414,8 +2421,12 @@ const SalesOrdersPage: React.FC = () => {
             {
               ...values,
               ...flowExtras,
+              ...(commit ? {} : { skipPostCreateLifecycle: true }),
             }
-          : values;
+          : {
+              ...values,
+              ...(commit ? {} : { skipPostCreateLifecycle: true }),
+            };
         const res = await createSalesOrder(payload);
         orderId = (res as any)?.id;
         if (orderId != null) {
@@ -5104,18 +5115,22 @@ const SalesOrdersPage: React.FC = () => {
     },
     ...buildDocumentAuditColumns<SalesOrder>(t),
     salesOrderAuditColumn,
-    {
-      title: t('app.kuaizhizao.salesOrder.lifecycle'),
-      dataIndex: LIST_LIFECYCLE_STAGE_FIELD,
-      key: 'lifecycle',
-      fixed: 'right' as const,
-      valueType: 'select',
-      valueEnum: lifecycleValueEnum,
-      render: (_: unknown, record: SalesOrder) => {
-        const lifecycle = getSalesOrderLifecycle(record, auditEnabled, t);
-        return <ListUniLifecycleCell lifecycle={lifecycle} withSubStages />;
+    withColumnHeaderFilters(
+      {
+        title: t('app.kuaizhizao.salesOrder.lifecycle'),
+        dataIndex: LIST_LIFECYCLE_STAGE_FIELD,
+        key: 'lifecycle',
+        fixed: 'right' as const,
+        valueType: 'select',
+        valueEnum: lifecycleValueEnum,
+        render: (_: unknown, record: SalesOrder) => {
+          const lifecycle = getSalesOrderLifecycle(record, auditEnabled, t);
+          return <ListUniLifecycleCell lifecycle={lifecycle} withSubStages />;
+        },
       },
-    },
+      lifecycleValueEnum,
+      { filterMultiple: true },
+    ),
     ...salesOrderCustomFieldColumns,
     {
       title: t('common.actions'),
@@ -5399,7 +5414,8 @@ const SalesOrdersPage: React.FC = () => {
       width: 120,
       ellipsis: true,
     },
-    {
+    withColumnHeaderFilters(
+      {
       title: t('app.kuaizhizao.salesOrder.lifecycle'),
       dataIndex: LIST_LIFECYCLE_STAGE_FIELD,
       key: 'lifecycle',
@@ -5421,7 +5437,10 @@ const SalesOrdersPage: React.FC = () => {
         const lifecycle = getSalesOrderLifecycle(orderRecord, auditEnabled, t);
         return <ListUniLifecycleCell lifecycle={lifecycle} withSubStages />;
       },
-    },
+      },
+      lifecycleValueEnum,
+      { filterMultiple: true },
+    ),
   ],
     GLOBAL_DOC_DETAIL_TABLE_FIELD_RANK,
   );
@@ -6750,14 +6769,21 @@ const SalesOrdersPage: React.FC = () => {
               ? 'sales-order-row-overdue'
               : '';
           }}
-          request={async (params: any, sort: any, _filter: any, searchFormValues: any, meta?: UniTableRequestMeta): Promise<any> => {
+          request={async (params: any, sort: any, filter: any, searchFormValues: any, meta?: UniTableRequestMeta): Promise<any> => {
             const isPrefetch = meta?.purpose === 'prefetch';
             // 订单视图「明细」预览列与明细表格扁平行都依赖 items；须始终 include_items
             //（对标报价单/采购订单列表），禁止仅在 detail 视图才带上导致预览全为「-」）
-            const apiParams = resolveSalesOrderListApiParams(params, sort, searchFormValues, {
+            const headerStages = pickProTableFilterValues(filter, LIST_LIFECYCLE_STAGE_FIELD);
+            const encodedStages = encodeSingleOrInQuery(LIST_LIFECYCLE_STAGE_FIELD, headerStages);
+            const mergedSearch = {
+              ...(searchFormValues ?? {}),
+              ...encodedStages,
+            };
+            const apiParams = resolveSalesOrderListApiParams(params, sort, mergedSearch, {
               salesmanId: resolveListSalesmanId(salesmanFilterIdRef.current, searchFormValues),
               includeItems: true,
             }) as SalesOrderListParams;
+            lastSalesOrderListQueryRef.current = { ...apiParams };
 
             const toFlatRows = (orders: SalesOrder[], writeRowKeyMap: boolean): SalesOrderItemRow[] => {
               const map = new Map<string, number>();
@@ -6926,10 +6952,12 @@ const SalesOrdersPage: React.FC = () => {
                   selectedRecords={selectedOrdersForBatch}
                   capabilityKey="print"
                   permAllowed={salesOrderPerms.canPrint}
+                  allowEmptyRun
                   batchAllowed={(records, perm) =>
-                    Boolean(perm) && records.some((record) => record.capabilities?.print?.allowed === true)
+                    Boolean(perm) &&
+                    (records.length === 0 ||
+                      records.some((record) => record.capabilities?.print?.allowed === true))
                   }
-                  singleOnly
                   notAllowedMessage={
                     selectedOrdersForBatch.length === 1
                       ? salesOrderCapabilityReasonMessage(
@@ -6938,8 +6966,49 @@ const SalesOrdersPage: React.FC = () => {
                         ) || undefined
                       : undefined
                   }
-                  onRun={async (id) => {
-                    openPrint({ documentType: 'sales_order', documentId: id });
+                  onRunSelected={async (ids) => {
+                    const loadFilteredRows = async () =>
+                      fetchAllListItems<SalesOrder>((p) =>
+                        listSalesOrders({
+                          ...lastSalesOrderListQueryRef.current,
+                          ...p,
+                        }),
+                      );
+                    let candidates: SalesOrder[] = [];
+                    if (ids.length > 0) {
+                      const fromPage = ids
+                        .map((id) => tableOrders.find((row) => Number(row.id) === Number(id)))
+                        .filter((row): row is SalesOrder => row != null);
+                      if (fromPage.length === ids.length) {
+                        candidates = fromPage;
+                      } else {
+                        const allRows = await loadFilteredRows();
+                        const idSet = new Set(ids.map((id) => Number(id)));
+                        candidates = allRows.filter((row) => row.id != null && idSet.has(Number(row.id)));
+                      }
+                    } else {
+                      candidates = await loadFilteredRows();
+                    }
+                    const printable = candidates.filter(
+                      (row) => row.capabilities?.print?.allowed === true,
+                    );
+                    if (printable.length < candidates.length) {
+                      messageApi.warning(t('app.kuaizhizao.warehouseOutbound.msg.printNotSupported'));
+                    }
+                    const capped = capDocumentBatchPrintRows(printable);
+                    if (!capped.rows.length) {
+                      messageApi.warning(t('common.noData'));
+                      return;
+                    }
+                    if (capped.truncated) {
+                      messageApi.warning(t('app.kuaizhizao.documentBatchPrint.truncated', { max: 100 }));
+                    }
+                    const printIds = capped.rows.map((row) => Number(row.id)).filter((id) => id > 0);
+                    openPrint({
+                      documentType: 'sales_order',
+                      documentId: printIds[0],
+                      documentIds: printIds,
+                    });
                   }}
                   resolveId={(key, record) => resolveSalesOrderBatchId(key, record)}
                   labels={{

@@ -51,6 +51,8 @@ export interface CurrentUser {
   permissions?: string[];
   permission_version?: number | string;
   department?: { uuid: string; name: string };
+  /** 任职部门（主部门在前），后端 current-user 已带出；无任职行为空 */
+  membership_departments?: Array<{ uuid: string; name: string; is_primary?: boolean }>;
   position?: { uuid: string; name: string };
   roles?: Array<{
     uuid: string;

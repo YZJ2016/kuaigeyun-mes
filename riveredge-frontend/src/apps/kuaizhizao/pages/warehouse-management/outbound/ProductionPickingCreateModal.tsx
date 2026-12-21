@@ -161,7 +161,12 @@ import {
 } from './outboundBatchAllocation';
 import { isOutboundEditable, outboundDocumentCode } from './outboundHubTypes';
 import type { OutboundHubOrder } from './outboundHubTypes';
-import { resolvePrimaryDefaultWarehouse, useApplyPickDepartmentFromPerson } from './outboundEntryShared';
+import {
+  pickDepartmentFormValuesFromMemberships,
+  resolvePrimaryDefaultWarehouse,
+  useApplyPickDepartmentFromPerson,
+} from './outboundEntryShared';
+import { filterPurchaseDepartmentOptionsByMembershipUuids } from '../../purchase-management/shared/PurchaseDepartmentFormField';
 
 const OUTBOUND_HOST_RESOURCE = 'kuaizhizao:outbound';
 
@@ -265,6 +270,7 @@ function UserPickField({
   loading,
   departmentOptions,
   required,
+  onMembershipsChange,
 }: {
   name: string;
   nameField: string;
@@ -274,6 +280,9 @@ function UserPickField({
   loading: boolean;
   departmentOptions?: Array<{ value: number; label: string; code?: string; uuid?: string }>;
   required?: boolean;
+  onMembershipsChange?: (
+    memberships: Array<{ uuid: string; name?: string; is_primary?: boolean }> | null,
+  ) => void;
 }) {
   const { t } = useTranslation();
   const form = AntForm.useFormInstance();
@@ -334,7 +343,12 @@ function UserPickField({
             const picked = Number.isFinite(uid) ? userList.find((u) => Number(u.id) === uid) : undefined;
             form.setFieldsValue(patch);
             if (picked) {
-              applyPersonDepartment(personDepartmentFromUser(picked));
+              const memberships = picked.membership_departments ?? null;
+              onMembershipsChange?.(memberships);
+              applyPersonDepartment(memberships);
+            } else {
+              onMembershipsChange?.(null);
+              applyPersonDepartment(null);
             }
           }}
         />
@@ -516,6 +530,16 @@ export const ProductionPickingCreateModal: React.FC = () => {
   const [departmentOptions, setDepartmentOptions] = useState<
     Array<{ value: number; label: string; code?: string; uuid?: string }>
   >([]);
+  const [pickerMemberships, setPickerMemberships] = useState<
+    Array<{ uuid: string; name?: string; is_primary?: boolean }> | null
+  >(null);
+  const scopedDepartmentOptions = useMemo(() => {
+    if (pickerMemberships == null) return departmentOptions;
+    return filterPurchaseDepartmentOptionsByMembershipUuids(
+      pickerMemberships.map((item) => item.uuid),
+      departmentOptions,
+    );
+  }, [departmentOptions, pickerMemberships]);
   const [departmentsLoading, setDepartmentsLoading] = useState(false);
   const [batchOptionsByKey, setBatchOptionsByKey] = useState<Record<string, InventoryPickOption[]>>({});
   const [batchOptionsLoadingKey, setBatchOptionsLoadingKey] = useState<string | null>(null);
@@ -538,6 +562,27 @@ export const ProductionPickingCreateModal: React.FC = () => {
     const name = String(currentUser.full_name || currentUser.username || '').trim();
     return { id, name };
   }, [currentUser]);
+
+  useEffect(() => {
+    if (!isCreatePage || !currentUser) return;
+    const memberships = currentUser.membership_departments ?? null;
+    setPickerMemberships(memberships);
+    if (!departmentOptions.length) return;
+    const existingDept = formRef.current?.getFieldValue?.('pick_department_id');
+    if (existingDept != null && Number(existingDept) > 0) return;
+    formRef.current?.setFieldsValue(
+      pickDepartmentFormValuesFromMemberships(memberships, departmentOptions),
+    );
+  }, [currentUser, departmentOptions, isCreatePage]);
+
+  useEffect(() => {
+    if (!isEdit) return;
+    const pickerId = Number(formRef.current?.getFieldValue?.('picker_id'));
+    if (!Number.isFinite(pickerId) || pickerId <= 0) return;
+    const picked = users.find((user) => Number(user.id) === pickerId);
+    if (!picked) return;
+    setPickerMemberships(picked.membership_departments ?? null);
+  }, [isEdit, users]);
 
   const batchOptionLabel = useCallback(
     (batch: string, qty: number, warehouseName?: string) =>
@@ -1976,6 +2021,7 @@ export const ProductionPickingCreateModal: React.FC = () => {
             loading={usersLoading}
             departmentOptions={departmentOptions}
             required
+            onMembershipsChange={setPickerMemberships}
           />
         </Col>
         <Col span={12}>
@@ -1995,9 +2041,9 @@ export const ProductionPickingCreateModal: React.FC = () => {
               allowClear
               loading={departmentsLoading}
               style={{ width: '100%' }}
-              options={departmentOptions}
+              options={scopedDepartmentOptions}
               onChange={(val, opt) => {
-                const row = departmentOptions.find((d) => d.value === val);
+                const row = scopedDepartmentOptions.find((d) => d.value === val);
                 const label =
                   typeof opt === 'object' && opt && 'label' in opt && typeof opt.label === 'string'
                     ? opt.label

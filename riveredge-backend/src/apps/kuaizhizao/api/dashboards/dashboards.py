@@ -315,8 +315,9 @@ def _current_user_id(current_user: User = Depends(get_current_user)) -> int:
 
 
 def _read_process_rss_bytes() -> int:
-    """当前进程驻留集。Windows 用工作集，Linux 用 VmRSS。读不到就抛错，不拿峰值顶替。"""
+    """当前进程驻留集。Windows 用工作集，macOS 用 resident_size，Linux 用 VmRSS。读不到就抛错，不拿峰值顶替。"""
     import os
+    import sys
 
     if os.name == "nt":
         import ctypes
@@ -355,6 +356,44 @@ def _read_process_rss_bytes() -> int:
         if not ok:
             raise OSError(ctypes.get_last_error())
         return int(counters.WorkingSetSize)
+
+    if sys.platform == "darwin":
+        import ctypes
+
+        class _ProcTaskInfo(ctypes.Structure):
+            _fields_ = [
+                ("pti_virtual_size", ctypes.c_uint64),
+                ("pti_resident_size", ctypes.c_uint64),
+                ("pti_total_user", ctypes.c_uint64),
+                ("pti_total_system", ctypes.c_uint64),
+                ("pti_threads_user", ctypes.c_uint64),
+                ("pti_threads_system", ctypes.c_uint64),
+                ("pti_policy", ctypes.c_int32),
+                ("pti_faults", ctypes.c_int32),
+                ("pti_pageins", ctypes.c_int32),
+                ("pti_cow_faults", ctypes.c_int32),
+                ("pti_messages_sent", ctypes.c_int32),
+                ("pti_messages_received", ctypes.c_int32),
+                ("pti_syscalls_mach", ctypes.c_int32),
+                ("pti_syscalls_unix", ctypes.c_int32),
+                ("pti_csw", ctypes.c_int32),
+                ("pti_threadnum", ctypes.c_int32),
+                ("pti_numrunning", ctypes.c_int32),
+                ("pti_priority", ctypes.c_int32),
+            ]
+
+        info = _ProcTaskInfo()
+        libproc = ctypes.CDLL("/usr/lib/libproc.dylib", use_errno=True)
+        written = libproc.proc_pidinfo(
+            os.getpid(),
+            4,
+            ctypes.c_uint64(0),
+            ctypes.byref(info),
+            ctypes.sizeof(info),
+        )
+        if written != ctypes.sizeof(info) or info.pti_resident_size <= 0:
+            raise OSError(ctypes.get_errno() or "resident_size missing")
+        return int(info.pti_resident_size)
 
     with open("/proc/self/status", encoding="ascii") as status:
         for line in status:

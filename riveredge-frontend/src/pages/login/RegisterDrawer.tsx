@@ -4,8 +4,8 @@
  * 顶部分段；个人/组织单屏切换 + 轻量淡入；布局为左插画+说明 / 右表单或镜像（row-reverse）
  */
 
-import { ProForm, ProFormText, ProFormGroup, ProFormItem } from '@ant-design/pro-components';
-import { Typography, Button, Space, Col, Modal, AutoComplete, Input, Segmented } from 'antd';
+import { ProForm, ProFormText, ProFormGroup } from '@ant-design/pro-components';
+import { Typography, Button, Modal, Segmented } from 'antd';
 import { UserOutlined, LockOutlined, ApartmentOutlined, MobileOutlined, CheckCircleFilled } from '@ant-design/icons';
 import { useTranslation } from 'react-i18next';
 import { motion, AnimatePresence } from 'framer-motion';
@@ -113,15 +113,6 @@ export default function RegisterDrawer({
   token,
   handlePersonalRegister,
   handleOrganizationRegister,
-  tenantCheckResult,
-  tenantSearchOptions,
-  selectedTenant,
-  searchingTenant,
-  handleSearchTenant,
-  handleSelectTenant,
-  setTenantSearchOptions,
-  setSelectedTenant,
-  setTenantCheckResult,
 }: RegisterDrawerProps) {
   const { t } = useTranslation();
 
@@ -186,67 +177,6 @@ export default function RegisterDrawer({
                     rowProps={{ gutter: 20 }}
                     className="register-form register-form--personal"
                   >
-                    <ProFormGroup title={t('pages.login.joinOrgOptional')}>
-                      <Col span={24}>
-                        <ProFormItem
-                          name="tenant_domain"
-                          extra={
-                            <div className="form-item-extra">
-                              {t('pages.login.joinOrgExtra')}
-                              {tenantCheckResult?.exists && selectedTenant && (
-                                <div className="tenant-status success">
-                                  <Text type="success">{t('pages.login.selectedTenant', { name: selectedTenant.tenant_name })}</Text>
-                                </div>
-                              )}
-                              {tenantSearchOptions.length > 0 && !selectedTenant && (
-                                <div className="tenant-status warning">
-                                  <Text type="warning">{t('pages.login.foundTenants', { count: tenantSearchOptions.length })}</Text>
-                                </div>
-                              )}
-                              {tenantSearchOptions.length === 0 && !searchingTenant && selectedTenant === null && tenantCheckResult && !tenantCheckResult.exists && (
-                                <div className="tenant-status error">
-                                  <Space>
-                                    <Text type="danger">{t('pages.login.noTenantFound')}</Text>
-                                    <Button type="link" size="small" onClick={() => setRegisterType('organization')}>
-                                      {t('pages.login.createNewOrg')}
-                                    </Button>
-                                  </Space>
-                                </div>
-                              )}
-                            </div>
-                          }
-                        >
-                          <AutoComplete
-                            options={(tenantSearchOptions || []).map((tenant) => ({
-                              value: tenant.tenant_domain,
-                              label: <div style={{ fontWeight: 500 }}>{tenant.tenant_name}</div>,
-                              tenant,
-                            }))}
-                            onSearch={handleSearchTenant}
-                            onSelect={(value, option) =>
-                              handleSelectTenant(value, (option as { tenant: TenantSearchOption }).tenant)
-                            }
-                            filterOption={false}
-                            notFoundContent={searchingTenant ? t('pages.login.searching') : t('pages.login.noOrgMatch')}
-                          >
-                            <Input
-                              size="large"
-                              prefix={<ApartmentOutlined />}
-                              allowClear
-                              placeholder={t('pages.login.tenantSearchPlaceholder')}
-                              style={{ height: 44, borderRadius: 8 }}
-                              onChange={(e) => {
-                                if (!e.target.value?.trim()) {
-                                  setTenantSearchOptions([]);
-                                  setSelectedTenant(null);
-                                  setTenantCheckResult(null);
-                                }
-                              }}
-                            />
-                          </AutoComplete>
-                        </ProFormItem>
-                      </Col>
-                    </ProFormGroup>
                     <ProFormGroup title={t('pages.login.registerAccountGroup')}>
                       <ProFormText
                         name="username"

@@ -15,6 +15,10 @@ export const SERIAL_RULE_AVAILABLE_FIELDS = [
   { field_name: 'material_code', field_label: '物料编号', field_type: 'string' },
   { field_name: 'group_code', field_label: '物料分组编号', field_type: 'string' },
   { field_name: 'product_code', field_label: '产品编号', field_type: 'string' },
+  { field_name: 'drawing_number', field_label: '图号', field_type: 'string' },
+  { field_name: 'texture_code', field_label: '材质编码', field_type: 'string' },
+  { field_name: 'supplier_serial_identifier', field_label: '供应商序列号标识码', field_type: 'string' },
+  { field_name: 'raw_material_batch', field_label: '原材料批次', field_type: 'string' },
 ] as const;
 
 /** 新建序列号规则时的默认组件：固定字符(SN-) + 自动计数(8位) */

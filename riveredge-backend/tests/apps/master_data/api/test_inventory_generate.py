@@ -37,12 +37,21 @@ def test_generate_permissions_and_sequence(monkeypatch, grant):
     monkeypatch.setattr(AccessControlService, "check_access", check_access)
     rule = SimpleNamespace(id=9, get_rule_components=lambda: [])
     row = SimpleNamespace(
+        id=11,
         main_code="M",
         group_id=None,
+        inventory_category="CHLB01_SYS",
+        texture_ref_id=None,
+        source_config=None,
+        defaults=None,
         default_batch_rule_id=9,
         default_batch_rule=rule,
         default_serial_rule_id=9,
         default_serial_rule=rule,
+    )
+    monkeypatch.setattr(
+        "apps.master_data.services.material_rule_context_service.MaterialFieldLayoutService.get_layout",
+        AsyncMock(return_value={"extNames": {}}),
     )
     query = MagicMock()
     query.return_value.prefetch_related.return_value.first = AsyncMock(return_value=row)

@@ -100,6 +100,11 @@ import {
   resolveDemandPlanListLifecycleParams,
   LIST_LIFECYCLE_STAGE_FIELD,
 } from '../../../utils/demandLifecycle';
+import {
+  encodeSingleOrInQuery,
+  pickProTableFilterValues,
+  withColumnHeaderFilters,
+} from '../../../../../utils/proTableColumnFilters';
 import { ListUniLifecycleCell } from '../../sales-management/shared/ListUniLifecycleCell';
 import { createListAuditPhaseColumn } from '../../sales-management/shared/listAuditPhaseColumn';
 import { alignProColumns, SALES_DOC_LIST_FIELD_RANK } from '../../sales-management/shared/documentFieldAlignment';
@@ -1069,17 +1074,21 @@ const DemandManagementPage: React.FC = () => {
     ...customFieldColumns,
     ...buildDocumentAuditColumns<Demand>(t),
     ...(demandAuditColumn ? [demandAuditColumn] : []),
-    {
-      title: t('app.kuaizhizao.salesOrder.lifecycle'),
-      dataIndex: LIST_LIFECYCLE_STAGE_FIELD,
-      key: 'lifecycle',
-      fixed: 'right' as const,
-      hideInSearch: false,
-      valueEnum: demandPlanLifecycleValueEnum,
-      render: (_, record) => (
-        <ListUniLifecycleCell lifecycle={getDemandLifecycle(record as Record<string, unknown>, t)} />
-      ),
-    },
+    withColumnHeaderFilters(
+      {
+        title: t('app.kuaizhizao.salesOrder.lifecycle'),
+        dataIndex: LIST_LIFECYCLE_STAGE_FIELD,
+        key: 'lifecycle',
+        fixed: 'right' as const,
+        hideInSearch: false,
+        valueEnum: demandPlanLifecycleValueEnum,
+        render: (_, record) => (
+          <ListUniLifecycleCell lifecycle={getDemandLifecycle(record as Record<string, unknown>, t)} />
+        ),
+      },
+      demandPlanLifecycleValueEnum,
+      { filterMultiple: true },
+    ),
     {
       title: t('common.actions'),
       fixed: 'right' as const,
@@ -1592,11 +1601,20 @@ const DemandManagementPage: React.FC = () => {
           formRef={tableSearchFormRef}
           actionRef={actionRef}
           columns={columns}
-          request={async (params, sort, _filter, searchFormValues) => {
-            const lifecycleParams = resolveDemandPlanListLifecycleParams(
-              searchFormValues,
-              params as Record<string, unknown>,
-            );
+          request={async (params, sort, filter, searchFormValues) => {
+            const headerStages = pickProTableFilterValues(filter, LIST_LIFECYCLE_STAGE_FIELD);
+            const mergedSearch = {
+              ...(searchFormValues ?? {}),
+              ...(headerStages.length === 1
+                ? { [LIST_LIFECYCLE_STAGE_FIELD]: headerStages[0] }
+                : {}),
+            };
+            const lifecycleParams = headerStages.length > 1
+              ? {}
+              : resolveDemandPlanListLifecycleParams(
+                  mergedSearch,
+                  params as Record<string, unknown>,
+                );
             const { sortBy, sortOrder } = extractProTableSort(sort);
             const orderBy =
               sortBy && sortOrder ? (sortOrder === 'desc' ? `-${sortBy}` : sortBy) : undefined;
@@ -1607,6 +1625,9 @@ const DemandManagementPage: React.FC = () => {
               limit: params.pageSize || 20,
               demand_type: 'demand_plan',
               ...lifecycleParams,
+              ...(headerStages.length > 1
+                ? encodeSingleOrInQuery(LIST_LIFECYCLE_STAGE_FIELD, headerStages)
+                : {}),
               order_by: orderBy,
               business_mode: pickSearchString(searchFormValues, 'business_mode') as Demand['business_mode'],
               start_date_from: pickSearchString(searchFormValues, 'start_date_from'),

@@ -10,6 +10,7 @@ from pydantic import BaseModel, Field, ConfigDict, field_validator
 from decimal import Decimal
 
 from core.schemas.base import BaseSchema
+from apps.kuaizhizao.schemas.document_lifecycle import DocumentLifecycleIntentMixin
 from apps.kuaizhizao.services.document_action_policy.types import WorkOrderCapabilities
 
 if TYPE_CHECKING:
@@ -176,7 +177,7 @@ class WorkOrderBomLinePreviewRequest(BaseModel):
     )
 
 
-class WorkOrderCreate(WorkOrderBase):
+class WorkOrderCreate(DocumentLifecycleIntentMixin, WorkOrderBase):
     """
     工单创建Schema
 
@@ -1201,12 +1202,23 @@ class WorkOrderCreatePeerGroupResponse(BaseModel):
     work_order_codes: list[str] = Field(..., description="已创建的工单编码")
 
 
+class WorkOrderTrackingPreviewBomLine(BaseModel):
+    """预览序列号时带上的工单子件行。"""
+    material_id: Optional[int] = Field(None, description="物料ID")
+    material_code: Optional[str] = Field(None, description="物料编码")
+    batch_no: Optional[str] = Field(None, description="批号")
+
+
 class WorkOrderTrackingPreviewRequest(BaseModel):
     """批号/序列号预览请求"""
     product_id: int = Field(..., description="产品物料 ID")
     quantity: Decimal = Field(..., gt=0, description="计划数量")
     batch_rule_id: Optional[int] = Field(None, description="批号规则 ID")
     serial_rule_id: Optional[int] = Field(None, description="序列号规则 ID")
+    work_order_id: Optional[int] = Field(None, description="已保存工单 ID")
+    bom_lines: Optional[List[WorkOrderTrackingPreviewBomLine]] = Field(
+        None, description="当前工单子件行（含原材料批次）"
+    )
 
 
 class WorkOrderTrackingPreviewResponse(BaseModel):

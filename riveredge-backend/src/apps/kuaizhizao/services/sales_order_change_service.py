@@ -600,6 +600,7 @@ class SalesOrderChangeService(AppBaseService[SalesOrderChangeOrder]):
         tenant_id: int,
         docs: List[SalesOrderChangeOrder],
         lifecycle_stage: Optional[str] = None,
+        lifecycle_stages: Optional[List[str]] = None,
         include_items: bool = False,
         viewer_id: Optional[int] = None,
     ) -> List[SalesOrderChangeListResponse]:
@@ -614,7 +615,10 @@ class SalesOrderChangeService(AppBaseService[SalesOrderChangeOrder]):
         result: List[SalesOrderChangeListResponse] = []
         for doc in docs:
             lifecycle = get_sales_order_change_lifecycle(doc.status, doc.review_status, doc.applied_at)
-            if lifecycle_stage and lifecycle.get("current_stage_key") != lifecycle_stage:
+            allowed_stages = [s for s in (lifecycle_stages or []) if s]
+            if not allowed_stages and lifecycle_stage:
+                allowed_stages = [lifecycle_stage]
+            if allowed_stages and lifecycle.get("current_stage_key") not in allowed_stages:
                 continue
             doc_items = items_by_change.get(doc.id, [])
             has_content = (
@@ -680,6 +684,7 @@ class SalesOrderChangeService(AppBaseService[SalesOrderChangeOrder]):
         source_order_id: Optional[int] = None,
         status: Optional[str] = None,
         lifecycle_stage: Optional[str] = None,
+        lifecycle_stage_in: Optional[str] = None,
         customer_id: Optional[int] = None,
         change_category: Optional[str] = None,
         keyword: Optional[str] = None,
@@ -724,19 +729,21 @@ class SalesOrderChangeService(AppBaseService[SalesOrderChangeOrder]):
             qs = qs.filter(source_order_code__icontains=source_order_code.strip())
 
         order_clause = order_by if order_by else "-created_at"
-        lifecycle_filter = (lifecycle_stage or "").strip()
+        from core.utils.list_query_csv import resolve_single_or_in
+
+        lifecycle_values = resolve_single_or_in(lifecycle_stage, lifecycle_stage_in)
         viewer_id = (
             int(current_user.id)
             if current_user is not None and getattr(current_user, "id", None) is not None
             else None
         )
 
-        if lifecycle_filter:
+        if lifecycle_values:
             docs = await qs.order_by(order_clause, "-id").all()
             rows = await self._build_change_list_rows(
                 tenant_id,
                 docs,
-                lifecycle_stage=lifecycle_filter,
+                lifecycle_stages=lifecycle_values,
                 include_items=include_items,
                 viewer_id=viewer_id,
             )
@@ -1078,6 +1085,37 @@ class SalesOrderChangeService(AppBaseService[SalesOrderChangeOrder]):
             old_total = Decimal(str(order.total_amount or 0))
             old_qty = Decimal(str(order.total_quantity or 0))
             items = await SalesOrderChangeItem.filter(tenant_id=tenant_id, change_order_id=doc.id).all()
+
+            current_so_items = await SalesOrderItem.filter(
+                tenant_id=tenant_id, sales_order_id=order.id
+            ).all()
+            remaining_material_by_item_id = {
+                int(row.id): int(row.material_id)
+                for row in current_so_items
+                if int(getattr(row, "material_id", 0) or 0) > 0
+            }
+            added_material_ids: List[int] = []
+            for ch in items:
+                if ch.change_type == OrderChangeLineType.LINE_ADD.value:
+                    if ch.material_id:
+                        added_material_ids.append(int(ch.material_id))
+                    continue
+                if not ch.source_item_id:
+                    continue
+                if ch.change_type == OrderChangeLineType.LINE_CANCEL.value:
+                    remaining_material_by_item_id.pop(int(ch.source_item_id), None)
+            from apps.kuaizhizao.services.document_material_sync_consistency import (
+                validate_saved_document_material_sync,
+            )
+
+            await validate_saved_document_material_sync(
+                tenant_id=tenant_id,
+                material_ids=[
+                    *remaining_material_by_item_id.values(),
+                    *added_material_ids,
+                ],
+                document_label="销售订单",
+            )
 
             # 生效时行金额与销售订单建单同口径：按订单价格类型与行税率落库，赠品为 0
             order_price_type = getattr(order, "price_type", None) or DEFAULT_SALES_PRICE_TYPE

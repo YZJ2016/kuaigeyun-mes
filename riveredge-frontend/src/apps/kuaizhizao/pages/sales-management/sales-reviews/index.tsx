@@ -37,6 +37,11 @@ import {
 import type { ColumnsType } from 'antd/es/table';
 import { UniTable } from '../../../../../components/uni-table';
 import {
+  encodeSingleOrInQuery,
+  pickProTableFilterValues,
+  withColumnHeaderFilters,
+} from '../../../../../utils/proTableColumnFilters';
+import {
   MaterialStackedCell,
   UniTableStackedPrimaryCell,
 } from '../../../../../components/uni-table/stackedPrimaryColumn';
@@ -78,6 +83,7 @@ import { getApiErrorMessage } from '../../../../../utils/errorHandler';
 import { ActionConfirmPopconfirm } from '../../../../../components/action-confirm';
 import { getAntdModal } from '../../../../../utils/antdAppApis';
 import { fetchAllListItems } from '../../../../../utils/fetchAllListPages';
+import { capDocumentBatchPrintRows } from '../../../utils/documentBatchPrint';
 import { downloadRecordsAsXlsx } from '../../../../../utils/exportRecordsXlsx';
 import {
   renderSalesReviewRiskMarkerTag,
@@ -191,6 +197,8 @@ const SalesReviewsPage: React.FC = () => {
   const actionRef = useRef<ActionType>(null);
   const detailIdRef = useRef<number | null>(null);
   const tableRowsRef = useRef<SalesReviewListItem[]>([]);
+  const lastListSearchRef = useRef<Record<string, unknown>>({});
+  const lastStatusFilterRef = useRef<string>('all');
   const perms = useResourcePermissions(SALES_REVIEW_RESOURCE);
   const canSubmit = perms.canAction?.('submit') ?? false;
   const canApprove = perms.canAction?.('approve') ?? false;
@@ -205,6 +213,7 @@ const SalesReviewsPage: React.FC = () => {
   const [detail, setDetail] = useState<SalesReview | null>(null);
   const [actionLoading, setActionLoading] = useState(false);
   const [statusFilter, setStatusFilter] = useState<string>('all');
+  const [headerStatusKeys, setHeaderStatusKeys] = useState<string[] | null>(null);
   const [opinionForms, setOpinionForms] = useState<Record<string, { result: 'pass' | 'fail'; opinion: string }>>({});
   const [reviewModalOpen, setReviewModalOpen] = useState(false);
   const [reviewModalId, setReviewModalId] = useState<number | null>(null);
@@ -256,7 +265,7 @@ const SalesReviewsPage: React.FC = () => {
       !selectedSingleReview.sales_order_code,
   );
 
-  const canToolbarPrint = Boolean(selectedSingleReview && perms.canPrint);
+  const canToolbarPrint = Boolean(perms.canPrint);
 
   const pushDisabledReason = useMemo(() => {
     if (selectedRowKeys.length === 0) {
@@ -284,6 +293,59 @@ const SalesReviewsPage: React.FC = () => {
     },
     [openPrint],
   );
+
+  const handleToolbarPrint = async () => {
+    const loadFilteredRows = async () =>
+      fetchAllListItems<SalesReviewListItem>((p) =>
+        salesReviewApi.list({
+          ...resolveSalesReviewListApiParams(
+            { current: 1, pageSize: p.limit },
+            undefined,
+            lastListSearchRef.current,
+            { statusFilter: lastStatusFilterRef.current },
+          ),
+          skip: p.skip,
+          limit: p.limit,
+        }),
+      );
+    let candidates: SalesReviewListItem[] = [];
+    if (selectedRowKeys.length > 0) {
+      const fromPage = selectedRowKeys
+        .map((key) => tableRowsRef.current.find((row) => String(row.id) === String(key)))
+        .filter((row): row is SalesReviewListItem => row != null);
+      if (fromPage.length === selectedRowKeys.length) {
+        candidates = fromPage;
+      } else {
+        const allRows = await loadFilteredRows();
+        const keySet = new Set(selectedRowKeys.map((key) => String(key)));
+        candidates = allRows.filter((row) => row.id != null && keySet.has(String(row.id)));
+      }
+    } else {
+      candidates = await loadFilteredRows();
+    }
+    const printable = candidates.filter((row) => row.id != null);
+    if (printable.length < candidates.length) {
+      message.warning(t('app.kuaizhizao.warehouseOutbound.msg.printNotSupported'));
+    }
+    const capped = capDocumentBatchPrintRows(printable);
+    if (!capped.rows.length) {
+      message.warning(t('common.noData'));
+      return;
+    }
+    if (capped.truncated) {
+      message.warning(t('app.kuaizhizao.documentBatchPrint.truncated', { max: 100 }));
+    }
+    if (capped.rows.length === 1) {
+      openPrintForReview(capped.rows[0]);
+      return;
+    }
+    const ids = capped.rows.map((row) => Number(row.id)).filter((id) => id > 0);
+    openPrint({
+      documentType: 'sales_review',
+      documentId: ids[0],
+      documentIds: ids,
+    });
+  };
 
   const loadDetail = useCallback(
     async (id: number) => {
@@ -916,14 +978,28 @@ const SalesReviewsPage: React.FC = () => {
                 row.currency_code,
               ),
           },
-          {
-            title: t('common.status'),
-            dataIndex: 'status',
-            key: 'lifecycle',
-            fixed: 'right',
-            hideInSearch: true,
-            render: (_, row) => renderSalesReviewStatusTag(t, row.status),
-          },
+          withColumnHeaderFilters(
+            {
+              title: t('common.status'),
+              dataIndex: 'status',
+              key: 'lifecycle',
+              fixed: 'right',
+              hideInSearch: true,
+              render: (_, row) => renderSalesReviewStatusTag(t, row.status),
+            },
+            {
+              draft: { text: translateSalesReviewStatus(t, 'draft') },
+              reviewing: { text: translateSalesReviewStatus(t, 'reviewing') },
+              passed: { text: translateSalesReviewStatus(t, 'passed') },
+              rejected: { text: translateSalesReviewStatus(t, 'rejected') },
+              converted: { text: translateSalesReviewStatus(t, 'converted') },
+              cancelled: { text: translateSalesReviewStatus(t, 'cancelled') },
+            },
+            {
+              filterMultiple: true,
+              filteredValue: headerStatusKeys,
+            },
+          ),
           {
             title: t('app.kuaizhizao.salesReview.fieldReviewInitiator'),
             dataIndex: 'salesman_name',
@@ -1010,6 +1086,8 @@ const SalesReviewsPage: React.FC = () => {
     canSubmit,
     perms.canUpdate,
     perms.canDelete,
+    statusFilter,
+    headerStatusKeys,
   ]);
 
   const detailBasicColumns: ProDescriptionsItemProps<SalesReview>[] = useMemo(
@@ -1234,7 +1312,11 @@ const SalesReviewsPage: React.FC = () => {
               surfaceBackground
               size="medium"
               value={statusFilter}
-              onChange={(v) => setStatusFilter(String(v))}
+              onChange={(v) => {
+                const next = String(v);
+                setStatusFilter(next);
+                setHeaderStatusKeys(next === 'all' ? null : [next]);
+              }}
               options={[
                 { label: t('app.kuaizhizao.salesReview.filterAll'), value: 'all' },
                 { label: translateSalesReviewStatus(t, 'draft'), value: 'draft' },
@@ -1333,8 +1415,7 @@ const SalesReviewsPage: React.FC = () => {
                     disabled={!canToolbarPrint}
                     size="medium"
                     onClick={() => {
-                      if (!selectedSingleReview) return;
-                      openPrintForReview(selectedSingleReview);
+                      void handleToolbarPrint();
                     }}
                   >
                     {t('components.uniAction.print')}
@@ -1370,11 +1451,35 @@ const SalesReviewsPage: React.FC = () => {
               message.error(getApiErrorMessage(err, t('common.exportFailed')));
             }
           }}
-          request={async (params, sort, _filter, searchFormValues) => {
+          request={async (params, sort, filter, searchFormValues) => {
             try {
+              lastListSearchRef.current = (searchFormValues ?? {}) as Record<string, unknown>;
+              const headerStatuses = pickProTableFilterValues(filter, 'status');
+              const encodedStatus = encodeSingleOrInQuery('status', headerStatuses);
+              const nextStatus =
+                headerStatuses.length === 1
+                  ? headerStatuses[0]
+                  : headerStatuses.length > 1
+                    ? 'all'
+                    : statusFilter;
+              if (headerStatuses.length > 0) {
+                setHeaderStatusKeys(headerStatuses);
+              }
+              if (headerStatuses.length === 1 && headerStatuses[0] !== statusFilter) {
+                setStatusFilter(headerStatuses[0]);
+              }
+              if (headerStatuses.length > 1 && statusFilter !== 'all') {
+                setStatusFilter('all');
+              }
+              if (filter && 'status' in filter && headerStatuses.length === 0 && statusFilter !== 'all') {
+                setStatusFilter('all');
+                setHeaderStatusKeys(null);
+              }
+              lastStatusFilterRef.current = nextStatus;
               const res = await salesReviewApi.list(
                 resolveSalesReviewListApiParams(params, sort, searchFormValues, {
-                  statusFilter,
+                  statusFilter: encodedStatus.status_in ? 'all' : nextStatus,
+                  statusIn: encodedStatus.status_in,
                 }),
               );
               return {

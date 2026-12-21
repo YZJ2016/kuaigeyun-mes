@@ -209,6 +209,11 @@ import {
   LIST_LIFECYCLE_STAGE_FIELD,
   resolvePurchaseReturnListApiParams,
 } from '../../../utils/purchaseReturnLifecycle';
+import {
+  encodeSingleOrInQuery,
+  pickProTableFilterValues,
+  withColumnHeaderFilters,
+} from '../../../../../utils/proTableColumnFilters';
 import { ListUniLifecycleCell } from '../../sales-management/shared/ListUniLifecycleCell';
 import { createListAuditPhaseColumn } from '../../sales-management/shared/listAuditPhaseColumn';
 import {
@@ -1923,6 +1928,7 @@ const PurchaseReturnsPage: React.FC = () => {
           return_time: returnTime,
           attachments: normalizeDocumentAttachments(standardValues.attachments),
           items: itemsPayload,
+          ...(shouldCommit ? {} : { skipPostCreateLifecycle: true }),
         });
         recordId = (created as any)?.id;
         if (!shouldCommit) {
@@ -2633,17 +2639,21 @@ const PurchaseReturnsPage: React.FC = () => {
         formItemProps: formDateRangeFormItemProps,
       },
       ...(purchaseReturnAuditColumn ? [purchaseReturnAuditColumn] : []),
-      {
-        title: t('app.kuaizhizao.purchaseReturn.colLifecycle'),
-        key: 'lifecycle',
-        dataIndex: LIST_LIFECYCLE_STAGE_FIELD,
-        fixed: 'right',
-        valueType: 'select',
-        valueEnum: purchaseReturnLifecycleValueEnum,
-        render: (_, record) => (
-          <ListUniLifecycleCell lifecycle={getPurchaseReturnLifecycle(record, t)} />
-        ),
-      },
+      withColumnHeaderFilters(
+        {
+          title: t('app.kuaizhizao.purchaseReturn.colLifecycle'),
+          key: 'lifecycle',
+          dataIndex: LIST_LIFECYCLE_STAGE_FIELD,
+          fixed: 'right',
+          valueType: 'select',
+          valueEnum: purchaseReturnLifecycleValueEnum,
+          render: (_, record) => (
+            <ListUniLifecycleCell lifecycle={getPurchaseReturnLifecycle(record, t)} />
+          ),
+        },
+        purchaseReturnLifecycleValueEnum,
+        { filterMultiple: true },
+      ),
       ...purchaseReturnCustomFieldColumns,
       {
         title: t('common.actions'),
@@ -3519,26 +3529,30 @@ const PurchaseReturnsPage: React.FC = () => {
         render: (_, record) =>
           record.return_time ? formatDateTime(record.return_time, 'YYYY-MM-DD HH:mm') : '-',
       },
-      {
-        title: t('app.kuaizhizao.purchaseReturn.colLifecycle'),
-        dataIndex: LIST_LIFECYCLE_STAGE_FIELD,
-        fixed: 'right',
-        hideInSearch: false,
-        valueType: 'select',
-        valueEnum: purchaseReturnLifecycleValueEnum,
-        render: (_, record) => (
-          <ListUniLifecycleCell
-            lifecycle={getPurchaseReturnLifecycle(
-              {
-                status: record.status,
-                review_status: record.review_status,
-                lifecycle: record.lifecycle,
-              } as PurchaseReturn,
-              t,
-            )}
-          />
-        ),
-      },
+      withColumnHeaderFilters(
+        {
+          title: t('app.kuaizhizao.purchaseReturn.colLifecycle'),
+          dataIndex: LIST_LIFECYCLE_STAGE_FIELD,
+          fixed: 'right',
+          hideInSearch: false,
+          valueType: 'select',
+          valueEnum: purchaseReturnLifecycleValueEnum,
+          render: (_, record) => (
+            <ListUniLifecycleCell
+              lifecycle={getPurchaseReturnLifecycle(
+                {
+                  status: record.status,
+                  review_status: record.review_status,
+                  lifecycle: record.lifecycle,
+                } as PurchaseReturn,
+                t,
+              )}
+            />
+          ),
+        },
+        purchaseReturnLifecycleValueEnum,
+        { filterMultiple: true },
+      ),
     ],
     [purchaseReturnLifecycleValueEnum, purchaseReturnSupplierSearchOptions, t],
   );
@@ -4006,13 +4020,23 @@ const PurchaseReturnsPage: React.FC = () => {
               buttonText={t('components.uniAction.audit')}
             />,
           ]}
-          request={async (params, sort, _filter, searchFormValues, meta?: UniTableRequestMeta) => {
+          request={async (params, sort, filter, searchFormValues, meta?: UniTableRequestMeta) => {
             try {
-              const apiParams = resolvePurchaseReturnListApiParams(
-                params,
-                sort,
-                searchFormValues,
-              ) as PurchaseReturnListParams;
+              const headerStages = pickProTableFilterValues(filter, LIST_LIFECYCLE_STAGE_FIELD);
+              const mergedSearch = {
+                ...(searchFormValues ?? {}),
+                ...(headerStages.length === 1
+                  ? { [LIST_LIFECYCLE_STAGE_FIELD]: headerStages[0] }
+                  : {}),
+              };
+              const apiParams = {
+                ...resolvePurchaseReturnListApiParams(
+                  params,
+                  sort,
+                  mergedSearch,
+                ),
+                ...encodeSingleOrInQuery('status', headerStages),
+              } as PurchaseReturnListParams;
               const response = await warehouseApi.purchaseReturn.list(apiParams);
               const list = response?.data ?? [];
               const enriched = meta?.purpose === 'prefetch'

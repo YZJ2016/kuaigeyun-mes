@@ -660,6 +660,7 @@ class OutsourceWorkOrderService(AppBaseService[OutsourceWorkOrder]):
         skip: int = 0,
         limit: int = 100,
         status: Optional[str] = None,
+        status_in: Optional[str] = None,
         supplier_id: Optional[int] = None,
         product_id: Optional[int] = None,
         keyword: Optional[str] = None,
@@ -704,8 +705,13 @@ class OutsourceWorkOrderService(AppBaseService[OutsourceWorkOrder]):
             resource="kuaizhizao:outsource-order",
         )
 
-        if status:
-            qs = qs.filter(status=status)
+        from core.utils.list_query_csv import resolve_single_or_in
+
+        status_values = resolve_single_or_in(status, status_in)
+        if len(status_values) == 1:
+            qs = qs.filter(status=status_values[0])
+        elif len(status_values) > 1:
+            qs = qs.filter(status__in=status_values)
         if supplier_id:
             qs = qs.filter(supplier_id=supplier_id)
         if product_id:

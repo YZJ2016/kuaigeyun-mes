@@ -1623,6 +1623,9 @@ def test_change_apply_writes_tax_rate_and_continues_line_no():
     ), patch(
         "apps.kuaizhizao.services.sales_order_change_service.in_transaction",
         new=lambda *a, **k: _FakeTx(),
+    ), patch(
+        "apps.kuaizhizao.services.document_material_sync_consistency.validate_saved_document_material_sync",
+        new=AsyncMock(),
     ):
         asyncio.run(SalesOrderChangeService().apply(1, 9, operator_id=1))
 

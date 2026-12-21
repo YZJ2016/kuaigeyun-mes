@@ -114,6 +114,7 @@ import { withSingleNewShortcutHint } from '../../../../../utils/globalNewShortcu
 import { useKuaizhizaoPrintModal } from '../../../hooks/useKuaizhizaoPrintModal';
 import { formatDateTime, formatQuantity, todaySiteDateString } from '../../../../../utils/format';
 import { fetchAllListItems } from '../../../../../utils/fetchAllListPages';
+import { capDocumentBatchPrintRows } from '../../../utils/documentBatchPrint';
 import {
   enrichStandaloneDocsWithDetail,
   exportWarehouseDocLinesXlsx,
@@ -137,6 +138,11 @@ import {
   normalizeWarehouseListResponse,
   resolveWarehouseDocListParams,
 } from '../../../utils/warehouseListCore';
+import {
+  encodeSingleOrInQuery,
+  pickProTableFilterValues,
+  withColumnHeaderFilters,
+} from '../../../../../utils/proTableColumnFilters';
 import { buildDocumentListHelpViewConfig, DOCUMENT_LIST_HELP_KEYS } from '../../../../../components/page-help-wiki';
 import { SyncPushHubButton } from '../../../../../components/sync-push-hub';
 import { useToolbarSyncPushFlags } from '../../../../../hooks/useToolbarSyncPushFlags';
@@ -680,26 +686,30 @@ const OtherInboundPage: React.FC = () => {
       },
       ...buildDocumentAuditColumns<Record<string, unknown>>(t),
       otherInboundAuditColumn,
-      {
-        title: t('app.kuaizhizao.warehouseOtherInbound.col.lifecycle'),
-        dataIndex: 'lifecycle_stage',
-        fixed: 'right',
-        hideInSearch: true,
-        render: (_, record) => {
-          const lifecycle = getOtherInboundLifecycle(record as Record<string, unknown>, t);
-          return (
-            <UniLifecycle
-              percent={lifecycle.percent}
-              stageName={lifecycle.stageName}
-              status={lifecycle.status}
-              subStages={lifecycle.subStages}
-              showLabel
-              size="small"
-              showCircleTooltip={false}
-            />
-          );
+      withColumnHeaderFilters(
+        {
+          title: t('app.kuaizhizao.warehouseOtherInbound.col.lifecycle'),
+          dataIndex: 'lifecycle_stage',
+          fixed: 'right',
+          hideInSearch: true,
+          render: (_, record) => {
+            const lifecycle = getOtherInboundLifecycle(record as Record<string, unknown>, t);
+            return (
+              <UniLifecycle
+                percent={lifecycle.percent}
+                stageName={lifecycle.stageName}
+                status={lifecycle.status}
+                subStages={lifecycle.subStages}
+                showLabel
+                size="small"
+                showCircleTooltip={false}
+              />
+            );
+          },
         },
-      },
+        otherInboundStatusValueEnum,
+        { filterMultiple: true },
+      ),
       ...otherInboundCustomFieldColumns,
       {
         title: t('common.actions'),
@@ -770,13 +780,69 @@ const OtherInboundPage: React.FC = () => {
   };
 
   const listRowsRef = useRef<Map<string, OtherInbound>>(new Map());
+  const lastListSearchRef = useRef<Record<string, unknown>>({});
   const [selectedRowKeys, setSelectedRowKeys] = useState<React.Key[]>([]);
   const isOtherInboundDeletable = (record: OtherInbound) => record.status === '待入库' && !!record.id;
   const isOtherInboundPrintable = (record: OtherInbound) => !!record.id;
 
-  const handlePrint = (record: OtherInbound) => {
-    if (!record.id) return;
-    openPrint({ documentType: 'other_inbound', documentId: record.id });
+  const handleToolbarPrint = async (keys: React.Key[]) => {
+    let candidates: OtherInbound[] = [];
+    if (keys.length > 0) {
+      const fromPage = keys
+        .map((key) => listRowsRef.current.get(String(key)))
+        .filter((row): row is OtherInbound => row != null);
+      if (fromPage.length === keys.length) {
+        candidates = fromPage;
+      } else {
+        const searchFormValues = lastListSearchRef.current;
+        const searchForList = {
+          ...searchFormValues,
+          reason_type:
+            resolveOtherInboundReasonTypeValue(searchFormValues?.reason_type) ??
+            resolveOtherInboundReasonTypeValue(searchFormValues?.reasonTypeSearch),
+        };
+        const listParams = resolveWarehouseDocListParams(searchForList, undefined, {
+          docDateParamPrefix: 'receipt',
+        });
+        const allRows = await fetchAllListItems<OtherInbound>((p) =>
+          warehouseApi.otherInbound.list({ ...listParams, ...p }),
+        );
+        const keySet = new Set(keys.map((key) => String(key)));
+        candidates = allRows.filter((row) => row.id != null && keySet.has(String(row.id)));
+      }
+    } else {
+      const searchFormValues = lastListSearchRef.current;
+      const searchForList = {
+        ...searchFormValues,
+        reason_type:
+          resolveOtherInboundReasonTypeValue(searchFormValues?.reason_type) ??
+          resolveOtherInboundReasonTypeValue(searchFormValues?.reasonTypeSearch),
+      };
+      const listParams = resolveWarehouseDocListParams(searchForList, undefined, {
+        docDateParamPrefix: 'receipt',
+      });
+      candidates = await fetchAllListItems<OtherInbound>((p) =>
+        warehouseApi.otherInbound.list({ ...listParams, ...p }),
+      );
+    }
+    const printable = candidates.filter((row) => isOtherInboundPrintable(row));
+    if (printable.length < candidates.length) {
+      messageApi.warning(t('app.kuaizhizao.warehouseOutbound.msg.printNotSupported'));
+    }
+    const capped = capDocumentBatchPrintRows(printable);
+    if (!capped.rows.length) {
+      messageApi.warning(t('common.noData'));
+      return;
+    }
+    if (capped.truncated) {
+      messageApi.warning(t('app.kuaizhizao.documentBatchPrint.truncated', { max: 100 }));
+    }
+    const ids = capped.rows.map((row) => Number(row.id)).filter((id) => id > 0);
+    openPrint({
+      documentType: 'other_inbound',
+      documentId: ids[0],
+      documentIds: ids,
+    });
   };
 
   const selectedOtherInboundForBatch = useMemo(
@@ -822,10 +888,7 @@ const OtherInboundPage: React.FC = () => {
       .map((row) => Number(row.id));
   }, [selectedOtherInboundIdsForDocumentPush]);
 
-  const canToolbarPrint =
-    selectedRowKeys.length === 1 &&
-    !!selectedOtherInboundForBatch[0] &&
-    isOtherInboundPrintable(selectedOtherInboundForBatch[0]);
+  const canToolbarPrint = inboundPerms.canPrint;
 
   const handleBatchDelete = async (keys: React.Key[]) => {
     await runDocumentBatchDelete({
@@ -1867,13 +1930,19 @@ const OtherInboundPage: React.FC = () => {
               messageApi.error((error as { message?: string })?.message || t('common.exportFailed'));
             }
           }}
-          request={async (params, sort, _filter, searchFormValues, meta?: UniTableRequestMeta) => {
+          request={async (params, sort, filter, searchFormValues, meta?: UniTableRequestMeta) => {
             try {
-              const searchForList = {
+              const headerStatuses = pickProTableFilterValues(filter, 'lifecycle_stage');
+              const mergedSearch = {
                 ...(searchFormValues ?? {}),
+                ...encodeSingleOrInQuery('status', headerStatuses),
+              };
+              lastListSearchRef.current = mergedSearch as Record<string, unknown>;
+              const searchForList = {
+                ...mergedSearch,
                 reason_type:
-                  resolveOtherInboundReasonTypeValue(searchFormValues?.reason_type) ??
-                  resolveOtherInboundReasonTypeValue(searchFormValues?.reasonTypeSearch),
+                  resolveOtherInboundReasonTypeValue(mergedSearch?.reason_type) ??
+                  resolveOtherInboundReasonTypeValue(mergedSearch?.reasonTypeSearch),
               };
               const listParams = resolveWarehouseDocListParams(searchForList, sort, {
                 docDateParamPrefix: 'receipt',
@@ -1894,11 +1963,11 @@ const OtherInboundPage: React.FC = () => {
             }
           }}
           showPrintButton
+          printAllowBatchSelection
           printButtonDisabled={!canToolbarPrint}
           printButtonText={t('components.uniAction.print')}
-          onPrint={() => {
-            const row = selectedOtherInboundForBatch[0];
-            if (row) handlePrint(row);
+          onPrint={(keys) => {
+            void handleToolbarPrint(keys);
           }}
         />
       </ListPageTemplate>

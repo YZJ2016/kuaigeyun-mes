@@ -37,11 +37,11 @@ export const supplierFormSchemaBasicHead: FieldConfig[] = [
   {
     name: 'shortName',
     type: 'text',
-    labelKey: 'field.supplier.shortName',
-    placeholderKey: 'field.supplier.shortNamePlaceholder',
+    labelKey: 'field.supplier.serialIdentifier',
+    placeholderKey: 'field.supplier.serialIdentifierPlaceholder',
     maxLength: 100,
     colSpan: 12,
-    rules: [{ maxLength: 100, messageKey: 'field.supplier.shortNameMaxLength' }],
+    rules: [{ maxLength: 100, messageKey: 'field.supplier.serialIdentifierMaxLength' }],
   },
   {
     name: 'category',
@@ -61,12 +61,6 @@ export const supplierFormSchemaBasicTail: FieldConfig[] = [
     placeholderKey: 'field.supplier.buyerPlaceholder',
     colSpan: 12,
     allowClear: true,
-  },
-  {
-    name: 'isActive',
-    type: 'switch',
-    labelKey: 'common.enabled',
-    colSpan: 12,
   },
   {
     name: 'qualificationStatus',
@@ -89,6 +83,12 @@ export const supplierFormSchemaBasicTail: FieldConfig[] = [
     labelKey: 'field.supplier.ratingGrade',
     colSpan: 12,
     fieldProps: { disabled: true, placeholder: '保存后可点「重新评级」' },
+  },
+  {
+    name: 'isActive',
+    type: 'switch',
+    labelKey: 'common.enabled',
+    colSpan: 12,
   },
 ];
 

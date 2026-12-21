@@ -13,7 +13,10 @@ import {
 } from '../../../../../utils/tableQueryKey'
 import { parseSalesReportDateRange } from '../../../services/reports'
 import { swallowRequestCancellation } from '../../../../../utils/requestCancellation'
-import { resolveWorkOrderListStatusFilter } from '../../../utils/workOrderLifecycle'
+import {
+  resolveWorkOrderListStatusFilter,
+  resolveWorkOrderListStatusInFilter,
+} from '../../../utils/workOrderLifecycle'
 import { workOrderApi } from '../../../services/production'
 import type { WorkOrderListRow } from './workOrderListTreeTypes'
 
@@ -398,8 +401,13 @@ function buildWorkOrderListApiParams(
   if (name) apiParams.name = name
   if (productName) apiParams.product_name = productName
   if (productionMode) apiParams.production_mode = productionMode
-  const statusFilter = resolveWorkOrderListStatusFilter(searchFormValues)
-  if (statusFilter) apiParams.status = statusFilter
+  const statusInFilter = resolveWorkOrderListStatusInFilter(searchFormValues)
+  if (statusInFilter) {
+    apiParams.status_in = statusInFilter
+  } else {
+    const statusFilter = resolveWorkOrderListStatusFilter(searchFormValues)
+    if (statusFilter) apiParams.status = statusFilter
+  }
   if (keyword) apiParams.keyword = keyword
   if (salesOrderCode) apiParams.sales_order_code = salesOrderCode
   if (customerName) apiParams.customer_name = customerName

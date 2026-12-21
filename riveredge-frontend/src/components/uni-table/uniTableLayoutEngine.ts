@@ -481,6 +481,32 @@ export interface ResolveLayoutPlanInput {
    * 纵向滚动条占位已从 clientWidth 扣除，禁止再减一遍（否则假横滚）。
    */
   layoutWidthIsScrollHost?: boolean
+  /** 界面字号；声明列宽按 14px 标定，缩放不累乘 */
+  fontSize?: number
+}
+
+export const UNI_TABLE_DECLARED_WIDTH_FONT_SIZE = 14
+
+/** 按当前字号缩放声明列宽；手调列与操作列保持原宽 */
+export function scaleUniTableDeclaredColumnWidths(
+  columns: Record<string, unknown>[],
+  fontSize: number | undefined,
+): Record<string, unknown>[] {
+  const size = typeof fontSize === 'number' && Number.isFinite(fontSize) ? fontSize : UNI_TABLE_DECLARED_WIDTH_FONT_SIZE
+  if (size === UNI_TABLE_DECLARED_WIDTH_FONT_SIZE) return columns
+  const scale = size / UNI_TABLE_DECLARED_WIDTH_FONT_SIZE
+  return columns.map((col) => {
+    if (col.uniTableUserWidth === true) return col
+    if (isUniTableOperationColumn(col)) return col
+    const width = parseUniTableColumnWidthValue(col.width)
+    const minWidth = parseUniTableColumnWidthValue(col.minWidth)
+    if (width == null && minWidth == null) return col
+    return {
+      ...col,
+      ...(width != null ? { width: Math.round(width * scale) } : {}),
+      ...(minWidth != null ? { minWidth: Math.round(minWidth * scale) } : {}),
+    }
+  })
 }
 
 function isFixedLeft(fixed: unknown): boolean {
@@ -516,7 +542,8 @@ export function resolveLayoutPlan(input: ResolveLayoutPlanInput): UniTableLayout
 
   const ordered = normalizeFixedColumnOrder(input.columns)
   const prepared = applyColumnWidthPolicy(ordered)
-  const withFixedWidths = ensureFixedColumnWidths(prepared)
+  const scaled = scaleUniTableDeclaredColumnWidths(prepared, input.fontSize)
+  const withFixedWidths = ensureFixedColumnWidths(scaled)
   const layoutWidth = resolveUniTableColumnLayoutWidth(
     input.containerWidth,
     reserveVerticalScrollbar,

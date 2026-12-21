@@ -358,9 +358,9 @@ export const MobileWorkplace: React.FC<MobileWorkplaceProps> = ({
                     <ClipboardList size={20} />
                   </div>
                   <div style={{ flex: 1, minWidth: 0 }}>
-                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start' }}>
-                      <Text strong style={{ fontSize: 14, display: 'block' }}>{todo.title}</Text>
-                      {todo.priority === 'high' && <Tag color="error" style={{ margin: 0, borderRadius: 6, fontSize: 10 }}>{t('pages.dashboard.priorityHigh')}</Tag>}
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 6, minWidth: 0 }}>
+                      <Text strong style={{ fontSize: 14 }}>{todo.title}</Text>
+                      {todo.priority === 'high' && <Tag color="error" style={{ margin: 0, borderRadius: 6, fontSize: 10, flexShrink: 0 }}>{t('pages.dashboard.priorityHigh')}</Tag>}
                     </div>
                     <Text type="secondary" style={{ fontSize: 12, display: 'block', marginTop: 4 }}>{todo.description}</Text>
                     {todo.detail ? (

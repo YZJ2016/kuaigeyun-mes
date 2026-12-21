@@ -59,6 +59,11 @@ import { LinkedDocumentCode } from '../../../../../components/linked-document-co
 import { alignProColumns, SALES_DOC_LIST_FIELD_RANK } from '../../sales-management/shared/documentFieldAlignment';
 import { buildDocumentAuditColumns } from '../../shared/documentAuditColumns';
 import { LIST_LIFECYCLE_STAGE_FIELD } from '../../../../../utils/listLifecycleStage';
+import {
+  encodeSingleOrInQuery,
+  pickProTableFilterValues,
+  withColumnHeaderFilters,
+} from '../../../../../utils/proTableColumnFilters';
 import { ListUniLifecycleCell } from '../../sales-management/shared/ListUniLifecycleCell';
 import {
   buildProductionInboundNoticeLifecycleValueEnum,
@@ -671,23 +676,27 @@ export default function ProductionInboundNoticesPage() {
           hideInTable: true,
           formItemProps: formDateRangeFormItemProps,
         },
-        {
-          title: t('app.kuaizhizao.salesOrder.lifecycle'),
-          key: 'lifecycle',
-          dataIndex: LIST_LIFECYCLE_STAGE_FIELD,
-          fixed: 'right',
-          valueType: 'select',
-          valueEnum: lifecycleValueEnum,
-          hideInSearch: true,
-          render: (_, record) => (
-            <ListUniLifecycleCell
-              lifecycle={getProductionInboundNoticeLifecycle(
-                record as unknown as Record<string, unknown>,
-                t,
-              )}
-            />
-          ),
-        },
+        withColumnHeaderFilters(
+          {
+            title: t('app.kuaizhizao.salesOrder.lifecycle'),
+            key: 'lifecycle',
+            dataIndex: LIST_LIFECYCLE_STAGE_FIELD,
+            fixed: 'right',
+            valueType: 'select',
+            valueEnum: lifecycleValueEnum,
+            hideInSearch: true,
+            render: (_, record) => (
+              <ListUniLifecycleCell
+                lifecycle={getProductionInboundNoticeLifecycle(
+                  record as unknown as Record<string, unknown>,
+                  t,
+                )}
+              />
+            ),
+          },
+          lifecycleValueEnum,
+          { filterMultiple: true },
+        ),
         {
           title: t('common.actions'),
           key: 'action',
@@ -901,14 +910,24 @@ export default function ProductionInboundNoticesPage() {
             variant="solid"
           />,
         ]}
-        request={async (params, sort, _filter, searchFormValues) => {
+        request={async (params, sort, filter, searchFormValues) => {
           try {
+            const headerStages = pickProTableFilterValues(filter, LIST_LIFECYCLE_STAGE_FIELD);
+            const mergedSearch = {
+              ...(searchFormValues ?? {}),
+              ...(headerStages.length === 1
+                ? { [LIST_LIFECYCLE_STAGE_FIELD]: headerStages[0] }
+                : {}),
+            };
             const listParams = resolveProductionInboundNoticeListApiParams(
               params,
               sort,
-              searchFormValues,
+              mergedSearch,
             );
-            const res = await productionInboundNoticeApi.list(listParams);
+            const res = await productionInboundNoticeApi.list({
+              ...listParams,
+              ...encodeSingleOrInQuery('status', headerStages),
+            });
             return {
               data: (res?.data ?? []) as ProductionInboundNoticeRow[],
               total: res?.total ?? 0,

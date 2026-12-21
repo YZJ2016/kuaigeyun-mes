@@ -60,7 +60,7 @@ export const CustomerContactsFormTable: React.FC<CustomerContactsFormTableProps>
               style={{ margin: 0 }}
               rules={[{ max: 100, message: t('field.customer.contactPersonMaxLength') }]}
             >
-              <Input placeholder={t('field.customer.contactPersonPlaceholder')} size="small" allowClear />
+              <Input placeholder={t('field.customer.contactPersonPlaceholder')}  allowClear />
             </Form.Item>
           ),
         },
@@ -72,7 +72,6 @@ export const CustomerContactsFormTable: React.FC<CustomerContactsFormTableProps>
             <Form.Item name={[index, 'contactTitle']} style={{ margin: 0 }}>
               <Select
                 placeholder={t('field.customer.contactTitlePlaceholder')}
-                size="small"
                 allowClear
                 showSearch
                 optionFilterProp="label"
@@ -114,7 +113,7 @@ export const CustomerContactsFormTable: React.FC<CustomerContactsFormTableProps>
                 },
               ]}
             >
-              <Input placeholder={t('field.customer.phonePlaceholder')} size="small" allowClear />
+              <Input placeholder={t('field.customer.phonePlaceholder')}  allowClear />
             </Form.Item>
           ),
         },
@@ -131,7 +130,7 @@ export const CustomerContactsFormTable: React.FC<CustomerContactsFormTableProps>
                 { max: 100, message: t('field.customer.emailMaxLength') },
               ]}
             >
-              <Input placeholder={t('field.customer.emailPlaceholder')} size="small" allowClear />
+              <Input placeholder={t('field.customer.emailPlaceholder')}  allowClear />
             </Form.Item>
           ),
         },

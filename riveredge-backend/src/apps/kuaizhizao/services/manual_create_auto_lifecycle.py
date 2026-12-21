@@ -52,6 +52,20 @@ MANUAL_CREATE_LIFECYCLE_NODE_KEYS = frozenset(d["node_key"] for d in MANUAL_CREA
 SubmitFn = Callable[[int, int, int], Awaitable[Any]]
 
 
+def explicit_save_draft_requested(document_data: Any) -> bool:
+    """本次创建请求是否明确表达「只保存草稿」。
+
+    这是请求级意图，不是业务状态推断：只有调用方显式传入
+    ``skip_post_create_lifecycle``（或仓储服务既有的
+    ``skip_manual_create_auto_submit`` 参数/字段）时才为真。未传该字段的旧调用
+    仍保持原有自动化行为。
+    """
+    return bool(
+        getattr(document_data, "skip_post_create_lifecycle", False)
+        or getattr(document_data, "skip_manual_create_auto_submit", False)
+    )
+
+
 def flat_param_key_for_doc(node_key: str) -> str:
     """业务配置扁平键：parameters.automation.manual_create_doc_<node_key>。"""
     return f"manual_create_doc_{str(node_key or '').strip()}"

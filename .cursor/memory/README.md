@@ -33,6 +33,10 @@ Grep 建议：在 `.cursor/memory/` 搜任务里的组件名、权限码、`sour
 | 确认落行、库位占位、确认主数量 | `features/confirm-line-plan.md` |
 | 采购行税率、0% 被改成 13%、coalesce_purchase_tax_percent | `features/purchase-line-tax-rate.md` |
 | 工单拆分状态、已拆分主单开工 | `features/work-order-execution-status.md` |
+| 工单手填子件、无成品 BOM 开单、BOM 版本标题提示 | `features/work-order-manual-components.md` |
+| 工单发号取原材料批次、raw_material_batch、previewTracking | `features/work-order-raw-batch-serial-context.md` |
+| 工单工序计划委外快照、卡片标题计划委外 | `features/work-order-planned-outsource-snapshot.md` |
+| 工单保存草稿不自动提交、skipPostCreateLifecycle | `features/work-order-explicit-save-draft.md` |
 | 发票审核立账、complete_finance_document_approval | `features/finance-approval-completion.md` |
 | 收票补写、已收完行上限为零、应付删除保护、下推目标已删除 | `features/purchase-receipt-invoice-protection.md` |
 | 下游占用、草稿占用、可下推余量 | `features/downstream-draft-occupancy.md` |
@@ -88,6 +92,7 @@ Grep 建议：在 `.cursor/memory/` 搜任务里的组件名、权限码、`sour
 | 快视觉边缘、edge-agent、心跳、厚度步骤 POC、bump-config | `features/kuaivision-p2-edge.md` |
 | 快视觉样本、模型制品、保留天数、运维告警、promote-sample | `features/kuaivision-p3-governance.md` |
 | 编码规则、页面配置、testGenerateCode、编号预览慢 | `features/code-rule-page-config-load.md` |
+| 示范库预置、重复预置、SERIAL_DEMO_BLADE、BATCH_DEMO_RAW、刀片序列号 | `features/rule-demo-library-preset.md` |
 | 设备台账、车间/产线/工位快速新增、UniDropdown.quickCreate | `features/equipment-factory-binding-quick-add.md` |
 | 工装保养/维修方案、快速新建保养项/维修项、bulkAdd.quickCreate | `features/tool-scheme-item-quick-create.md` |
 | 好力 GO 模具/设备台账批量导出、导出选中 | `features/haoligo-ledger-batch-export.md` |
@@ -132,6 +137,7 @@ Grep 建议：在 `.cursor/memory/` 搜任务里的组件名、权限码、`sour
 | 数值精度、数量/单价/金额小数位、0–6、configTree max | `features/numeric-precision-decimal-places-6.md` |
 | 往来对账单下推付款申请/采购收票、开票日期 | `features/partner-statement-push-invoice-date.md` |
 | 采购收票预览、开票明细、进项发票源单物料 | `features/purchase-invoice-pull-detail-lines.md` |
+| 发票币种、取单预填、列表币种列、历史回填 | `features/invoice-currency.md` |
 | 收票优惠 discount_amount、W=I+D、审核生应付、优惠应付早退 | `features/purchase-invoice-discount-approval-payable.md` |
 | 选物料 403、仅回显加载物料列表失败、UniMaterialSelect | `features/uni-material-select-reference-display.md` |
 | 个性化主题保存后又暗、偏好与标签互相冲掉、jsonb merge | `features/user-preference-atomic-merge.md` |
@@ -155,6 +161,7 @@ Grep 建议：在 `.cursor/memory/` 搜任务里的组件名、权限码、`sour
 | Modal 点击穿透、portal 冒泡、遮罩点到列表、maskProps | `features/modal-portal-click-isolation.md` |
 | 工作台更新说明、platformUpdateLog、版本卡 | `features/platform-update-log.md` |
 | 运营看板、参观模式、visit_mode、手填指标 | `features/business-board-visit-mode.md` |
+| 仪表板功能导航、泳道、function-navigation | `features/dashboard-function-navigation.md` |
 | 价格本批量登记、bulk、partner-price-book | `features/partner-price-book-bulk-register.md` |
 | 简易/加强密码、password_mode、强制改密、站点登录密码策略 | `features/tenant-password-policy.md` |
 | 流程造数、sim_mode、场景段、BusinessClock、Kit 预检、操作用户、质检旁路、flow-generate job | `features/flow-data-generate-operator-modes.md` |
@@ -216,6 +223,10 @@ Grep 建议：在 `.cursor/memory/` 搜任务里的组件名、权限码、`sour
 | `features/confirm-line-plan.md` | 确认落行：库位编码与主副数量 | kuaizhizao-warehouse | 已交付 |
 | `features/purchase-line-tax-rate.md` | 采购行税率保留显式 0 | kuaizhizao-purchase | 已交付 |
 | `features/work-order-execution-status.md` | 工单拆分与开工状态资格 | kuaizhizao-shopfloor | 已交付 |
+| `features/work-order-manual-components.md` | 工单手填子件与 BOM 版本提示 | mes-production | 已交付 |
+| `features/work-order-raw-batch-serial-context.md` | 工单发号传入原材料批次上下文 | mes-production | 已交付 |
+| `features/work-order-planned-outsource-snapshot.md` | 工单工序计划委外快照 | mes-production | 已交付 |
+| `features/work-order-explicit-save-draft.md` | 工单保存草稿不自动提交 | mes-production | 已交付 |
 | `features/finance-approval-completion.md` | 发票审核通过后的立账入口 | kuaicaiwu | 已交付 |
 | `features/downstream-draft-occupancy.md` | 下游占用状态判断 | kuaizhizao-purchase | 已交付 |
 | `features/kuaioa-annual-payroll-stats-import.md` | 年度工资统计车间联动与月度工资导入 | kuaioa-hr | 已交付 |
@@ -244,6 +255,7 @@ Grep 建议：在 `.cursor/memory/` 搜任务里的组件名、权限码、`sour
 | `features/planning-procurement-automation.md` | 需求计算/采购业务自动化开关与 Taskiq | platform-config | 已交付 |
 | `features/partner-statement-push-invoice-date.md` | 对账单下推请款/收票与开票日期列 | finance-ui | 已交付 |
 | `features/purchase-invoice-pull-detail-lines.md` | 收票预览展示源单物料明细 | finance-ui | 已交付 |
+| `features/invoice-currency.md` | 发票币种默认、回填与列表列 | finance-ui | 已交付 |
 | `features/purchase-invoice-discount-approval-payable.md` | 收票优惠占用与审核生应付及保留限制 | finance-ui | 代码已实现，待部署迁移 |
 | `features/uni-material-select-reference-display.md` | 物料选择器走 reference-display | rbac | 已交付 |
 | `features/user-preference-atomic-merge.md` | 用户偏好 JSON 原子深合并 | system | 已交付 |
@@ -320,8 +332,10 @@ Grep 建议：在 `.cursor/memory/` 搜任务里的组件名、权限码、`sour
 | `features/mobile-audit-follow-config.md` | 移动端报工与领料跟随审核配置 | mobile | 已交付 |
 | `features/role-create-position-reuse-code.md` | 角色同步创建职位遇已有代码则复用 | system | 已交付 |
 | `features/sop-shopfloor-match-domain.md` | SOP 现场匹配与分域隔离 | master-data | 已交付 |
+| `features/rule-demo-library-preset.md` | 序列号/批号示范库按保留编码预置 | code-rule | 已交付 |
 | `features/platform-update-log.md` | 平台更新日志每次交付补一条 | system | 有效 |
 | `features/business-board-visit-mode.md` | 运营看板参观模式与手填指标 | system | 有效 |
+| `features/dashboard-function-navigation.md` | 仪表板功能导航泳道 | system | 已交付 |
 | `features/partner-price-book-bulk-register.md` | 价格本批量登记与冲突策略 | master-data | 有效 |
 | `features/tenant-password-policy.md` | 租户简易/加强登录密码策略 | core-platform | 有效 |
 | `features/pc-audit-unreview-empty-pending.md` | PC 审核反审核空壳待审与补齐写回 | approval | 已交付 |

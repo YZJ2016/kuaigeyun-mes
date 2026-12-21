@@ -53,7 +53,7 @@ def calculate_oee(rows, start, end, config, quantity, qualified):
         at = _aware(row.monitored_at)
         # 沿用已有 5 分钟设备离线门槛；不能将最后状态无限延伸。
         until = min(end, at + timedelta(minutes=5), _aware(ordered[i + 1].monitored_at) if i + 1 < len(ordered) else end)
-        if row.status not in {"正常", "运行中", "待机", "故障", "维修中", "停用", "校验中", "报废"}:
+        if row.status not in {"正常", "运行中", "待机", "报修中", "故障", "维修中", "停用", "校验中", "报废"}:
             continue
         for left, right in intervals:
             seconds = max(0, (min(right, until) - max(left, at)).total_seconds())

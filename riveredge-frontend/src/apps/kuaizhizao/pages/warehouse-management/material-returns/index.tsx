@@ -60,6 +60,7 @@ import { formatDateTime, formatQuantity, todaySiteDateString } from '../../../..
 import { buildDocumentLineAuxQuantityDetailColumn } from '../../../../../components/quantity-with-unit';
 import { buildDocumentDetailSerialReadonlyColumn } from '../../../components/documentDetailSerialNumberColumn';
 import { fetchAllListItems } from '../../../../../utils/fetchAllListPages';
+import { capDocumentBatchPrintRows } from '../../../utils/documentBatchPrint';
 import {
   enrichStandaloneDocsWithDetail,
   exportWarehouseDocLinesXlsx,
@@ -81,6 +82,11 @@ import {
   normalizeWarehouseListResponse,
   resolveWarehouseDocListParams,
 } from '../../../utils/warehouseListCore';
+import {
+  encodeSingleOrInQuery,
+  pickProTableFilterValues,
+  withColumnHeaderFilters,
+} from '../../../../../utils/proTableColumnFilters';
 import { useNewShortcut } from '../../../../../hooks/useNewShortcut';
 import { withSingleNewShortcutHint } from '../../../../../utils/globalNewShortcut';
 import { SUBMIT_SHORTCUT_HINT } from '../../../../../utils/globalSubmitShortcut';
@@ -433,6 +439,7 @@ const MaterialReturnsPage: React.FC = () => {
   };
 
   const listRowsRef = useRef<Map<string, MaterialReturn>>(new Map());
+  const lastListSearchRef = useRef<Record<string, unknown>>({});
   const [selectedRowKeys, setSelectedRowKeys] = useState<React.Key[]>([]);
   const isMaterialReturnDeletable = (record: MaterialReturn) => record.status === '待归还' && !!record.id;
   const isMaterialReturnPrintable = (record: MaterialReturn) =>
@@ -446,10 +453,7 @@ const MaterialReturnsPage: React.FC = () => {
     [selectedRowKeys],
   );
 
-  const canToolbarPrint =
-    selectedRowKeys.length === 1 &&
-    !!selectedMaterialReturnForBatch[0] &&
-    isMaterialReturnPrintable(selectedMaterialReturnForBatch[0]);
+  const canToolbarPrint = returnPerms.canPrint;
 
   const handleBatchDelete = async (keys: React.Key[]) => {
     const rows = keys
@@ -471,9 +475,50 @@ const MaterialReturnsPage: React.FC = () => {
     }
   };
 
-  const handlePrint = (record: MaterialReturn) => {
-    if (!record.id) return;
-    openPrint({ documentType: 'material_return', documentId: record.id });
+  const handleToolbarPrint = async (keys: React.Key[]) => {
+    let candidates: MaterialReturn[] = [];
+    if (keys.length > 0) {
+      const fromPage = keys
+        .map((key) => listRowsRef.current.get(String(key)))
+        .filter((row): row is MaterialReturn => row != null);
+      if (fromPage.length === keys.length) {
+        candidates = fromPage;
+      } else {
+        const listParams = resolveWarehouseDocListParams(lastListSearchRef.current, undefined, {
+          docDateParamPrefix: 'return',
+        });
+        const allRows = await fetchAllListItems<MaterialReturn>((p) =>
+          warehouseApi.materialReturn.list({ ...listParams, ...p }),
+        );
+        const keySet = new Set(keys.map((key) => String(key)));
+        candidates = allRows.filter((row) => row.id != null && keySet.has(String(row.id)));
+      }
+    } else {
+      const listParams = resolveWarehouseDocListParams(lastListSearchRef.current, undefined, {
+        docDateParamPrefix: 'return',
+      });
+      candidates = await fetchAllListItems<MaterialReturn>((p) =>
+        warehouseApi.materialReturn.list({ ...listParams, ...p }),
+      );
+    }
+    const printable = candidates.filter((row) => isMaterialReturnPrintable(row));
+    if (printable.length < candidates.length) {
+      messageApi.warning(t('app.kuaizhizao.warehouseOutbound.msg.printNotSupported'));
+    }
+    const capped = capDocumentBatchPrintRows(printable);
+    if (!capped.rows.length) {
+      messageApi.warning(t('common.noData'));
+      return;
+    }
+    if (capped.truncated) {
+      messageApi.warning(t('app.kuaizhizao.documentBatchPrint.truncated', { max: 100 }));
+    }
+    const ids = capped.rows.map((row) => Number(row.id)).filter((id) => id > 0);
+    openPrint({
+      documentType: 'material_return',
+      documentId: ids[0],
+      documentIds: ids,
+    });
   };
 
 
@@ -889,26 +934,30 @@ const MaterialReturnsPage: React.FC = () => {
         render: (_, r) => (r.return_time ? formatDateTime(r.return_time) : '-'),
       },
       ...buildDocumentAuditColumns<Record<string, unknown>>(t),
-      {
-        title: t('app.kuaizhizao.warehouseMaterialReturn.col.lifecycle'),
-        dataIndex: 'lifecycle_stage',
-        fixed: 'right',
-        hideInSearch: true,
-        render: (_, record) => {
-          const lifecycle = getMaterialReturnLifecycle(record as Record<string, unknown>, t);
-          return (
-            <UniLifecycle
-              percent={lifecycle.percent}
-              stageName={lifecycle.stageName}
-              status={lifecycle.status}
-              subStages={lifecycle.subStages}
-              showLabel
-              size="small"
-              showCircleTooltip={false}
-            />
-          );
+      withColumnHeaderFilters(
+        {
+          title: t('app.kuaizhizao.warehouseMaterialReturn.col.lifecycle'),
+          dataIndex: 'lifecycle_stage',
+          fixed: 'right',
+          hideInSearch: true,
+          render: (_, record) => {
+            const lifecycle = getMaterialReturnLifecycle(record as Record<string, unknown>, t);
+            return (
+              <UniLifecycle
+                percent={lifecycle.percent}
+                stageName={lifecycle.stageName}
+                status={lifecycle.status}
+                subStages={lifecycle.subStages}
+                showLabel
+                size="small"
+                showCircleTooltip={false}
+              />
+            );
+          },
         },
-      },
+        materialReturnStatusValueEnum,
+        { filterMultiple: true },
+      ),
       ...materialReturnCustomFieldColumns,
       {
         title: t('common.actions'),
@@ -1505,9 +1554,15 @@ const MaterialReturnsPage: React.FC = () => {
               messageApi.error((error as { message?: string })?.message || t('common.exportFailed'));
             }
           }}
-          request={async (params, sort, _filter, searchFormValues, meta?: UniTableRequestMeta) => {
+          request={async (params, sort, filter, searchFormValues, meta?: UniTableRequestMeta) => {
             try {
-              const listParams = resolveWarehouseDocListParams(searchFormValues, sort, {
+              const headerStatuses = pickProTableFilterValues(filter, 'lifecycle_stage');
+              const mergedSearch = {
+                ...(searchFormValues ?? {}),
+                ...encodeSingleOrInQuery('status', headerStatuses),
+              };
+              lastListSearchRef.current = mergedSearch as Record<string, unknown>;
+              const listParams = resolveWarehouseDocListParams(mergedSearch, sort, {
                 docDateParamPrefix: 'return',
               });
               const response = await warehouseApi.materialReturn.list({
@@ -1526,11 +1581,11 @@ const MaterialReturnsPage: React.FC = () => {
             }
           }}
           showPrintButton
+          printAllowBatchSelection
           printButtonDisabled={!canToolbarPrint}
           printButtonText={t('components.uniAction.print')}
-          onPrint={() => {
-            const row = selectedMaterialReturnForBatch[0];
-            if (row) handlePrint(row);
+          onPrint={(keys) => {
+            void handleToolbarPrint(keys);
           }}
         />
       </ListPageTemplate>

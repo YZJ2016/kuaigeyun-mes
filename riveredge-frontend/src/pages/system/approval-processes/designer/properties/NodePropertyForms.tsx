@@ -356,13 +356,14 @@ export const CcNodeForm: React.FC = () => {
           { label: t('pages.approval.designer.approverTypeUser'), value: 'user' },
           { label: t('pages.approval.designer.ccRoleOption'), value: 'role' },
           { label: t('pages.approval.designer.ccTargetInitiator'), value: 'initiator' },
+          { label: t('pages.h5Approval.applicant'), value: 'applicant' },
         ]}
         initialValue="user"
       />
       <ProFormDependency name={['approverType']}>
         {({ approverType }) => {
-          if (approverType === 'initiator') {
-            // 抄送发起人自己：运行时按制单人/提交人解析，无需配置人员
+          if (approverType === 'initiator' || approverType === 'applicant') {
+            // 抄送发起人/申请人：运行时按单据解析，无需配置人员
             return null;
           }
           if (approverType === 'user') {
@@ -621,6 +622,8 @@ export function mergeFormToNodeData(
         delete v.approverIds;
       }
       delete v.departments;
+    } else if (approverType === 'initiator' || approverType === 'applicant') {
+      v.approverIds = [];
     }
     // 表单临时字段不得残留进 nodeDataMap，否则保存时旧 approvers 会盖掉新 approverIds
     delete v.approvers;

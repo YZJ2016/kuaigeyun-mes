@@ -358,13 +358,19 @@ class OutsourceProductReturnService(AppBaseService[OutsourceProductReturn]):
         limit: int = 100,
         outsource_work_order_id: Optional[int] = None,
         status: Optional[str] = None,
+        status_in: Optional[str] = None,
         keyword: Optional[str] = None,
     ) -> List[OutsourceProductReturnResponse]:
         query = Q(tenant_id=tenant_id, deleted_at__isnull=True)
         if outsource_work_order_id:
             query &= Q(outsource_work_order_id=outsource_work_order_id)
-        if status:
-            query &= Q(status=status)
+        from core.utils.list_query_csv import resolve_single_or_in
+
+        status_values = resolve_single_or_in(status, status_in)
+        if len(status_values) == 1:
+            query &= Q(status=status_values[0])
+        elif len(status_values) > 1:
+            query &= Q(status__in=status_values)
         if keyword:
             query &= Q(code__icontains=keyword)
 

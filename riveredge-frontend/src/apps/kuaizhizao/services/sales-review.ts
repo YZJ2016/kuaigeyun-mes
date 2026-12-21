@@ -167,6 +167,7 @@ export interface SalesReviewListParams {
   skip?: number;
   limit?: number;
   status?: string;
+  status_in?: string;
   customer_id?: number;
   keyword?: string;
   order_by?: string;

@@ -80,7 +80,36 @@ class PartnerStatementLineService:
         statement_svc: "PartnerStatementService",
         amount_basis: str = "tax_inclusive",
     ) -> List[Dict[str, Any]]:
-        """将预览单据行展开为物料行；财务类单据保持单行。"""
+        """将预览单据行展开为物料行；财务类单据保持单行。改已保存明细时只读对账行快照。"""
+        return await self._expand_preview_lines_with_detail_loader(
+            tenant_id,
+            preview_lines,
+            statement_svc.get_statement_line_detail,
+            amount_basis,
+        )
+
+    async def expand_preview_lines_from_source_documents(
+        self,
+        tenant_id: int,
+        preview_lines: List[Dict[str, Any]],
+        statement_svc: "PartnerStatementService",
+        amount_basis: str = "tax_inclusive",
+    ) -> List[Dict[str, Any]]:
+        """生成、预览和刷新对账单时读取来源单据已保存价格，写入对账行快照。"""
+        return await self._expand_preview_lines_with_detail_loader(
+            tenant_id,
+            preview_lines,
+            statement_svc.load_source_document_lines_for_expand,
+            amount_basis,
+        )
+
+    async def _expand_preview_lines_with_detail_loader(
+        self,
+        tenant_id: int,
+        preview_lines: List[Dict[str, Any]],
+        detail_loader,
+        amount_basis: str = "tax_inclusive",
+    ) -> List[Dict[str, Any]]:
         out: List[Dict[str, Any]] = []
         for ln in preview_lines:
             kind = str(ln.get("line_kind") or "").strip()
@@ -113,9 +142,7 @@ class PartnerStatementLineService:
             if doc_id is None:
                 continue
             try:
-                detail = await statement_svc.get_statement_line_detail(
-                    tenant_id, doc_type, int(doc_id)
-                )
+                detail = await detail_loader(tenant_id, doc_type, int(doc_id))
             except Exception:
                 row = dict(ln)
                 row["line_kind"] = PARTNER_STATEMENT_LINE_KIND_MATERIAL
@@ -159,6 +186,11 @@ class PartnerStatementLineService:
                     "material_spec": it.get("material_spec"),
                     "unit": it.get("unit"),
                     "quantity": it.get("quantity"),
+                    "unit_price": it.get("unit_price"),
+                    "display_unit_price": it.get("display_unit_price"),
+                    "purchase_order_code": it.get("purchase_order_code") or detail.get("purchase_order_code"),
+                    "customer_order_no": it.get("customer_order_no") or detail.get("customer_order_no"),
+                    "order_code": it.get("order_code") or detail.get("order_code"),
                     "doc_amount": amount_value,
                     "prior_stated_amount": 0.0,
                     "statement_amount": amount_value,

@@ -149,7 +149,15 @@ import {
 import { resolvePurchaseReceiptDisplayAmount } from '../../purchase-management/shared/purchaseOrderAmounts';
 import { buildDocumentAuditColumns } from '../../shared/documentAuditColumns';
 import { createListAuditPhaseColumn } from '../../sales-management/shared/listAuditPhaseColumn';
-import { UNI_TABLE_MARKER_BADGE_COLUMN_DEFAULTS } from '../../../../../utils/uniTableLayoutColumns';
+import { UNI_TABLE_TYPE_COLUMN_DEFAULTS } from '../../../../../utils/uniTableLayoutColumns';
+import {
+  pickProTableFilterValues,
+  withColumnHeaderFilters,
+} from '../../../../../utils/proTableColumnFilters';
+import {
+  capDocumentBatchPrintRows,
+  groupPrintIdsByDocumentType,
+} from '../../../utils/documentBatchPrint';
 import {
   DOCUMENT_LINE_MATERIALS_COLUMN_WIDTH_FLAGS,
   renderDocumentLineMaterialsPreview,
@@ -1526,6 +1534,7 @@ const InboundPage: React.FC<InboundHubPageProps> = ({
    * 处理删除：采购/成品仅草稿或待入库；生产退料为待退料（与行内按钮一致）
    */
   const listRowsRef = useRef<Map<string, InboundOrder>>(new Map());
+  const lastLifecycleStatusRef = useRef<string[] | undefined>(undefined);
   const [selectedRowKeys, setSelectedRowKeys] = useState<React.Key[]>([]);
   const toolbarSyncPush = useToolbarSyncPushFlags('kuaizhizao:inbound');
   /** 目标设置「是否推送」：关闭后隐藏详情外推状态区（缺省开启）；手动推送走功能区 SyncPushHub */
@@ -1950,16 +1959,96 @@ const InboundPage: React.FC<InboundHubPageProps> = ({
     selectedPurchaseReceiptIds,
   ]);
 
-  const canToolbarPrint =
-    selectedRowKeys.length === 1 &&
-    !!selectedInboundForBatch[0] &&
-    isInboundPrintable(selectedInboundForBatch[0]);
+  const canToolbarPrint = inboundPerms.canPrint;
 
   const handlePrint = (record: InboundOrder) => {
     if (!record.id) return;
     const printDocType = inboundReceiptTypeToPrintDocumentType(record.receipt_type);
     if (!printDocType) return;
     openPrint({ documentType: printDocType, documentId: record.id });
+  };
+
+  const handleToolbarPrint = async (keys: React.Key[]) => {
+    const loadFilteredRows = async () => {
+      const typeFilter = receiptTypeFilterRef.current;
+      const searchFormValues = pickAppliedListSearchFormValues(
+        tableSearchParamsRef,
+        () => searchFormRef.current?.getFieldsValue?.() ?? {},
+      );
+      const listParams = resolveInboundHubListParams(
+        {
+          ...(searchFormValues as Record<string, unknown>),
+          receipt_type: typeFilter === 'all' ? undefined : typeFilter,
+          ...(lastLifecycleStatusRef.current?.length === 1
+            ? { status: lastLifecycleStatusRef.current[0] }
+            : {}),
+          hub_scoped_receipt_types: hubScopedReceiptTypes?.length
+            ? [...hubScopedReceiptTypes]
+            : undefined,
+        },
+        undefined,
+      );
+      return fetchAllPaged(async (current, pageSize) => {
+        const result = await fetchInboundHubList(
+          { current, pageSize, ...listParams },
+          {
+            enrichPurchaseReceiptRecordsWithCustomFields,
+            enrichFinishedGoodsReceiptRecordsWithCustomFields,
+            enrichSemiFinishedGoodsReceiptRecordsWithCustomFields,
+            enrichProductionReturnRecordsWithCustomFields,
+          },
+          currentUser,
+        );
+        const filtered = filterInboundHubRowsByDeepLink(result.data, inboundDeepLinkRef.current);
+        return {
+          data: filtered,
+          total: inboundDeepLinkRef.current ? filtered.length : result.total,
+        };
+      });
+    };
+    let candidates: InboundOrder[] = [];
+    if (keys.length > 0) {
+      const fromPage = keys
+        .map((key) => listRowsRef.current.get(String(key)))
+        .filter((row): row is InboundOrder => row != null);
+      if (fromPage.length === keys.length) {
+        candidates = fromPage;
+      } else {
+        const allRows = await loadFilteredRows();
+        const keySet = new Set(keys.map((key) => String(key)));
+        candidates = allRows.filter((row) => keySet.has(inboundRowKey(row)));
+      }
+    } else {
+      candidates = await loadFilteredRows();
+    }
+    const printable = candidates.filter((row) => isInboundPrintable(row));
+    if (printable.length < candidates.length) {
+      messageApi.warning(t('app.kuaizhizao.warehouseOutbound.msg.printNotSupported'));
+    }
+    const capped = capDocumentBatchPrintRows(printable);
+    if (!capped.rows.length) {
+      messageApi.warning(t('common.noData'));
+      return;
+    }
+    if (capped.truncated) {
+      messageApi.warning(t('app.kuaizhizao.documentBatchPrint.truncated', { max: 100 }));
+    }
+    const sessions = groupPrintIdsByDocumentType(
+      capped.rows,
+      (row) => inboundReceiptTypeToPrintDocumentType(row.receipt_type),
+      (row) => Number(row.id),
+    );
+    if (!sessions.length) {
+      messageApi.warning(t('app.kuaizhizao.warehouseOutbound.msg.printNotSupported'));
+      return;
+    }
+    for (const session of sessions) {
+      openPrint({
+        documentType: session.documentType,
+        documentId: session.documentIds[0],
+        documentIds: session.documentIds,
+      });
+    }
   };
 
   const executeDelete = async (record: InboundOrder) => {
@@ -2065,14 +2154,32 @@ const InboundPage: React.FC<InboundHubPageProps> = ({
       hideInTable: true,
       sorter: true,
     },
-    {
-      title: t('app.kuaizhizao.warehouseInbound.col.receiptType'),
-      dataIndex: 'receipt_type',
-      ...UNI_TABLE_MARKER_BADGE_COLUMN_DEFAULTS,
-      hideInSearch: true,
-      valueEnum: inboundReceiptTypeMarkerValueEnum(t),
-      render: (_, record) => renderInboundReceiptTypeMarkerTag(t, record.receipt_type),
-    },
+    hideReceiptTypeFilter
+      ? {
+          title: t('app.kuaizhizao.warehouseInbound.col.receiptType'),
+          dataIndex: 'receipt_type',
+          ...UNI_TABLE_TYPE_COLUMN_DEFAULTS,
+          hideInSearch: true,
+          valueEnum: inboundReceiptTypeMarkerValueEnum(t),
+          render: (_, record) => renderInboundReceiptTypeMarkerTag(t, record.receipt_type),
+        }
+      : withColumnHeaderFilters(
+          {
+            title: t('app.kuaizhizao.warehouseInbound.col.receiptType'),
+            dataIndex: 'receipt_type',
+            ...UNI_TABLE_TYPE_COLUMN_DEFAULTS,
+            hideInSearch: true,
+            valueEnum: inboundReceiptTypeMarkerValueEnum(t),
+            filteredValue: receiptTypeFilter === 'all' ? null : [receiptTypeFilter],
+            render: (_, record) => renderInboundReceiptTypeMarkerTag(t, record.receipt_type),
+          },
+          Object.fromEntries(
+            inboundReceiptTypeSegmentOptions(t, hubScopedReceiptTypes)
+              .filter((item) => item.value !== 'all')
+              .map((item) => [item.value, { text: item.label }]),
+          ),
+          { filteredValue: receiptTypeFilter === 'all' ? null : [receiptTypeFilter] },
+        ),
     {
       title: t('common.status'),
       dataIndex: 'status',
@@ -2244,26 +2351,33 @@ const InboundPage: React.FC<InboundHubPageProps> = ({
       hideInSearch: true,
     })),
     ...(showInboundAuditColumn ? [inboundAuditColumn] : []),
-    {
-      title: t('app.kuaizhizao.warehouseInbound.col.lifecycle'),
-      dataIndex: 'lifecycle_stage',
-      fixed: 'right',
-      hideInSearch: true,
-      render: (_, record) => {
-        const lifecycle = getInboundLifecycle(record as Record<string, unknown>, t);
-        return (
-          <UniLifecycle
-            percent={lifecycle.percent}
-            stageName={lifecycle.stageName}
-            status={lifecycle.status}
-            subStages={lifecycle.subStages}
-            showLabel
-            size="small"
-            showCircleTooltip={false}
-          />
-        );
+    withColumnHeaderFilters(
+      {
+        title: t('app.kuaizhizao.warehouseInbound.col.lifecycle'),
+        dataIndex: 'lifecycle_stage',
+        fixed: 'right',
+        hideInSearch: true,
+        render: (_, record) => {
+          const lifecycle = getInboundLifecycle(record as Record<string, unknown>, t);
+          return (
+            <UniLifecycle
+              percent={lifecycle.percent}
+              stageName={lifecycle.stageName}
+              status={lifecycle.status}
+              subStages={lifecycle.subStages}
+              showLabel
+              size="small"
+              showCircleTooltip={false}
+            />
+          );
+        },
       },
-    },
+      {
+        pending: { text: t('app.kuaizhizao.warehouseInbound.filter.status.pending') },
+        posted: { text: t('app.kuaizhizao.warehouseInbound.filter.status.posted') },
+      },
+      { filterMultiple: true },
+    ),
     ...inboundHubCustomFieldColumns,
     {
       title: t('common.actions'),
@@ -2389,6 +2503,8 @@ const InboundPage: React.FC<InboundHubPageProps> = ({
     packingBindingPerms.canRead,
     showAmount,
     receiptTypeFilter,
+    hideReceiptTypeFilter,
+    hubScopedReceiptTypes,
   ],
   );
 
@@ -2568,7 +2684,7 @@ const InboundPage: React.FC<InboundHubPageProps> = ({
         viewTypes={['table', 'help']}
           helpViewConfig={buildDocumentListHelpViewConfig(DOCUMENT_LIST_HELP_KEYS.purchaseReceipt)}
         columnPersistenceId={
-          columnPersistenceId ?? 'apps.kuaizhizao.pages.warehouse-management.inbound-width-v9'
+          columnPersistenceId ?? 'apps.kuaizhizao.pages.warehouse-management.inbound-width-v10'
         }
         actionRef={actionRef}
         formRef={searchFormRef}
@@ -2727,13 +2843,24 @@ const InboundPage: React.FC<InboundHubPageProps> = ({
             messageApi.error((error as { message?: string })?.message || t('common.exportFailed'));
           }
         }}
-        request={async (params, sort, _filter, searchFormValues, meta?: UniTableRequestMeta) => {
+        request={async (params, sort, filter, searchFormValues, meta?: UniTableRequestMeta) => {
           try {
+            const headerTypes = pickProTableFilterValues(filter, 'receipt_type');
+            if (!hideReceiptTypeFilter && filter && 'receipt_type' in filter) {
+              const nextType = headerTypes[0] || 'all';
+              if (nextType !== receiptTypeFilterRef.current) {
+                receiptTypeFilterRef.current = nextType;
+                setReceiptTypeFilter(nextType);
+              }
+            }
+            const headerStatuses = pickProTableFilterValues(filter, 'lifecycle_stage');
+            lastLifecycleStatusRef.current = headerStatuses.length ? headerStatuses : undefined;
             const typeFilter = receiptTypeFilterRef.current;
             const listParams = resolveInboundHubListParams(
               {
                 ...(searchFormValues as Record<string, unknown>),
                 receipt_type: typeFilter === 'all' ? undefined : typeFilter,
+                ...(headerStatuses.length === 1 ? { status: headerStatuses[0] } : {}),
                 hub_scoped_receipt_types: hubScopedReceiptTypes?.length
                   ? [...hubScopedReceiptTypes]
                   : undefined,
@@ -2991,11 +3118,11 @@ const InboundPage: React.FC<InboundHubPageProps> = ({
           },
         }}
         showPrintButton={inboundPerms.canPrint}
+        printAllowBatchSelection
         printButtonDisabled={!canToolbarPrint}
         printButtonText={t('components.uniAction.print')}
-        onPrint={() => {
-          const row = selectedInboundForBatch[0];
-          if (row) handlePrint(row);
+        onPrint={(keys) => {
+          void handleToolbarPrint(keys);
         }}
       />
 

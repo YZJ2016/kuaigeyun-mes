@@ -547,6 +547,7 @@ class StocktakingService(AppBaseService[Stocktaking]):
         code: Optional[str] = None,
         warehouse_id: Optional[int] = None,
         status: Optional[str] = None,
+        status_in: Optional[str] = None,
         stocktaking_type: Optional[str] = None,
         keyword: Optional[str] = None,
         search: Optional[str] = None,
@@ -587,8 +588,13 @@ class StocktakingService(AppBaseService[Stocktaking]):
 
         if warehouse_id:
             query = query.filter(warehouse_id=warehouse_id)
-        if status:
-            query = query.filter(status=status)
+        from core.utils.list_query_csv import resolve_single_or_in
+
+        status_values = resolve_single_or_in(status, status_in)
+        if len(status_values) == 1:
+            query = query.filter(status=status_values[0])
+        elif len(status_values) > 1:
+            query = query.filter(status__in=status_values)
         if stocktaking_type:
             query = query.filter(stocktaking_type=stocktaking_type)
 

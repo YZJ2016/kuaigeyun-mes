@@ -31,6 +31,7 @@ import {
   getPaymentMethodOptions,
   getChineseInvoiceTypeOptions,
 } from '../../../utils/financeSharedOptions';
+import { getCurrencySelectOptions } from '../../../utils/financeUiLabels';
 import {
   DOCUMENT_DETAIL_PAGE_TITLE_STYLE,
   DocumentFormPageHeaderActions,
@@ -291,6 +292,7 @@ function SalesInvoicePullSuite({ listActionRef, inboundNavState, pageMode }, ref
       invoice_number: String(values.invoice_number ?? '').trim(),
       invoice_date: formatDateTime(values.invoice_date || dayjs(), 'YYYY-MM-DD'),
       invoice_type: values.invoice_type || '增值税专用发票',
+      currency: String(values.currency || 'CNY'),
       tax_rate: taxRate,
       invoice_amount: invoiceAmount,
       notes: values.notes,
@@ -300,7 +302,7 @@ function SalesInvoicePullSuite({ listActionRef, inboundNavState, pageMode }, ref
       attachments: normalizeDocumentAttachments(values.attachments),
     };
     try {
-      const created = await apiRequest<{ id?: number }>('/apps/kuaizhizao/sales-invoices', {
+      const created = await apiRequest<{ id?: number }>('/apps/kuaicaiwu/sales-invoices', {
         method: 'POST',
         data: { ...data, settlement_mode: 'summary' },
       });
@@ -796,7 +798,7 @@ function SalesInvoicePullSuite({ listActionRef, inboundNavState, pageMode }, ref
       pullPreviewData.ledger_posting_mode === 'by_invoice' ? 'by_invoice' : 'immediate';
     setPullSubmitting(true);
     try {
-      const created = await apiRequest<{ id?: number }>('/apps/kuaizhizao/sales-invoices', {
+      const created = await apiRequest<{ id?: number }>('/apps/kuaicaiwu/sales-invoices', {
         method: 'POST',
         data: {
           settlement_mode: 'summary',
@@ -818,6 +820,7 @@ function SalesInvoicePullSuite({ listActionRef, inboundNavState, pageMode }, ref
           invoice_number: String(values.invoice_number ?? '').trim(),
           invoice_date: formatDateTime(values.invoice_date || dayjs(), 'YYYY-MM-DD'),
           invoice_type: values.invoice_type || '增值税专用发票',
+          currency: String(values.currency || pullPreviewData.currency || 'CNY'),
           tax_rate: taxRate,
           invoice_amount: invoiceAmount,
           total_amount: estimatedTotal,
@@ -1094,6 +1097,7 @@ function SalesInvoicePullSuite({ listActionRef, inboundNavState, pageMode }, ref
       ledger_posting_mode: ledgerMode,
       ...deptDefaults,
       invoice_type: '增值税专用发票',
+      currency: pullPreviewData.currency || 'CNY',
       tax_rate: taxRate,
       amount_input_mode: 'tax_inclusive' as InvoiceAmountInputMode,
       invoice_amount: defaultIncl,
@@ -1189,11 +1193,12 @@ function SalesInvoicePullSuite({ listActionRef, inboundNavState, pageMode }, ref
     if (!registerFormActive || !copySourceId) return;
     if (formPageInitRef.current === location.key) return;
     formPageInitRef.current = location.key;
-    void apiRequest<Record<string, unknown>>(`/apps/kuaizhizao/sales-invoices/${copySourceId}`)
+    void apiRequest<Record<string, unknown>>(`/apps/kuaicaiwu/sales-invoices/${copySourceId}`)
       .then((source) => {
         createFormRef.current?.setFieldsValue({
           customer_id: source.customer_id,
           invoice_type: source.invoice_type,
+          currency: source.currency || 'CNY',
           tax_rate: source.tax_rate,
           invoice_amount: Number(source.invoice_amount),
           invoice_date: dayjs(),
@@ -1373,6 +1378,13 @@ function SalesInvoicePullSuite({ listActionRef, inboundNavState, pageMode }, ref
                 />
                 <Typography.Title level={5}>{t('app.kuaicaiwu.invoice.form.sectionAmount')}</Typography.Title>
                 <ProFormSelect
+                  name="currency"
+                  label={t('app.kuaizhizao.warehouseInbound.field.currency')}
+                  options={getCurrencySelectOptions(t)}
+                  rules={[{ required: true, message: t('app.kuaicaiwu.gl.exchangeRate.currencyRequired') }]}
+                  colProps={financeColFifth}
+                />
+                <ProFormSelect
                   name="tax_rate"
                   label={t(`${P}.form.taxRate`)}
                   options={TAX_RATE_OPTIONS}
@@ -1550,6 +1562,14 @@ function SalesInvoicePullSuite({ listActionRef, inboundNavState, pageMode }, ref
           colProps={financeColHalf}
         />
         <Typography.Title level={5}>{t('app.kuaicaiwu.invoice.form.sectionAmount')}</Typography.Title>
+        <ProFormSelect
+          name="currency"
+          label={t('app.kuaizhizao.warehouseInbound.field.currency')}
+          options={getCurrencySelectOptions(t)}
+          initialValue="CNY"
+          rules={[{ required: true, message: t('app.kuaicaiwu.gl.exchangeRate.currencyRequired') }]}
+          colProps={financeColHalf}
+        />
         <ProFormSelect
           name="tax_rate"
           label={t(`${P}.form.taxRate`)}

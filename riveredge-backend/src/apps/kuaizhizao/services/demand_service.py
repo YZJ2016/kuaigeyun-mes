@@ -247,19 +247,22 @@ class DemandService(AppBaseService[Demand]):
         if demand_data.demand_type == "demand_plan":
             from apps.kuaizhizao.services.manual_create_auto_lifecycle import (
                 apply_manual_create_auto_submit,
+                explicit_save_draft_requested,
             )
             from infra.services.business_config_service import BusinessConfigService
 
+            save_draft_only = explicit_save_draft_requested(demand_data)
             applied = await apply_manual_create_auto_submit(
                 tenant_id=tenant_id,
                 node_key="demand",
                 entity_id=int(demand.id),
                 operator_id=created_by,
+                skip=save_draft_only,
             )
             if applied:
                 return await self.get_demand_by_id(tenant_id, int(demand.id))
-            # 配置未开时保留旧行为：免审则创建后直接确认
-            if not await BusinessConfigService().check_audit_required(tenant_id, "demand"):
+            # 配置未开时保留旧行为：免审则创建后直接确认；显式保存草稿除外
+            if not save_draft_only and not await BusinessConfigService().check_audit_required(tenant_id, "demand"):
                 return await self.submit_demand(tenant_id, demand.id, created_by)
 
         return DemandResponse.model_validate(demand)
@@ -378,14 +381,48 @@ class DemandService(AppBaseService[Demand]):
         if demand_type != 'demand_plan':
             demand_type = 'demand_plan'
         query = query.filter(demand_type=demand_type)
-        if filters.get('status'):
-            query = query.filter(status=filters['status'])
+        from core.utils.list_query_csv import resolve_single_or_in
+
+        lifecycle_values = resolve_single_or_in(
+            filters.get('lifecycle_stage'),
+            filters.get('lifecycle_stage_in'),
+        )
+        status_values = resolve_single_or_in(filters.get('status'), filters.get('status_in'))
+        if len(lifecycle_values) > 1:
+            stage_q = Q()
+            matched_stage = False
+            for stage in lifecycle_values:
+                if stage == '草稿':
+                    stage_q |= Q(status='DRAFT')
+                    matched_stage = True
+                elif stage == '已提交':
+                    stage_q |= Q(status='SUBMITTED')
+                    matched_stage = True
+                elif stage == '待审核':
+                    stage_q |= Q(status='PENDING_REVIEW')
+                    matched_stage = True
+                elif stage == '已驳回':
+                    stage_q |= Q(review_status='REJECTED')
+                    matched_stage = True
+                elif stage in ('已生效', '已审核'):
+                    stage_q |= Q(review_status='APPROVED', pushed_to_computation=False)
+                    matched_stage = True
+                elif stage == '已下推计算':
+                    stage_q |= Q(pushed_to_computation=True)
+                    matched_stage = True
+            if matched_stage:
+                query = query.filter(stage_q)
+        else:
+            if len(status_values) == 1:
+                query = query.filter(status=status_values[0])
+            elif len(status_values) > 1:
+                query = query.filter(status__in=status_values)
+            if filters.get('review_status'):
+                query = query.filter(review_status=filters['review_status'])
+            if filters.get('pushed_to_computation') is not None:
+                query = query.filter(pushed_to_computation=filters['pushed_to_computation'])
         if filters.get('business_mode'):
             query = query.filter(business_mode=filters['business_mode'])
-        if filters.get('review_status'):
-            query = query.filter(review_status=filters['review_status'])
-        if filters.get('pushed_to_computation') is not None:
-            query = query.filter(pushed_to_computation=filters['pushed_to_computation'])
         kw = (filters.get('keyword') or '').strip()
         if kw:
             query = query.filter(

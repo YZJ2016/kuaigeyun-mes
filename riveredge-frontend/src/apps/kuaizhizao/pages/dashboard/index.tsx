@@ -189,16 +189,18 @@ const MESDashboard: React.FC = () => {
                  <ProList
                     dataSource={todos?.items || []}
                     metas={{
-                      title: { dataIndex: 'title' },
+                      title: {
+                        render: (_, record: any) => (
+                          <Space size={8}>
+                            <b>{record.title}</b>
+                            {record.priority === 'high' ? <Tag color="red">紧急</Tag> : null}
+                          </Space>
+                        ),
+                      },
                       description: { dataIndex: 'description' },
                       subTitle: {
                         render: (_, record: any) => (
-                           <Space>
-                              <Tag color={record.priority === 'high' ? 'red' : 'blue'}>
-                                {record.priority === 'high' ? '紧急' : '普通'}
-                              </Tag>
-                              <Text type="secondary">{dayjs(record.created_at).fromNow()}</Text>
-                           </Space>
+                           <Text type="secondary">{dayjs(record.created_at).fromNow()}</Text>
                         )
                       },
                       actions: {

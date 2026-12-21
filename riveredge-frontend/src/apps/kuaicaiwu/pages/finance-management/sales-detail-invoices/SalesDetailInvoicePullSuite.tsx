@@ -32,6 +32,7 @@ import {
   getPaymentMethodOptions,
   getChineseInvoiceTypeOptions,
 } from '../../../utils/financeSharedOptions';
+import { getCurrencySelectOptions } from '../../../utils/financeUiLabels';
 import {
   DOCUMENT_DETAIL_PAGE_TITLE_STYLE,
   DocumentFormPageHeaderActions,
@@ -911,7 +912,7 @@ function SalesDetailInvoicePullSuite({ listActionRef, pageMode }, ref) {
       pullPreviewData.ledger_posting_mode === 'by_invoice' ? 'by_invoice' : 'immediate';
     setPullSubmitting(true);
     try {
-      const created = await apiRequest<{ id?: number }>('/apps/kuaizhizao/sales-invoices', {
+      const created = await apiRequest<{ id?: number }>('/apps/kuaicaiwu/sales-invoices', {
         method: 'POST',
         data: {
           settlement_mode: 'detail',
@@ -934,6 +935,7 @@ function SalesDetailInvoicePullSuite({ listActionRef, pageMode }, ref) {
           invoice_number: String(values.invoice_number ?? '').trim(),
           invoice_date: formatDateTime(values.invoice_date || dayjs(), 'YYYY-MM-DD'),
           invoice_type: values.invoice_type || '增值税专用发票',
+          currency: String(values.currency || pullPreviewData.currency || 'CNY'),
           tax_rate: taxRate,
           invoice_amount: invoiceAmount,
           total_amount: estimatedTotal,
@@ -1272,6 +1274,7 @@ function SalesDetailInvoicePullSuite({ listActionRef, pageMode }, ref) {
       ledger_posting_mode: ledgerMode,
       ...deptDefaults,
       invoice_type: '增值税专用发票',
+      currency: pullPreviewData.currency || 'CNY',
       tax_rate: taxRate,
       amount_input_mode: 'tax_inclusive' as InvoiceAmountInputMode,
       invoice_amount: defaultIncl,
@@ -1803,6 +1806,13 @@ function SalesDetailInvoicePullSuite({ listActionRef, pageMode }, ref) {
                   label={t(`${P}.col.invoiceType`)}
                   options={invoiceTypeOptions}
                   rules={[{ required: true, message: t(`${P}.form.selectInvoiceType`) }]}
+                  colProps={financeColFifth}
+                />
+                <ProFormSelect
+                  name="currency"
+                  label={t('app.kuaizhizao.warehouseInbound.field.currency')}
+                  options={getCurrencySelectOptions(t)}
+                  rules={[{ required: true, message: t('app.kuaicaiwu.gl.exchangeRate.currencyRequired') }]}
                   colProps={financeColFifth}
                 />
                 <ProFormItem label={t('app.kuaicaiwu.common.customer')} colProps={financeColFifth}>

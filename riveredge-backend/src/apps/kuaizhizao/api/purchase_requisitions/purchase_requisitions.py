@@ -129,6 +129,9 @@ async def list_requisitions(
     lifecycle_stage: Optional[str] = Query(
         None, description="生命周期阶段（与列表展示一致，如 草稿、已通过）"
     ),
+    lifecycle_stage_in: Optional[str] = Query(
+        None, description="逗号分隔生命周期阶段，与 lifecycle_stage 二选一"
+    ),
     source_type: Optional[str] = Query(None),
     keyword: Optional[str] = Query(None, description="模糊：编号/名称/来源编码/申请人/物料"),
     include_items: bool = Query(False, description="是否附带申请明细（明细表格视图）"),
@@ -154,6 +157,7 @@ async def list_requisitions(
         limit=limit,
         status=status,
         lifecycle_stage=lifecycle_stage,
+        lifecycle_stage_in=lifecycle_stage_in,
         source_type=source_type,
         keyword=keyword,
         requisition_code=requisition_code,

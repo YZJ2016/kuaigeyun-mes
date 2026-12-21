@@ -3762,6 +3762,52 @@ class ApprovalInstanceService:
         return None
 
     @staticmethod
+    async def _lookup_document_applicant_user_id(
+        tenant_id: int,
+        entity_type: str,
+        entity_id: int,
+    ) -> Optional[int]:
+        """
+        读取业务单据上的申请人（仅 applicant_id）。
+        供抄送节点「申请人」解析；单据没有申请人或读取失败返回 None，
+        调用方不得回退制单人。
+        """
+        et = str(entity_type or "").strip()
+        try:
+            eid = int(entity_id)
+        except (TypeError, ValueError):
+            return None
+        if not et or eid <= 0:
+            return None
+        try:
+            from core.services.approval.approval_document_view import (
+                DOCUMENT_LOADERS,
+                _to_plain,
+            )
+
+            loader = DOCUMENT_LOADERS.get(et)
+            if not loader:
+                return None
+            obj = await loader(tenant_id, eid)
+            plain = _to_plain(obj)
+        except Exception as exc:
+            logger.warning(
+                "读取单据申请人失败 entity_type={} entity_id={}: {}",
+                et,
+                eid,
+                exc,
+            )
+            return None
+        if not isinstance(plain, dict):
+            return None
+        raw = plain.get("applicant_id")
+        try:
+            uid = int(raw)
+        except (TypeError, ValueError):
+            return None
+        return uid if uid > 0 else None
+
+    @staticmethod
     async def _document_creator_for_self_skip(instance: ApprovalInstance) -> Optional[int]:
         """单据制单人。节点上还有其他人时免本人；仅剩制单人时不跳过。不把代提交人当成制单人。"""
         data = getattr(instance, "data", None)
@@ -4669,6 +4715,18 @@ class ApprovalInstanceService:
             owner_id = await ApprovalInstanceService._ensure_document_owner_user_id(instance)
             active = await ApprovalInstanceService._filter_active_user_ids(tenant_id, [owner_id])
             return active or [owner_id]
+
+        if approver_type == "applicant":
+            # 「申请人」：仅按单据 applicant_id 解析；单据没有申请人时返回空，
+            # 不回退制单人（抄送侧收空列表即不发送）。
+            applicant_id = await ApprovalInstanceService._lookup_document_applicant_user_id(
+                tenant_id,
+                str(instance_data.get("entity_type") or ""),
+                instance_data.get("entity_id") or 0,
+            )
+            if not applicant_id:
+                return []
+            return await ApprovalInstanceService._filter_active_user_ids(tenant_id, [applicant_id])
 
         if approver_type == "user":
             ids = await ApprovalInstanceService._resolve_approver_ids_from_identifiers(

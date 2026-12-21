@@ -41,7 +41,8 @@ standard: 策略真源 settings.security.password_* + PasswordPolicyService.get_
 
 - 写密路径：`UserService.create/update/import`、`reset_password`、`user_profile.change_password`
 - 切加强：回填空 `password_changed_at`；切简易：清 `must_change_password`
-- 重置：加强 → `generate_temporary_password` + `must_change_password`；简易 → 默认 123456
+- 重置：一律 `generate_temporary_password` + `must_change_password`；禁止再写默认连续数字口令
+- 登录：默认连续数字（`1234567890` 循环前缀）拒登；其他旧连续数字或停用口令可登录但须改密。服务端在 `get_current_user` 拦截业务接口
 
 ## 踩坑
 

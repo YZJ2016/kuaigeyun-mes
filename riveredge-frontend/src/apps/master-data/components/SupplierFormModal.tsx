@@ -36,10 +36,9 @@ import {
   supplierFormSchemaExtendedBusiness,
 } from '../schemas/supplier';
 import {
-  partnerDeliveryContactFormFields,
   partnerExtendedSettlementFormFieldsAfterDefaultPayment,
   partnerExtendedSettlementFormFieldsBeforeDefaultPayment,
-  partnerFinanceContactFormFields,
+  partnerExtendedSubjectFormFields,
 } from '../schemas/partner-form-shared';
 import { PartnerDefaultPaymentMethodFormField } from './PartnerDefaultPaymentMethodFormField';
 import { validatePaymentMethodMix } from '../utils/paymentMethodMix';
@@ -327,7 +326,7 @@ export const SupplierFormModal: React.FC<SupplierFormModalProps> = ({
                 key: 'basic',
                 label: t('field.partner.tabBasic'),
                 children: (
-                  <Row gutter={FORM_LAYOUT.GRID_GUTTER} wrap>
+                  <Row className="partner-form-five-col" gutter={FORM_LAYOUT.GRID_GUTTER} wrap>
                     <SchemaFormRenderer
                       schema={supplierFormSchemaBasicHead}
                       codeField="code"
@@ -353,7 +352,7 @@ export const SupplierFormModal: React.FC<SupplierFormModalProps> = ({
                     <CustomFieldsFormSection
                       customFields={customFields}
                       customFieldValues={customFieldValues}
-                      gridColumns={2}
+                      gridColumns={5}
                     />
                     <Col span={24}>
                       <SupplierContactsFormTable
@@ -406,7 +405,7 @@ export const SupplierFormModal: React.FC<SupplierFormModalProps> = ({
                 key: 'invoice',
                 label: t('field.partner.tabInvoice'),
                 children: (
-                  <Row gutter={FORM_LAYOUT.GRID_GUTTER} wrap>
+                  <Row className="partner-form-five-col" gutter={FORM_LAYOUT.GRID_GUTTER} wrap>
                     <SchemaFormRenderer schema={supplierFormSchemaInvoice} optionsMap={optionsMap} isEdit={isEdit} />
                   </Row>
                 ),
@@ -415,7 +414,12 @@ export const SupplierFormModal: React.FC<SupplierFormModalProps> = ({
                 key: 'extended',
                 label: t('field.partner.tabExtended'),
                 children: (
-                  <Row gutter={FORM_LAYOUT.GRID_GUTTER} wrap>
+                  <Row className="partner-form-five-col" gutter={FORM_LAYOUT.GRID_GUTTER} wrap>
+                    <Col span={24}>
+                      <div className="partner-form-extended-group-title">
+                        {t('field.partner.extendedGroup.business')}
+                      </div>
+                    </Col>
                     <SchemaFormRenderer
                       schema={supplierFormSchemaExtendedBusiness}
                       optionsMap={optionsMap}
@@ -447,6 +451,21 @@ export const SupplierFormModal: React.FC<SupplierFormModalProps> = ({
                         },
                       }}
                     />
+                    <Col span={24}>
+                      <div className="partner-form-extended-group-title">
+                        {t('field.partner.extendedGroup.subject')}
+                      </div>
+                    </Col>
+                    <SchemaFormRenderer
+                      schema={partnerExtendedSubjectFormFields}
+                      optionsMap={optionsMap}
+                      isEdit={isEdit}
+                    />
+                    <Col span={24}>
+                      <div className="partner-form-extended-group-title">
+                        {t('field.partner.extendedGroup.settlement')}
+                      </div>
+                    </Col>
                     <SchemaFormRenderer
                       schema={partnerExtendedSettlementFormFieldsBeforeDefaultPayment}
                       optionsMap={optionsMap}
@@ -455,11 +474,6 @@ export const SupplierFormModal: React.FC<SupplierFormModalProps> = ({
                     <PartnerDefaultPaymentMethodFormField formRef={formRef} />
                     <SchemaFormRenderer
                       schema={partnerExtendedSettlementFormFieldsAfterDefaultPayment}
-                      optionsMap={optionsMap}
-                      isEdit={isEdit}
-                    />
-                    <SchemaFormRenderer
-                      schema={[...partnerFinanceContactFormFields, ...partnerDeliveryContactFormFields]}
                       optionsMap={optionsMap}
                       isEdit={isEdit}
                     />

@@ -11,13 +11,13 @@ from typing import Any, Dict, List, Optional
 from datetime import datetime
 from decimal import Decimal
 from tortoise.exceptions import IntegrityError
-from tortoise.transactions import in_transaction
 
 from apps.kuaizhizao.models.maintenance_plan import MaintenancePlan, MaintenanceExecution
 from apps.kuaizhizao.models.equipment import Equipment
 from apps.kuaizhizao.models.equipment_ops import (
     EquipmentMaintenanceItem,
     EquipmentMaintenanceScheme,
+    EquipmentMaintenanceSchemeLine,
     EquipmentSchemeBinding,
 )
 from apps.kuaizhizao.services.spare_part_service import SparePartService
@@ -40,7 +40,7 @@ class MaintenancePlanService:
 
     维护类型 / 周期真源：保养方案。
     本计划设备范围真源：MaintenancePlan.equipment_items（创建/编辑时勾选写入）。
-    方案绑定 EquipmentSchemeBinding：表单预载 + 计划保存时补绑所选设备。
+    方案绑定 EquipmentSchemeBinding：表单预载与计划设备范围校验的唯一来源。
     """
 
     @staticmethod
@@ -104,61 +104,6 @@ class MaintenancePlanService:
         return items
 
     @staticmethod
-    async def _ensure_maintenance_scheme_bindings(
-        tenant_id: int,
-        scheme_id: int,
-        equipment_ids: List[int],
-        *,
-        created_by: Optional[int] = None,
-    ) -> None:
-        """计划所选设备若未绑方案，写入 EquipmentSchemeBinding（maintenance）。"""
-        ids = list(dict.fromkeys(int(i) for i in equipment_ids if int(i) > 0))
-        if not ids:
-            return
-        existing = await EquipmentSchemeBinding.filter(
-            tenant_id=tenant_id,
-            scheme_id=scheme_id,
-            scheme_type="maintenance",
-            equipment_id__in=ids,
-            deleted_at__isnull=True,
-        ).values_list("equipment_id", flat=True)
-        missing = [eid for eid in ids if eid not in set(existing)]
-        if not missing:
-            return
-        rows = await Equipment.filter(
-            tenant_id=tenant_id,
-            id__in=missing,
-            deleted_at__isnull=True,
-        ).all()
-        by_id = {row.id: row for row in rows}
-        if len(by_id) != len(missing):
-            raise ValidationError("所选设备不存在或已停用")
-        actor = None
-        if created_by is not None:
-            actor = await User.filter(id=created_by, tenant_id=tenant_id).first()
-        async with in_transaction():
-            for eid in missing:
-                equip = by_id[eid]
-                dup = await EquipmentSchemeBinding.filter(
-                    tenant_id=tenant_id,
-                    scheme_id=scheme_id,
-                    scheme_type="maintenance",
-                    equipment_id=equip.id,
-                    deleted_at__isnull=True,
-                ).exists()
-                if dup:
-                    continue
-                payload: dict[str, Any] = dict(
-                    tenant_id=tenant_id,
-                    equipment_id=equip.id,
-                    equipment_uuid=equip.uuid,
-                    scheme_id=scheme_id,
-                    scheme_type="maintenance",
-                )
-                apply_create_audit(payload, actor)
-                await EquipmentSchemeBinding.create(**payload)
-
-    @staticmethod
     def stored_plan_equipment_items(plan: MaintenancePlan) -> List[dict[str, Any]]:
         raw = plan.equipment_items
         if not isinstance(raw, list) or not raw:
@@ -209,8 +154,6 @@ class MaintenancePlanService:
         tenant_id: int,
         scheme_id: int,
         equipment_uuids: List[str],
-        *,
-        created_by: Optional[int] = None,
     ) -> List[dict[str, Any]]:
         uuids = list(dict.fromkeys(str(u).strip() for u in equipment_uuids if str(u).strip()))
         if not uuids:
@@ -227,13 +170,15 @@ class MaintenancePlanService:
 
         pool = await MaintenancePlanService._list_bound_equipment(tenant_id, scheme_id)
         pool_uuids = {str(item.get("uuid")) for item in pool if item.get("uuid")}
-        unbound_ids: list[int] = []
-        for eu in uuids:
-            if eu not in pool_uuids:
-                unbound_ids.append(by_uuid[eu].id)
-        if unbound_ids:
-            await MaintenancePlanService._ensure_maintenance_scheme_bindings(
-                tenant_id, scheme_id, unbound_ids, created_by=created_by
+        unbound_labels = [
+            f"{by_uuid[eu].code or ''} {by_uuid[eu].name or ''}".strip() or eu
+            for eu in uuids
+            if eu not in pool_uuids
+        ]
+        if unbound_labels:
+            raise ValidationError(
+                "所选设备未绑定当前保养方案，不能纳入维护计划: "
+                + "、".join(unbound_labels)
             )
 
         items: list[dict[str, Any]] = []
@@ -305,7 +250,6 @@ class MaintenancePlanService:
                 tenant_id,
                 int(scheme_id),
                 list(equipment_uuids or []),
-                created_by=created_by,
             )
 
             plan_no = str(payload.get("plan_no") or "").strip()
@@ -518,7 +462,6 @@ class MaintenancePlanService:
                 tenant_id,
                 int(scheme_id),
                 list(equipment_uuids),
-                created_by=updated_by,
             )
             MaintenancePlanService._apply_equipment_snapshots(plan, items)
         elif scheme_changed:
@@ -565,6 +508,108 @@ class MaintenanceExecutionService:
     
     提供维护执行记录的 CRUD 操作。
     """
+
+    EXECUTED_ITEM_STATUSES = ("正常", "异常", "待处理")
+
+    @staticmethod
+    def _parse_executed_item_time(value: Any, *, item_label: str) -> datetime:
+        if isinstance(value, datetime):
+            parsed = value
+        elif isinstance(value, str):
+            text = value.strip()
+            if not text:
+                raise ValidationError(f"保养项「{item_label}」必须填写执行时间")
+            try:
+                parsed = datetime.fromisoformat(text.replace("Z", "+00:00"))
+            except ValueError:
+                raise ValidationError(f"保养项「{item_label}」执行时间格式不正确") from None
+        else:
+            raise ValidationError(f"保养项「{item_label}」必须填写执行时间")
+        return resolve_business_datetime(parsed)
+
+    @staticmethod
+    def normalize_executed_items_for_write(
+        executed_items: Optional[List[Dict[str, Any]]],
+    ) -> Optional[List[Dict[str, Any]]]:
+        """规范化保养项执行明细；canonical JSON 中 executed_at 存 UTC ISO。"""
+        if executed_items is None:
+            return None
+        if not isinstance(executed_items, list):
+            raise ValidationError("保养项执行明细格式不正确")
+        normalized: list[dict[str, Any]] = []
+        seen_item_ids: set[int] = set()
+        for index, row in enumerate(executed_items, start=1):
+            if not isinstance(row, dict):
+                raise ValidationError(f"第 {index} 个保养项执行明细格式不正确")
+            copy = dict(row)
+            if "done" in copy:
+                raise ValidationError("保养项执行状态必须使用 status 字段")
+            try:
+                item_id = int(copy.get("item_id") or 0)
+            except (TypeError, ValueError):
+                item_id = 0
+            if item_id <= 0:
+                raise ValidationError(f"第 {index} 个保养项缺少保养项ID")
+            if item_id in seen_item_ids:
+                raise ValidationError(f"保养项ID {item_id} 重复提交")
+            seen_item_ids.add(item_id)
+            item_label = str(copy.get("item_name") or item_id)
+            status_text = str(copy.get("status") or "").strip()
+            if status_text not in MaintenanceExecutionService.EXECUTED_ITEM_STATUSES:
+                raise ValidationError(
+                    f"保养项「{item_label}」执行状态必须是 "
+                    f"{list(MaintenanceExecutionService.EXECUTED_ITEM_STATUSES)} 之一"
+                )
+            executed_at = MaintenanceExecutionService._parse_executed_item_time(
+                copy.get("executed_at"),
+                item_label=item_label,
+            )
+            copy["item_id"] = item_id
+            copy["status"] = status_text
+            copy["executed_at"] = executed_at.isoformat()
+            normalized.append(copy)
+        return normalized
+
+    @staticmethod
+    async def validate_executed_items_match_scheme(
+        tenant_id: int,
+        scheme_id: Optional[int],
+        executed_items: Optional[List[Dict[str, Any]]],
+    ) -> None:
+        """方案有保养行时，执行明细必须逐项齐、逐项有状态和时间。"""
+        if scheme_id is None:
+            return
+        scheme_exists = await EquipmentMaintenanceScheme.filter(
+            tenant_id=tenant_id,
+            id=int(scheme_id),
+            deleted_at__isnull=True,
+        ).exists()
+        if not scheme_exists:
+            raise ValidationError(f"保养方案不存在: {scheme_id}")
+        lines = await EquipmentMaintenanceSchemeLine.filter(
+            tenant_id=tenant_id,
+            scheme_id=int(scheme_id),
+            deleted_at__isnull=True,
+        ).order_by("sort_order", "id").all()
+        expected: dict[int, str] = {}
+        for line in lines:
+            item_id = int(line.item_id or 0)
+            if item_id > 0:
+                expected[item_id] = str(line.item_name or item_id)
+        actual = {
+            int(row["item_id"]): str(row.get("item_name") or row["item_id"])
+            for row in (executed_items or [])
+        }
+        missing = [label for item_id, label in expected.items() if item_id not in actual]
+        extra = [label for item_id, label in actual.items() if item_id not in expected]
+        if missing:
+            raise ValidationError(
+                "保养执行缺少保养项执行时间和状态: " + "、".join(missing)
+            )
+        if extra:
+            raise ValidationError(
+                "保养执行包含当前保养方案外的保养项: " + "、".join(extra)
+            )
 
     @staticmethod
     async def enrich_executed_items_requirements(
@@ -648,6 +693,17 @@ class MaintenanceExecutionService:
                 # 执行未显式选方案时，默认取计划已绑定的保养方案
                 if data.maintenance_scheme_id is None and maintenance_plan.maintenance_scheme_id:
                     data.maintenance_scheme_id = maintenance_plan.maintenance_scheme_id
+
+            normalized_executed_items = (
+                MaintenanceExecutionService.normalize_executed_items_for_write(
+                    data.executed_items
+                )
+            )
+            await MaintenanceExecutionService.validate_executed_items_match_scheme(
+                tenant_id,
+                data.maintenance_scheme_id,
+                normalized_executed_items,
+            )
             
             # 如果没有提供执行记录编号，自动生成
             if not data.execution_no:
@@ -689,11 +745,11 @@ class MaintenanceExecutionService:
                     "source_uuid",
                 },
             )
-            if create_payload.get("executed_items"):
+            if normalized_executed_items is not None:
                 create_payload["executed_items"] = (
                     await MaintenanceExecutionService.enrich_executed_items_requirements(
                         tenant_id,
-                        create_payload["executed_items"],
+                        normalized_executed_items,
                     )
                 )
 
@@ -892,6 +948,28 @@ class MaintenanceExecutionService:
         execution = await MaintenanceExecutionService.get_maintenance_execution_by_uuid(tenant_id, uuid)
         
         update_data = data.model_dump(exclude_unset=True, exclude_none=True)
+
+        if "executed_items" in update_data or "maintenance_scheme_id" in update_data:
+            raw_items = update_data.get("executed_items", execution.executed_items)
+            normalized_items = (
+                MaintenanceExecutionService.normalize_executed_items_for_write(raw_items)
+            )
+            effective_scheme_id = update_data.get(
+                "maintenance_scheme_id",
+                execution.maintenance_scheme_id,
+            )
+            await MaintenanceExecutionService.validate_executed_items_match_scheme(
+                tenant_id,
+                effective_scheme_id,
+                normalized_items,
+            )
+            if "executed_items" in update_data:
+                update_data["executed_items"] = (
+                    await MaintenanceExecutionService.enrich_executed_items_requirements(
+                        tenant_id,
+                        normalized_items,
+                    )
+                )
         
         # 更新字段
         for key, value in update_data.items():

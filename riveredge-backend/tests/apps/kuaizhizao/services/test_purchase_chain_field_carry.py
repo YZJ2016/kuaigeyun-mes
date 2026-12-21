@@ -1451,6 +1451,13 @@ def _apply_patches(stack: ExitStack, svc: PurchaseOrderChangeService, doc, chang
     stack.enter_context(patch.object(PurchaseOrderChangeOrder, "get_or_none", AsyncMock(return_value=doc)))
     stack.enter_context(patch.object(PurchaseOrder, "get_or_none", AsyncMock(return_value=_po_order())))
     stack.enter_context(patch.object(PurchaseOrderChangeItem, "filter", lambda **kw: _query(change_lines)))
+    stack.enter_context(patch.object(PurchaseOrderItem, "filter", lambda **kw: _query([])))
+    stack.enter_context(
+        patch(
+            "apps.kuaizhizao.services.document_material_sync_consistency.validate_saved_document_material_sync",
+            AsyncMock(),
+        )
+    )
     stack.enter_context(patch.object(svc, "get_user_info", AsyncMock(return_value={"name": "张三"})))
     stack.enter_context(
         patch("apps.kuaizhizao.services.purchase_order_change_service.in_transaction", lambda: _FakeTx())

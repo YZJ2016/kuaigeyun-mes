@@ -78,6 +78,7 @@ export interface SalesReturnListParams {
   skip?: number;
   limit?: number;
   status?: string;
+  status_in?: string;
   sales_delivery_id?: number;
   customer_id?: number;
   warehouse_id?: number;

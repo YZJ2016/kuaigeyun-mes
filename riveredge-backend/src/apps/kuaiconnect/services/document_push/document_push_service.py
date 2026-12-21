@@ -1075,6 +1075,35 @@ class DocumentPushService:
             dry_run=dry_run,
         )
 
+        # spec 459：18-21/18-23 点名的采购订单、销售订单外发前再做整单同步门禁。
+        # 其余 SUPPORTED_PROFILES 类型规格未枚举，这里不扩展。
+        if source_type in ("purchase_order", "sales_order"):
+            from apps.kuaizhizao.services.document_material_sync_consistency import (
+                assert_saved_document_materials_pushable,
+            )
+
+            if source_type == "purchase_order":
+                from apps.kuaizhizao.models.purchase_order import PurchaseOrderItem
+
+                material_ids = await PurchaseOrderItem.filter(
+                    tenant_id=tenant_id,
+                    order_id=int(source_id),
+                ).values_list("material_id", flat=True)
+                document_label = "采购订单"
+            else:
+                from apps.kuaizhizao.models.sales_order_item import SalesOrderItem
+
+                material_ids = await SalesOrderItem.filter(
+                    tenant_id=tenant_id,
+                    sales_order_id=int(source_id),
+                ).values_list("material_id", flat=True)
+                document_label = "销售订单"
+            await assert_saved_document_materials_pushable(
+                tenant_id=tenant_id,
+                material_ids=list(material_ids),
+                document_label=document_label,
+            )
+
         from core.services.integration.document_push_guard import (
             document_push_guard,
             document_push_source_inflight,

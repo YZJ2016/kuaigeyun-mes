@@ -1050,6 +1050,7 @@ class PurchaseRequisitionService(AppBaseService[PurchaseRequisition]):
         limit: int = 20,
         status: Optional[str] = None,
         lifecycle_stage: Optional[str] = None,
+        lifecycle_stage_in: Optional[str] = None,
         source_type: Optional[str] = None,
         keyword: Optional[str] = None,
         requisition_code: Optional[str] = None,
@@ -1080,7 +1081,10 @@ class PurchaseRequisitionService(AppBaseService[PurchaseRequisition]):
                 current_user=current_user,
                 resource="kuaizhizao:purchase-requisition",
             )
-        lifecycle_filter = (lifecycle_stage or "").strip()
+        from core.utils.list_query_csv import resolve_single_or_in
+
+        lifecycle_values = resolve_single_or_in(lifecycle_stage, lifecycle_stage_in)
+        lifecycle_filter = lifecycle_values[0] if len(lifecycle_values) == 1 else ""
         if lifecycle_filter == "待我审核":
             from core.services.approval.pending_my_approval import (
                 entity_ids_pending_my_approval,
@@ -1096,7 +1100,7 @@ class PurchaseRequisitionService(AppBaseService[PurchaseRequisition]):
         elif lifecycle_filter == "待审核":
             query = query.filter(status=DocumentStatus.PENDING_REVIEW.value)
             lifecycle_filter = ""
-        if status and not lifecycle_filter and (lifecycle_stage or "").strip() not in (
+        if status and not lifecycle_filter and len(lifecycle_values) <= 1 and (lifecycle_stage or "").strip() not in (
             "待审核",
             "待我审核",
         ):
@@ -1155,6 +1159,48 @@ class PurchaseRequisitionService(AppBaseService[PurchaseRequisition]):
                 lifecycle_filter,
                 audit_required=audit_required,
             )
+            sorted_reqs = self._sort_requisitions_in_memory(
+                matched_reqs, primary_order, secondary_order
+            )
+            total = len(sorted_reqs)
+            reqs = sorted_reqs[skip : skip + limit]
+        elif len(lifecycle_values) > 1:
+            from apps.kuaizhizao.services.document_lifecycle_service import (
+                match_purchase_requisition_lifecycle_filter,
+            )
+
+            pending_ids = set()
+            if "待我审核" in lifecycle_values:
+                from core.services.approval.pending_my_approval import (
+                    entity_ids_pending_my_approval,
+                )
+
+                pending_ids = set(
+                    await entity_ids_pending_my_approval(
+                        tenant_id, "purchase_request", viewer_id
+                    )
+                    or []
+                )
+            candidate_reqs = await query.order_by(primary_order, secondary_order).all()
+            matched_reqs = []
+            for req in candidate_reqs:
+                matched = False
+                for stage in lifecycle_values:
+                    if stage == "待我审核" and req.id in pending_ids:
+                        matched = True
+                        break
+                    if stage == "待审核" and req.status == DocumentStatus.PENDING_REVIEW.value:
+                        matched = True
+                        break
+                    if match_purchase_requisition_lifecycle_filter(
+                        req,
+                        stage,
+                        audit_required=audit_required,
+                    ):
+                        matched = True
+                        break
+                if matched:
+                    matched_reqs.append(req)
             sorted_reqs = self._sort_requisitions_in_memory(
                 matched_reqs, primary_order, secondary_order
             )
@@ -1622,6 +1668,7 @@ class PurchaseRequisitionService(AppBaseService[PurchaseRequisition]):
                     supplier_id=line_supplier_id,
                     notes=item_data.notes,
                     attachments=item_data.attachments,
+                    **document_line_dual_quantity_write_kwargs(item_data),
                 )
 
         return await self.get_requisition_by_id(tenant_id, requisition_id)

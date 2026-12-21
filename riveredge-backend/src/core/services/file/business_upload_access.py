@@ -496,6 +496,12 @@ BUSINESS_FILE_UPLOAD_PERMISSIONS: Final[dict[str, tuple[str, ...]]] = {
     "partner_statement_attachments": (
         "kuaicaiwu:partner-statement:create",
         "kuaicaiwu:partner-statement:update",
+        "kuaicaiwu:customer-statement:create",
+        "kuaicaiwu:customer-statement:update",
+        "kuaicaiwu:supplier-statement:create",
+        "kuaicaiwu:supplier-statement:update",
+        "kuaicaiwu:outsource-statement:create",
+        "kuaicaiwu:outsource-statement:update",
     ),
     "bank_account_attachments": (
         "kuaicaiwu:bank-account:create",

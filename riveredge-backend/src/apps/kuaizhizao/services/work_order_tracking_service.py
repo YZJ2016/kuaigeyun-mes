@@ -29,6 +29,27 @@ TRACKING_SERIAL = "serial"
 TRACKING_BOTH = "both"
 
 
+def _clean_tracking_text(value: Any) -> str:
+    return str(value or "").strip()
+
+
+def build_raw_material_batch_extra_context(
+    raw_lines: List[Dict[str, str]],
+) -> Dict[str, Any]:
+    """组装序列号规则所需的工单原材料批次上下文。"""
+    lines: List[Dict[str, str]] = []
+    for row in raw_lines:
+        material_code = _clean_tracking_text(row.get("material_code"))
+        batch_no = _clean_tracking_text(row.get("batch_no"))
+        if material_code and batch_no:
+            lines.append({"material_code": material_code, "batch_no": batch_no})
+    extra: Dict[str, Any] = {"raw_material_batch_lines": lines}
+    batches = {row["batch_no"] for row in lines}
+    if len(batches) == 1:
+        extra["raw_material_batch"] = next(iter(batches))
+    return extra
+
+
 class WorkOrderTrackingService:
     """工单批号/序列号追踪"""
 
@@ -191,6 +212,127 @@ class WorkOrderTrackingService:
                 raise ValidationError(f"序列号 {sn} 已被工单 {row.code} 占用")
 
     @staticmethod
+    def _bom_line_as_dict(raw: Any) -> Dict[str, Any]:
+        if hasattr(raw, "model_dump"):
+            return raw.model_dump()
+        if isinstance(raw, dict):
+            return raw
+        return {
+            "material_id": getattr(raw, "material_id", None),
+            "material_code": getattr(raw, "material_code", None),
+            "batch_no": getattr(raw, "batch_no", None),
+        }
+
+    @staticmethod
+    async def _saved_bom_line_dicts(
+        tenant_id: int,
+        work_order: WorkOrder,
+    ) -> List[Dict[str, Any]]:
+        from apps.kuaizhizao.models.work_order_bom_line import WorkOrderBomLine
+
+        rows = await WorkOrderBomLine.filter(
+            tenant_id=tenant_id,
+            work_order_id=work_order.id,
+            deleted_at__isnull=True,
+        ).order_by("sequence", "id")
+        # 序列号拆分子单不落子件行，原材料批次保存在父单。
+        if not rows and getattr(work_order, "parent_work_order_id", None):
+            rows = await WorkOrderBomLine.filter(
+                tenant_id=tenant_id,
+                work_order_id=work_order.parent_work_order_id,
+                deleted_at__isnull=True,
+            ).order_by("sequence", "id")
+        return [
+            {
+                "material_id": row.material_id,
+                "material_code": row.material_code,
+                "batch_no": row.batch_no,
+            }
+            for row in rows
+        ]
+
+    @staticmethod
+    async def load_raw_material_batch_extra_context(
+        tenant_id: int,
+        *,
+        work_order: Optional[WorkOrder] = None,
+        bom_lines: Optional[List[Any]] = None,
+    ) -> Dict[str, Any]:
+        """从本工单原材料子件行取出批次，供序列号规则取值。"""
+        from apps.master_data.constants.material_inventory_category import (
+            INVENTORY_CATEGORY_RAW,
+        )
+        from apps.master_data.models.material import Material as MaterialModel
+
+        if bom_lines is not None:
+            source_lines = [
+                WorkOrderTrackingService._bom_line_as_dict(raw) for raw in bom_lines
+            ]
+        elif work_order is not None:
+            source_lines = await WorkOrderTrackingService._saved_bom_line_dicts(
+                tenant_id, work_order
+            )
+        else:
+            source_lines = []
+
+        material_ids = []
+        codes_without_id = []
+        for line in source_lines:
+            material_id = line.get("material_id")
+            if material_id:
+                material_ids.append(int(material_id))
+            elif _clean_tracking_text(line.get("material_code")):
+                codes_without_id.append(_clean_tracking_text(line.get("material_code")))
+
+        materials_by_id: Dict[int, Any] = {}
+        materials_by_code: Dict[str, Any] = {}
+        if material_ids:
+            rows = await MaterialModel.filter(
+                tenant_id=tenant_id,
+                id__in=list(set(material_ids)),
+                deleted_at__isnull=True,
+            )
+            materials_by_id = {int(row.id): row for row in rows}
+        if codes_without_id:
+            rows = await MaterialModel.filter(
+                tenant_id=tenant_id,
+                main_code__in=list(set(codes_without_id)),
+                deleted_at__isnull=True,
+            )
+            materials_by_code = {
+                _clean_tracking_text(row.main_code): row for row in rows
+            }
+
+        raw_lines: List[Dict[str, str]] = []
+        for line in source_lines:
+            material = None
+            material_id = line.get("material_id")
+            if material_id:
+                material = materials_by_id.get(int(material_id))
+            if material is None:
+                material = materials_by_code.get(
+                    _clean_tracking_text(line.get("material_code"))
+                )
+            if material is None:
+                continue
+            if (
+                _clean_tracking_text(getattr(material, "inventory_category", None))
+                != INVENTORY_CATEGORY_RAW
+            ):
+                continue
+            material_code = (
+                _clean_tracking_text(line.get("material_code"))
+                or _clean_tracking_text(getattr(material, "main_code", None))
+                or _clean_tracking_text(getattr(material, "code", None))
+            )
+            batch_no = _clean_tracking_text(line.get("batch_no"))
+            if material_code and batch_no:
+                raw_lines.append(
+                    {"material_code": material_code, "batch_no": batch_no}
+                )
+        return build_raw_material_batch_extra_context(raw_lines)
+
+    @staticmethod
     async def preview_tracking_numbers(
         tenant_id: int,
         material: Material,
@@ -198,6 +340,7 @@ class WorkOrderTrackingService:
         *,
         batch_rule_id: Optional[int] = None,
         serial_rule_id: Optional[int] = None,
+        extra_context: Optional[Dict[str, Any]] = None,
     ) -> Dict[str, Any]:
         mode = WorkOrderTrackingService.resolve_tracking_mode(material)
         qty_int = max(1, int(quantity))
@@ -225,6 +368,7 @@ class WorkOrderTrackingService:
                 material_uuid=material_uuid,
                 count=qty_int,
                 rule_id=serial_rule_id,
+                extra_context=extra_context,
             )
             result["planned_serial_nos"] = serials
 
@@ -253,12 +397,14 @@ class WorkOrderTrackingService:
         count: int,
         *,
         serial_rule_id: Optional[int] = None,
+        extra_context: Optional[Dict[str, Any]] = None,
     ) -> List[str]:
         serials = await MaterialSerialService.generate_serial_no(
             tenant_id=tenant_id,
             material_uuid=str(material.uuid),
             count=count,
             rule_id=serial_rule_id,
+            extra_context=extra_context,
         )
         if not serials or len(serials) < count:
             raise BusinessLogicError("序列号生成失败，请检查序列号规则配置")
@@ -423,11 +569,15 @@ class WorkOrderTrackingService:
             updates["planned_batch_no"] = batch_no
 
         if mode in (TRACKING_SERIAL, TRACKING_BOTH) and not (work_order.planned_serial_no or "").strip():
+            extra_context = await self.load_raw_material_batch_extra_context(
+                tenant_id, work_order=work_order
+            )
             serials = await self.allocate_serial_nos(
                 tenant_id,
                 material,
                 count=1,
                 serial_rule_id=work_order.serial_rule_id,
+                extra_context=extra_context,
             )
             await self.validate_serial_no_available(tenant_id, serials[0], exclude_work_order_id=work_order.id)
             updates["planned_serial_no"] = serials[0]
@@ -476,8 +626,15 @@ class WorkOrderTrackingService:
             elif not self.effective_serial_no(work_order) and allow_generate:
                 planned = work_order.planned_serial_no
                 if not (planned or "").strip():
+                    extra_context = await self.load_raw_material_batch_extra_context(
+                        tenant_id, work_order=work_order
+                    )
                     serials = await self.allocate_serial_nos(
-                        tenant_id, material, count=1, serial_rule_id=work_order.serial_rule_id
+                        tenant_id,
+                        material,
+                        count=1,
+                        serial_rule_id=work_order.serial_rule_id,
+                        extra_context=extra_context,
                     )
                     planned = serials[0]
                     updates["planned_serial_no"] = planned

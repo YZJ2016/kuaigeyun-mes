@@ -861,6 +861,7 @@ class OutsourceMaterialIssueService(AppBaseService[OutsourceMaterialIssue]):
         limit: int = 100,
         outsource_work_order_id: Optional[int] = None,
         status: Optional[str] = None,
+        status_in: Optional[str] = None,
         keyword: Optional[str] = None,
     ) -> List[OutsourceMaterialIssueResponse]:
         """
@@ -881,8 +882,13 @@ class OutsourceMaterialIssueService(AppBaseService[OutsourceMaterialIssue]):
 
         if outsource_work_order_id:
             query &= Q(outsource_work_order_id=outsource_work_order_id)
-        if status:
-            query &= Q(status=status)
+        from core.utils.list_query_csv import resolve_single_or_in
+
+        status_values = resolve_single_or_in(status, status_in)
+        if len(status_values) == 1:
+            query &= Q(status=status_values[0])
+        elif len(status_values) > 1:
+            query &= Q(status__in=status_values)
         kw = (keyword or "").strip()
         if kw:
             matched_issue_ids = await self._issue_ids_matching_line_keyword(tenant_id, kw)

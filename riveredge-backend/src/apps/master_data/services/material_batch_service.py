@@ -539,11 +539,29 @@ class MaterialBatchService:
             raise NotFoundError("物料", material_uuid)
 
         material_code = material.main_code or material.code or ""
-        context = {
+        context: Dict[str, Any] = {
             "material_code": material_code,
             "group_code": getattr(material.group, "code", "") if material.group_id else "",
             "supplier_code": supplier_code or "",
         }
+
+        # 原材料批次规则资料型字段：材质编码（材质档案）、供应商序列号标识码。
+        # 供应商未传编码时回退到物料唯一默认供应商；缺失时在规则严格校验阶段拒绝发号。
+        from apps.master_data.services.material_rule_context_service import (
+            MaterialRuleContextService,
+        )
+
+        supplier_id = None
+        if not (supplier_code or "").strip():
+            supplier_id = MaterialRuleContextService.resolve_default_supplier_id(material)
+        context.update(
+            await MaterialRuleContextService.build_purchase_batch_context(
+                tenant_id,
+                material,
+                supplier_id=supplier_id,
+                supplier_code=supplier_code,
+            )
+        )
 
         batch_rule = None
         if rule_id:

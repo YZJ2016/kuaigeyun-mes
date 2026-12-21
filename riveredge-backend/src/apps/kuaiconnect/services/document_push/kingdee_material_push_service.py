@@ -135,6 +135,20 @@ class KingdeeMaterialPushService:
         if skip_reason:
             return {"success": True, "skipped": True, "message": skip_reason}
 
+        # spec 458：物料所在分组（含任一上级）关闭外部同步时，不再对外发送
+        from apps.master_data.services.material_group_sync_state import get_material_sync_state
+
+        sync_state = await get_material_sync_state(
+            tenant_id, material_id, direction="outbound", material=material
+        )
+        if not sync_state.effective_sync_enabled:
+            group_label = sync_state.blocking_group_name or sync_state.blocking_group_code or ""
+            return {
+                "success": True,
+                "skipped": True,
+                "message": f"物料所在分组已关闭外部同步（{group_label}），不可推送",
+            }
+
         try:
             return await self._push_now(
                 tenant_id=tenant_id,

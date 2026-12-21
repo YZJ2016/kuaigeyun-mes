@@ -16,6 +16,7 @@ from pydantic import Field, model_validator
 
 from apps.kuaizhizao.constants.price_type import DEFAULT_SALES_PRICE_TYPE
 from core.schemas.base import BaseSchema
+from apps.kuaizhizao.schemas.document_lifecycle import DocumentLifecycleIntentMixin
 from apps.kuaizhizao.schemas.document_line_dual_quantity import (
     DocumentLineDualQuantitySchemaMixin,
 )
@@ -141,7 +142,7 @@ class QuotationBase(BaseSchema):
     attachments: Optional[list] = Field(None, description="附件列表")
 
 
-class QuotationCreate(QuotationBase):
+class QuotationCreate(DocumentLifecycleIntentMixin, QuotationBase):
     """创建报价单schema"""
     items: List[QuotationItemCreate] = Field(default_factory=list, description="报价明细")
 

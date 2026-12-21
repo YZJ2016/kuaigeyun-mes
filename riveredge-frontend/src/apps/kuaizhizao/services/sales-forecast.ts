@@ -14,6 +14,8 @@ import { apiRequest } from '../../../services/api';
  */
 export interface SalesForecast {
   id?: number;
+  /** 显式保存草稿：仅创建请求使用，跳过创建后自动提交 */
+  skipPostCreateLifecycle?: boolean;
   tenant_id?: number;
   forecast_code?: string;
   forecast_name?: string;
@@ -131,6 +133,7 @@ export interface SalesForecastListParams {
   skip?: number;
   limit?: number;
   status?: string;
+  status_in?: string;
   forecast_period?: string;
   start_date?: string;
   end_date?: string;

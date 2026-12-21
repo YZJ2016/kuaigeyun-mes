@@ -63,6 +63,7 @@ function displayItemToUser(item: UserDisplayItem): User {
           name: String(item.department_name ?? ''),
         }
       : undefined,
+    membership_departments: item.membership_departments ?? [],
   };
 }
 
@@ -75,6 +76,7 @@ type InboundReceiverOption = {
   /** 来自本次选人结果；合成的回显项没有这项 */
   departmentKnown?: boolean;
   department?: { uuid?: string; name?: string; code?: string } | null;
+  memberships?: Array<{ uuid: string; name?: string; is_primary?: boolean }>;
 };
 
 export type InboundReceiverPersonDepartment = { uuid?: string; name?: string; code?: string } | null;
@@ -90,6 +92,9 @@ function userOptionFromUser(user: User): InboundReceiverOption | null {
     uuid: user.uuid || undefined,
     departmentKnown: true,
     department: personDepartmentFromUser(user),
+    memberships: Array.isArray(user.membership_departments)
+      ? user.membership_departments
+      : undefined,
   };
 }
 
@@ -128,6 +133,9 @@ export function resolveInboundConfirmReceiverFromDetail(detail: Record<string, u
 
 export function useInboundReceiverSelect(options?: {
   onPersonDepartment?: (department: InboundReceiverPersonDepartment) => void;
+  onPersonMemberships?: (
+    memberships: Array<{ uuid: string; name?: string; is_primary?: boolean }> | null,
+  ) => void;
 }) {
   const { t } = useTranslation();
   const { message: messageApi } = App.useApp();
@@ -145,6 +153,7 @@ export function useInboundReceiverSelect(options?: {
   const [receiverOptions, setReceiverOptions] = useState<InboundReceiverOption[]>([]);
   const [receiverLoading, setReceiverLoading] = useState(false);
   const onPersonDepartment = options?.onPersonDepartment;
+  const onPersonMemberships = options?.onPersonMemberships;
 
   const applyUser = useCallback((id: number | undefined, name: string, uuid?: string) => {
     setReceiverId(id);
@@ -166,7 +175,28 @@ export function useInboundReceiverSelect(options?: {
     const id =
       currentUserId != null && Number(currentUserId) > 0 ? Number(currentUserId) : undefined;
     applyUser(id, currentUserName, currentUserUuid);
-  }, [applyUser, currentUserId, currentUserName, currentUserUuid]);
+    onPersonDepartment?.(
+      personDepartmentFromUser({
+        department_uuid: currentUser?.department_uuid,
+        department: currentUser?.department,
+      }),
+    );
+    onPersonMemberships?.(
+      Array.isArray(currentUser?.membership_departments)
+        ? currentUser.membership_departments
+        : null,
+    );
+  }, [
+    applyUser,
+    currentUser?.department,
+    currentUser?.department_uuid,
+    currentUser?.membership_departments,
+    currentUserId,
+    currentUserName,
+    currentUserUuid,
+    onPersonDepartment,
+    onPersonMemberships,
+  ]);
 
   const loadReceiverOptions = useCallback(
     async (keyword = '') => {
@@ -266,9 +296,10 @@ export function useInboundReceiverSelect(options?: {
       applyUser(id, picked?.name || String(id), picked?.uuid);
       if (picked?.departmentKnown) {
         onPersonDepartment?.(picked.department ?? null);
+        onPersonMemberships?.(picked.memberships ?? null);
       }
     },
-    [applyUser, onPersonDepartment, receiverSelectOptions],
+    [applyUser, onPersonDepartment, onPersonMemberships, receiverSelectOptions],
   );
 
   /**

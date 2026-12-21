@@ -14,6 +14,7 @@ from .material_code_mapping import MaterialCodeMapping
 from .material_batch import MaterialBatch
 from .material_serial import MaterialSerial
 from .unit import MaterialUnit, MaterialUnitConversion
+from .material_texture import MaterialTexture
 from .material_market_price import MaterialMarketPrice
 from .process import DefectType, Operation, ProcessRoute, SOP, SopRevision, SopControlledCopy
 from .process_route_change import ProcessRouteChange
@@ -60,6 +61,7 @@ __all__ = [
     "MaterialSerial",
     "MaterialUnit",
     "MaterialUnitConversion",
+    "MaterialTexture",
     "MaterialMarketPrice",
     "DefectType",
     "Operation",

@@ -632,16 +632,25 @@ class ShipmentNoticeService(AppBaseService[ShipmentNotice]):
                 exclude_unset=True,
                 exclude={
                     "items", "notice_code", "review_status", "price_type",
+                    "skip_post_create_lifecycle",
                     # 业务员 / 部门在下方显式写入（请求体传了用请求体的，否则取来源订单）
                     *STAFF_SNAPSHOT_FIELDS,
                 },
             )
             dump.update(so_currency)
             dump["price_type"] = notice_price_type
+            from apps.kuaizhizao.services.manual_create_auto_lifecycle import (
+                explicit_save_draft_requested,
+            )
+
+            save_draft_only = explicit_save_draft_requested(notice_data)
             audit_required = await self.business_config_service.check_audit_required(
                 tenant_id, "shipment_notice"
             )
-            if audit_required:
+            if save_draft_only:
+                dump["status"] = "草稿"
+                dump["review_status"] = "草稿"
+            elif audit_required:
                 dump["status"] = "待审核"
                 dump["review_status"] = "待审核"
             else:
@@ -790,7 +799,11 @@ class ShipmentNoticeService(AppBaseService[ShipmentNotice]):
                 **header_amount_split(split_rows, price_type=notice_price_type),
             )
             notice = await ShipmentNotice.get(tenant_id=tenant_id, id=notice.id)
-            if audit_required and (notice.status or "").strip() == "待审核":
+            if (
+                not save_draft_only
+                and audit_required
+                and (notice.status or "").strip() == "待审核"
+            ):
                 from core.services.approval.approval_instance_service import ApprovalInstanceService
 
                 instance = await ApprovalInstanceService.start_approval_for_node(
@@ -858,8 +871,13 @@ class ShipmentNoticeService(AppBaseService[ShipmentNotice]):
             current_user=current_user,
             order_id_field="sales_order_id",
         )
-        if filters.get("status"):
-            query = query.filter(status=filters["status"])
+        from core.utils.list_query_csv import resolve_single_or_in
+
+        status_values = resolve_single_or_in(filters.get("status"), filters.get("status_in"))
+        if len(status_values) == 1:
+            query = query.filter(status=status_values[0])
+        elif len(status_values) > 1:
+            query = query.filter(status__in=status_values)
         if filters.get("sales_order_id"):
             query = query.filter(sales_order_id=filters["sales_order_id"])
         if filters.get("customer_id"):

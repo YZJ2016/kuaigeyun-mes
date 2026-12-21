@@ -9,6 +9,7 @@ from typing import Any, Dict, List, Optional
 from pydantic import BaseModel, Field, ConfigDict, field_validator
 
 from core.schemas.base import BaseSchema, UuidStrCoerceMixin
+from apps.kuaizhizao.schemas.document_lifecycle import DocumentLifecycleIntentMixin
 
 
 class PaymentApplicationLineBase(BaseModel):
@@ -76,7 +77,7 @@ class PaymentApplicationLineResponse(PaymentApplicationLineBase):
     model_config = ConfigDict(from_attributes=True)
 
 
-class PaymentApplicationCreate(BaseModel):
+class PaymentApplicationCreate(DocumentLifecycleIntentMixin, BaseModel):
     application_code: Optional[str] = Field(None, max_length=50, alias="applicationCode")
     supplier_id: int = Field(..., alias="supplierId")
     supplier_name: str = Field(..., max_length=200, alias="supplierName")

@@ -497,8 +497,8 @@ const CustomerPoolPage: React.FC = () => {
       {
         title: t('app.kuaizhizao.customerPool.collaborators'),
         dataIndex: 'collaborators',
-        width: 160,
-        minWidth: 160,
+        width: 220,
+        minWidth: 220,
         uniTableKeepWidth: true,
         resizable: false,
         hideInSearch: true,
@@ -537,7 +537,12 @@ const CustomerPoolPage: React.FC = () => {
       {
         title: t('field.customer.poolStatus'),
         dataIndex: 'pool_status',
-        ...UNI_TABLE_MARKER_BADGE_COLUMN_DEFAULTS,
+        width: 120,
+        minWidth: 120,
+        uniTableKeepWidth: true,
+        uniTableMarkerBadgeColumn: true,
+        resizable: false,
+        align: 'center',
         sorter: true,
         hideInSearch: true,
         render: (_, row) =>
@@ -574,7 +579,12 @@ const CustomerPoolPage: React.FC = () => {
       {
         title: t('field.customer.level'),
         dataIndex: 'customer_level_code',
-        ...UNI_TABLE_MARKER_BADGE_COLUMN_DEFAULTS,
+        width: 120,
+        minWidth: 120,
+        uniTableKeepWidth: true,
+        uniTableMarkerBadgeColumn: true,
+        resizable: false,
+        align: 'center',
         hideInSearch: true,
         render: (_, row) => {
           const code = String(row.customer_level_code || '').trim();
@@ -1383,7 +1393,7 @@ const CustomerPoolPage: React.FC = () => {
           onCreate={canCreateCustomer ? openCreateCustomer : undefined}
           showAdvancedSearch
           skipFuzzyPinyinClientFilter
-          columnPersistenceId="apps.kuaizhizao.pages.sales-management.customer-pool-crm-v4"
+          columnPersistenceId="apps.kuaizhizao.pages.sales-management.customer-pool-crm-v5"
         viewTypes={['table', 'help']}
           helpViewConfig={buildListPageHelpViewConfig('kuaizhizao.customerPool')}
           params={{ scope }}

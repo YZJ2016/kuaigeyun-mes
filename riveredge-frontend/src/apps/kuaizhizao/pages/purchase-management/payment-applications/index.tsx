@@ -147,6 +147,7 @@ import { getApiErrorMessage } from '../../../../../utils/errorHandler';
 import { coerceFormDate, toApiDateString } from '../../../../../utils/formDate';
 import { normalizeFormListItems } from '../../../../../utils/formListItems';
 import { fetchAllListItems } from '../../../../../utils/fetchAllListPages';
+import { capDocumentBatchPrintRows } from '../../../utils/documentBatchPrint';
 import { downloadRecordsAsXlsx } from '../../../../../utils/exportRecordsXlsx';
 import {
   KUAIZHIZAO_DOC_HOST,
@@ -702,6 +703,7 @@ const PaymentApplicationsPage: React.FC = () => {
   const linkedDetail = useLinkedDocumentDetail();
   const actionRef = useRef<ActionType>();
   const tableRowsRef = useRef<PaymentApplication[]>([]);
+  const lastPaymentApplicationListQueryRef = useRef<Record<string, unknown>>({});
   const handlePaymentApplicationPulled = useCallback(
     (applicationId?: number) => {
       actionRef.current?.reload();
@@ -1680,7 +1682,10 @@ const PaymentApplicationsPage: React.FC = () => {
       if (editId) {
         await updatePaymentApplication(editId, payload);
       } else {
-        const created = await createPaymentApplication(payload);
+        const created = await createPaymentApplication({
+          ...payload,
+          ...(shouldCommit ? {} : { skipPostCreateLifecycle: true }),
+        });
         savedId = created.id;
         setEditId(created.id);
       }
@@ -2488,12 +2493,53 @@ const PaymentApplicationsPage: React.FC = () => {
               selectedRecords={selectedApplicationsForBatch}
               capabilityKey="print"
               permAllowed={perms.canPrint}
+              allowEmptyRun
               batchAllowed={(records, perm) =>
-                Boolean(perm) && records.some((record) => record.capabilities?.print?.allowed === true)
+                Boolean(perm) &&
+                (records.length === 0 ||
+                  records.some((record) => record.capabilities?.print?.allowed === true))
               }
-              singleOnly
-              onRun={async (id) => {
-                openPrint({ documentType: 'payment_application', documentId: id });
+              onRunSelected={async (ids) => {
+                const loadFilteredRows = async () =>
+                  fetchAllListItems<PaymentApplication>((p) =>
+                    listPaymentApplications({
+                      ...lastPaymentApplicationListQueryRef.current,
+                      ...p,
+                    }),
+                  );
+                let candidates: PaymentApplication[] = [];
+                if (ids.length > 0) {
+                  const fromPage = ids
+                    .map((id) => tableRowsRef.current.find((row) => Number(row.id) === Number(id)))
+                    .filter((row): row is PaymentApplication => row != null);
+                  if (fromPage.length === ids.length) {
+                    candidates = fromPage;
+                  } else {
+                    const allRows = await loadFilteredRows();
+                    const idSet = new Set(ids.map((id) => Number(id)));
+                    candidates = allRows.filter((row) => row.id != null && idSet.has(Number(row.id)));
+                  }
+                } else {
+                  candidates = await loadFilteredRows();
+                }
+                const printable = candidates.filter((row) => row.capabilities?.print?.allowed === true);
+                if (printable.length < candidates.length) {
+                  messageApi.warning(t('app.kuaizhizao.warehouseOutbound.msg.printNotSupported'));
+                }
+                const capped = capDocumentBatchPrintRows(printable);
+                if (!capped.rows.length) {
+                  messageApi.warning(t('common.noData'));
+                  return;
+                }
+                if (capped.truncated) {
+                  messageApi.warning(t('app.kuaizhizao.documentBatchPrint.truncated', { max: 100 }));
+                }
+                const printIds = capped.rows.map((row) => Number(row.id)).filter((id) => id > 0);
+                openPrint({
+                  documentType: 'payment_application',
+                  documentId: printIds[0],
+                  documentIds: printIds,
+                });
               }}
               labels={{
                 single: t('components.uniAction.print'),
@@ -2536,6 +2582,7 @@ const PaymentApplicationsPage: React.FC = () => {
           skipFuzzyPinyinClientFilter
           request={async (params, _sort, _filter, searchFormValues) => {
             const listParams = resolvePaymentApplicationListParams(searchFormValues);
+            lastPaymentApplicationListQueryRef.current = { ...listParams };
             const res = await listPaymentApplications({
               skip: ((params.current ?? 1) - 1) * (params.pageSize ?? 20),
               limit: params.pageSize ?? 20,

@@ -237,6 +237,8 @@ async def list_demands(
     limit: int = Query(20, ge=1, le=100, description="限制数量"),
     demand_type: str = Query("demand_plan", description="需求类型（当前仅支持 demand_plan）"),
     demand_status: Optional[str] = Query(None, description="需求状态", alias="status"),
+    status_in: Optional[str] = Query(None, description="逗号分隔需求状态，与 status 二选一"),
+    lifecycle_stage_in: Optional[str] = Query(None, description="逗号分隔生命周期阶段，与单阶段筛选二选一"),
     pushed_to_computation: Optional[bool] = Query(None, description="是否已下推计算"),
     business_mode: Optional[str] = Query(None, description="业务模式（MTS / MTO / ATO）"),
     review_status: Optional[str] = Query(None, description="审核状态"),
@@ -277,6 +279,10 @@ async def list_demands(
         filters = {'demand_type': "demand_plan" if demand_type != "demand_plan" else demand_type}
         if demand_status:
             filters['status'] = demand_status
+        if status_in:
+            filters['status_in'] = status_in
+        if lifecycle_stage_in:
+            filters['lifecycle_stage_in'] = lifecycle_stage_in
         if pushed_to_computation is not None:
             filters['pushed_to_computation'] = pushed_to_computation
         if business_mode:

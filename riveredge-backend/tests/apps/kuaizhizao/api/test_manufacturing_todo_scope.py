@@ -5,6 +5,7 @@ from unittest.mock import AsyncMock
 
 import pytest
 from loguru import logger
+from tortoise import Tortoise
 
 from apps.kuaizhizao.api.dashboards import dashboards
 from apps.kuaizhizao.models.delivery_delay_exception import DeliveryDelayException
@@ -193,6 +194,7 @@ async def test_manufacturing_limits_fetchers_and_logs_observation(monkeypatch):
     async def _counts(sources):
         return [1] * len(sources)
 
+    monkeypatch.setattr(Tortoise, "_inited", False)
     lines, handle = _capture_logs()
     try:
         result, awaited, prescreen, cache_keys = await _call_todos(
@@ -281,6 +283,7 @@ async def test_manufacturing_read_permission_still_gates_prefixes(monkeypatch):
 
 
 def test_pool_occupancy_reads_driver_or_marks_unreadable(monkeypatch):
+    monkeypatch.setattr(Tortoise, "_inited", False)
     assert dashboards._db_pool_occupancy_for_log() == "unreadable:tortoise_not_initialized"
 
     class _Pool:
@@ -293,17 +296,15 @@ def test_pool_occupancy_reads_driver_or_marks_unreadable(monkeypatch):
     class _Client:
         _pool = _Pool()
 
-    import tortoise
-
-    monkeypatch.setattr(tortoise.Tortoise, "_inited", True)
-    monkeypatch.setattr(tortoise.Tortoise, "get_connection", staticmethod(lambda _name: _Client()))
+    monkeypatch.setattr(Tortoise, "_inited", True)
+    monkeypatch.setattr(Tortoise, "get_connection", staticmethod(lambda _name: _Client()))
     assert dashboards._db_pool_occupancy_for_log() == "3"
 
     class _NoOccupancy:
         _pool = object()
 
     monkeypatch.setattr(
-        tortoise.Tortoise,
+        Tortoise,
         "get_connection",
         staticmethod(lambda _name: _NoOccupancy()),
     )
@@ -325,10 +326,8 @@ async def test_manufacturing_log_uses_exposed_pool_occupancy(monkeypatch):
     class _Client:
         _pool = _Pool()
 
-    import tortoise
-
-    monkeypatch.setattr(tortoise.Tortoise, "_inited", True)
-    monkeypatch.setattr(tortoise.Tortoise, "get_connection", staticmethod(lambda _name: _Client()))
+    monkeypatch.setattr(Tortoise, "_inited", True)
+    monkeypatch.setattr(Tortoise, "get_connection", staticmethod(lambda _name: _Client()))
 
     async def _counts(sources):
         return [0] * len(sources)

@@ -55,6 +55,11 @@ import { useDocumentFormCommitAndSubmitReview } from '../../../../../hooks/useDo
 import { UniWorkflowActions } from '../../../../../components/uni-workflow-actions';
 import { UniLifecycleStepper } from '../../../../../components/uni-lifecycle';
 import { LIST_LIFECYCLE_STAGE_FIELD } from '../../../../../utils/listLifecycleStage';
+import {
+  encodeSingleOrInQuery,
+  pickProTableFilterValues,
+  withColumnHeaderFilters,
+} from '../../../../../utils/proTableColumnFilters';
 import { useAuditRequired } from '../../../../../hooks/useAuditRequired';
 import { useInvalidateMenuBadgeCounts } from '../../../../../hooks/useInvalidateMenuBadgeCounts';
 import { useResourcePermissions } from '../../../../../hooks/useResourcePermissions';
@@ -120,6 +125,8 @@ import {
 } from '../../../components/DocumentAttachmentsReadonly';
 import { mapAttachmentsToUploadList, normalizeDocumentAttachments } from '../../../utils/documentAttachments';
 import { useKuaizhizaoPrintModal } from '../../../hooks/useKuaizhizaoPrintModal';
+import { fetchAllListItems } from '../../../../../utils/fetchAllListPages';
+import { capDocumentBatchPrintRows } from '../../../utils/documentBatchPrint';
 import {
   resolveKuaizhizaoDocumentAction,
 } from '../../../constants/documentActionRegistry';
@@ -253,6 +260,7 @@ const SalesOrderChangesPage: React.FC = () => {
   const [pendingSubmitId, setPendingSubmitId] = useState<number | null>(null);
   const [selectedRowKeys, setSelectedRowKeys] = useState<React.Key[]>([]);
   const tableRowsRef = useRef<SalesOrderChange[]>([]);
+  const lastOrderChangeListQueryRef = useRef<Record<string, unknown>>({});
   const [customers, setCustomers] = useState<Customer[]>([]);
 
   const {
@@ -1262,19 +1270,23 @@ const SalesOrderChangesPage: React.FC = () => {
     },
     ...(orderChangeAuditColumn ? [orderChangeAuditColumn] : []),
     ...generateChangeCustomFieldColumns(),
-    {
-      title: t('app.kuaizhizao.salesOrderChange.colLifecycle'),
-      dataIndex: LIST_LIFECYCLE_STAGE_FIELD,
-      key: 'lifecycle',
-      fixed: 'right',
-      valueType: 'select',
-      valueEnum: orderChangeLifecycleValueEnum,
-      render: (_, record) => (
-        <ListUniLifecycleCell
-          lifecycle={getOrderChangeLifecycle(record as Record<string, unknown>, t)}
-        />
-      ),
-    },
+    withColumnHeaderFilters(
+      {
+        title: t('app.kuaizhizao.salesOrderChange.colLifecycle'),
+        dataIndex: LIST_LIFECYCLE_STAGE_FIELD,
+        key: 'lifecycle',
+        fixed: 'right',
+        valueType: 'select',
+        valueEnum: orderChangeLifecycleValueEnum,
+        render: (_, record) => (
+          <ListUniLifecycleCell
+            lifecycle={getOrderChangeLifecycle(record as Record<string, unknown>, t)}
+          />
+        ),
+      },
+      orderChangeLifecycleValueEnum,
+      { filterMultiple: true },
+    ),
     {
       title: t('common.actions'),
       valueType: 'option',
@@ -1310,12 +1322,43 @@ const SalesOrderChangesPage: React.FC = () => {
     async (
       params: Record<string, unknown>,
       sort: Record<string, unknown> | undefined,
-      _filter: unknown,
+      filter: unknown,
       searchFormValues?: Record<string, unknown>,
     ) => {
-      const apiParams = resolveOrderChangeListApiParams(params, sort, searchFormValues, {
-        partyIdField: 'customer_id',
-      }) as SalesOrderChangeListParams;
+      const headerStages = pickProTableFilterValues(
+        filter as Record<string, (React.Key | boolean)[] | null> | undefined,
+        LIST_LIFECYCLE_STAGE_FIELD,
+      );
+      const mergedSearch = {
+        ...(searchFormValues ?? {}),
+        ...(headerStages.length === 1
+          ? { [LIST_LIFECYCLE_STAGE_FIELD]: headerStages[0] }
+          : {}),
+      };
+      const orderChangeStageKeyMap: Record<string, string> = {
+        待生效: 'pending_apply',
+        已生效: 'applied',
+        已驳回: 'rejected',
+      };
+      const apiParams = {
+        ...resolveOrderChangeListApiParams(
+          params,
+          sort,
+          headerStages.length > 1
+            ? { ...(searchFormValues ?? {}), [LIST_LIFECYCLE_STAGE_FIELD]: undefined }
+            : mergedSearch,
+          {
+            partyIdField: 'customer_id',
+          },
+        ),
+        ...(headerStages.length > 1
+          ? encodeSingleOrInQuery(
+              LIST_LIFECYCLE_STAGE_FIELD,
+              headerStages.map((stage) => orderChangeStageKeyMap[stage] ?? stage),
+            )
+          : {}),
+      } as SalesOrderChangeListParams;
+      lastOrderChangeListQueryRef.current = { ...(apiParams as Record<string, unknown>) };
       const res = await listSalesOrderChanges(apiParams);
       const items = await enrichChangeRecordsWithCustomFields(res.items ?? []);
       return { data: items, success: true, total: res.total ?? 0 };
@@ -1549,12 +1592,53 @@ const SalesOrderChangesPage: React.FC = () => {
             selectedRecords={selectedChangesForBatch}
             capabilityKey="print"
             permAllowed={changePerms.canPrint}
+            allowEmptyRun
             batchAllowed={(records, perm) =>
-              Boolean(perm) && records.some((record) => record.capabilities?.print?.allowed === true)
+              Boolean(perm) &&
+              (records.length === 0 ||
+                records.some((record) => record.capabilities?.print?.allowed === true))
             }
-            singleOnly
-            onRun={async (id) => {
-              openPrint({ documentType: 'sales_order_change', documentId: id });
+            onRunSelected={async (ids) => {
+              const loadFilteredRows = async () =>
+                fetchAllListItems<SalesOrderChange>((p) =>
+                  listSalesOrderChanges({
+                    ...lastOrderChangeListQueryRef.current,
+                    ...p,
+                  }),
+                );
+              let candidates: SalesOrderChange[] = [];
+              if (ids.length > 0) {
+                const fromPage = ids
+                  .map((id) => tableRowsRef.current.find((row) => Number(row.id) === Number(id)))
+                  .filter((row): row is SalesOrderChange => row != null);
+                if (fromPage.length === ids.length) {
+                  candidates = fromPage;
+                } else {
+                  const allRows = await loadFilteredRows();
+                  const idSet = new Set(ids.map((id) => Number(id)));
+                  candidates = allRows.filter((row) => row.id != null && idSet.has(Number(row.id)));
+                }
+              } else {
+                candidates = await loadFilteredRows();
+              }
+              const printable = candidates.filter((row) => row.capabilities?.print?.allowed === true);
+              if (printable.length < candidates.length) {
+                message.warning(t('app.kuaizhizao.warehouseOutbound.msg.printNotSupported'));
+              }
+              const capped = capDocumentBatchPrintRows(printable);
+              if (!capped.rows.length) {
+                message.warning(t('common.noData'));
+                return;
+              }
+              if (capped.truncated) {
+                message.warning(t('app.kuaizhizao.documentBatchPrint.truncated', { max: 100 }));
+              }
+              const printIds = capped.rows.map((row) => Number(row.id)).filter((id) => id > 0);
+              openPrint({
+                documentType: 'sales_order_change',
+                documentId: printIds[0],
+                documentIds: printIds,
+              });
             }}
             labels={{
               single: t('components.uniAction.print'),

@@ -7,6 +7,7 @@ from unittest.mock import AsyncMock, patch
 
 from apps.kuaizhizao.schemas.work_order import WorkOrderCreate, WorkOrderUpdate
 from apps.kuaizhizao.services import work_order_service as ws
+from apps.kuaizhizao.services.manual_create_auto_lifecycle import explicit_save_draft_requested
 from apps.kuaizhizao.services.work_order_service import (
     WorkOrderService,
     _max_reportable_quantity_for_op,
@@ -52,9 +53,46 @@ def test_manual_bom_line_detection_ignores_empty_or_invalid_rows():
         quantity=5,
         bom_lines=[_bom_line(material_id=0)],
     )
+    zero_qty = WorkOrderCreate(
+        code_rule="WORK_ORDER_CODE",
+        product_id=10,
+        quantity=5,
+        bom_lines=[_bom_line(required_quantity="0")],
+    )
 
     assert _work_order_payload_has_manual_bom_lines(empty) is False
     assert _work_order_payload_has_manual_bom_lines(invalid) is False
+    assert _work_order_payload_has_manual_bom_lines(zero_qty) is False
+
+
+def test_create_accepts_explicit_save_draft_intent():
+    camel = WorkOrderCreate.model_validate(
+        {
+            "code_rule": "WORK_ORDER_CODE",
+            "product_id": 10,
+            "quantity": 5,
+            "skipPostCreateLifecycle": True,
+        }
+    )
+    snake = WorkOrderCreate(
+        code_rule="WORK_ORDER_CODE",
+        product_id=10,
+        quantity=5,
+        skip_post_create_lifecycle=True,
+    )
+    omitted = WorkOrderCreate(
+        code_rule="WORK_ORDER_CODE",
+        product_id=10,
+        quantity=5,
+    )
+
+    assert camel.skip_post_create_lifecycle is True
+    assert explicit_save_draft_requested(camel) is True
+    assert snake.skip_post_create_lifecycle is True
+    assert explicit_save_draft_requested(snake) is True
+    assert omitted.skip_post_create_lifecycle is False
+    assert explicit_save_draft_requested(omitted) is False
+    assert "skip_post_create_lifecycle" not in camel.model_dump()
 
 
 def test_update_accepts_snake_case_over_report_fields():

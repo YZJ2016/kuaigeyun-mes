@@ -43,6 +43,7 @@ import {
 import {
   partnerExtendedSettlementFormFieldsAfterDefaultPayment,
   partnerExtendedSettlementFormFieldsBeforeDefaultPayment,
+  partnerExtendedSubjectFormFields,
 } from '../schemas/partner-form-shared';
 import { PartnerDefaultPaymentMethodFormField } from './PartnerDefaultPaymentMethodFormField';
 import {
@@ -567,7 +568,7 @@ export const CustomerFormModal: React.FC<CustomerFormModalProps> = ({
                 key: 'basic',
                 label: t('field.partner.tabBasic'),
                 children: (
-                  <Row gutter={FORM_LAYOUT.GRID_GUTTER} wrap>
+                  <Row className="partner-form-five-col" gutter={FORM_LAYOUT.GRID_GUTTER} wrap>
                     <SchemaFormRenderer
                       schema={customerFormSchemaBasicHead}
                       codeField="code"
@@ -592,7 +593,7 @@ export const CustomerFormModal: React.FC<CustomerFormModalProps> = ({
                     <CustomFieldsFormSection
                       customFields={customFields}
                       customFieldValues={customFieldValues}
-                      gridColumns={2}
+                      gridColumns={5}
                     />
                     <Col span={24}>
                       <CustomerContactsFormTable
@@ -624,7 +625,7 @@ export const CustomerFormModal: React.FC<CustomerFormModalProps> = ({
                 key: 'invoice',
                 label: t('field.partner.tabInvoice'),
                 children: (
-                  <Row gutter={FORM_LAYOUT.GRID_GUTTER} wrap>
+                  <Row className="partner-form-five-col" gutter={FORM_LAYOUT.GRID_GUTTER} wrap>
                     <SchemaFormRenderer schema={customerFormSchemaInvoice} optionsMap={optionsMap} isEdit={isEdit} />
                   </Row>
                 ),
@@ -633,7 +634,12 @@ export const CustomerFormModal: React.FC<CustomerFormModalProps> = ({
                 key: 'extended',
                 label: t('field.partner.tabExtended'),
                 children: (
-                  <Row gutter={FORM_LAYOUT.GRID_GUTTER} wrap>
+                  <Row className="partner-form-five-col" gutter={FORM_LAYOUT.GRID_GUTTER} wrap>
+                    <Col span={24}>
+                      <div className="partner-form-extended-group-title">
+                        {t('field.partner.extendedGroup.business')}
+                      </div>
+                    </Col>
                     <SchemaFormRenderer
                       schema={customerFormSchemaExtendedBusiness}
                       optionsMap={optionsMap}
@@ -677,6 +683,21 @@ export const CustomerFormModal: React.FC<CustomerFormModalProps> = ({
                         },
                       }}
                     />
+                    <Col span={24}>
+                      <div className="partner-form-extended-group-title">
+                        {t('field.partner.extendedGroup.subject')}
+                      </div>
+                    </Col>
+                    <SchemaFormRenderer
+                      schema={partnerExtendedSubjectFormFields}
+                      optionsMap={optionsMap}
+                      isEdit={isEdit}
+                    />
+                    <Col span={24}>
+                      <div className="partner-form-extended-group-title">
+                        {t('field.partner.extendedGroup.settlement')}
+                      </div>
+                    </Col>
                     <SchemaFormRenderer
                       schema={partnerExtendedSettlementFormFieldsBeforeDefaultPayment}
                       optionsMap={optionsMap}

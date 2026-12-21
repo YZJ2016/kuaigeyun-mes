@@ -98,6 +98,11 @@ import {
   resolveQualityInspectionListParams,
 } from '../../../utils/qualityInspectionListCore';
 import {
+  encodeSingleOrInQuery,
+  pickProTableFilterValues,
+  withColumnHeaderFilters,
+} from '../../../../../utils/proTableColumnFilters';
+import {
   getQualityInspectionResultValueEnum,
   getQualityQualityStatusValueEnum,
   getQualityReleaseDecisionValueEnum,
@@ -165,6 +170,13 @@ const OQCInspectionPage: React.FC = () => {
     [t, oqcAuditEnabled],
   );
   const inspectionDocStatusValueEnum = useMemo(() => buildQualityInspectionDocStatusValueEnum(t), [t]);
+  const inspectionLifecycleFilterValueEnum = useMemo(
+    () => ({
+      待检验: inspectionDocStatusValueEnum['待检验'],
+      已检验: inspectionDocStatusValueEnum['已检验'],
+    }),
+    [inspectionDocStatusValueEnum],
+  );
   const inspectionQualityStatusValueEnum = useMemo(
     () => buildQualityInspectionQualityStatusValueEnum(t),
     [t],
@@ -759,27 +771,31 @@ const OQCInspectionPage: React.FC = () => {
       ...buildDocumentAuditColumns<OQCInspection>(t),
       ...customFieldColumns,
       ...(oqcAuditColumn ? [oqcAuditColumn] : []),
-      {
-        title: t('app.kuaizhizao.quality.common.columns.lifecycle'),
-        dataIndex: 'lifecycle_stage',
-        fixed: 'right',
-        align: 'left',
-        hideInSearch: true,
-        render: (_, record) => {
-          const lifecycle = getIncomingInspectionLifecycle(record as Record<string, unknown>);
-          return (
-            <UniLifecycle
-              percent={lifecycle.percent}
-              stageName={lifecycle.stageName}
-              status={lifecycle.status}
-              subStages={lifecycle.subStages}
-              showLabel
-              size="small"
-              showCircleTooltip={false}
-            />
-          );
+      withColumnHeaderFilters(
+        {
+          title: t('app.kuaizhizao.quality.common.columns.lifecycle'),
+          dataIndex: 'lifecycle_stage',
+          fixed: 'right',
+          align: 'left',
+          hideInSearch: true,
+          render: (_, record) => {
+            const lifecycle = getIncomingInspectionLifecycle(record as Record<string, unknown>);
+            return (
+              <UniLifecycle
+                percent={lifecycle.percent}
+                stageName={lifecycle.stageName}
+                status={lifecycle.status}
+                subStages={lifecycle.subStages}
+                showLabel
+                size="small"
+                showCircleTooltip={false}
+              />
+            );
+          },
         },
-      },
+        inspectionLifecycleFilterValueEnum,
+        { filterMultiple: true },
+      ),
       {
         title: t('common.actions'),
         key: 'action',
@@ -794,6 +810,7 @@ const OQCInspectionPage: React.FC = () => {
     oqcListCustomFields,
     generateOqcCustomFieldColumns,
     inspectionDocStatusValueEnum,
+    inspectionLifecycleFilterValueEnum,
     inspectionQualityStatusValueEnum,
     renderOqcRowNodes,
   ]);
@@ -1051,16 +1068,22 @@ const OQCInspectionPage: React.FC = () => {
             sales_delivery_id: salesDeliveryIdFromQuery,
             oqc_inspection_id: oqcInspectionIdFromQuery,
           }}
-          request={async (params, sort, _filter, searchFormValues, meta) => {
+          request={async (params, sort, filter, searchFormValues, meta) => {
             const pageSize = params.pageSize || 20;
             const skip = ((params.current || 1) - 1) * pageSize;
-            const listParams = resolveQualityInspectionListParams(searchFormValues, sort);
+            const headerStatuses = pickProTableFilterValues(filter, 'lifecycle_stage');
+            const mergedSearch = {
+              ...(searchFormValues ?? {}),
+              ...(headerStatuses.length === 1 ? { status: headerStatuses[0] } : {}),
+            };
+            const listParams = resolveQualityInspectionListParams(mergedSearch, sort);
             const salesDeliveryId = params.sales_delivery_id || salesDeliveryIdFromQuery;
             const oqcInspectionId = params.oqc_inspection_id || oqcInspectionIdFromQuery;
             const result = await qualityImprovementApi.oqc.list({
               skip,
               limit: pageSize,
               ...listParams,
+              ...encodeSingleOrInQuery('status', headerStatuses),
               ...(salesDeliveryId ? { sales_delivery_id: Number(salesDeliveryId) } : {}),
               ...(oqcInspectionId && !salesDeliveryId ? { keyword: String(oqcInspectionId) } : {}),
             });

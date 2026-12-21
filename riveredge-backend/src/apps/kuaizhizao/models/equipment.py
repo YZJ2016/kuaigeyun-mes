@@ -138,7 +138,7 @@ class Equipment(BaseModel):
     status = fields.CharField(
         max_length=50,
         default="正常",
-        description="设备状态（正常、运行中、待机、故障、维修中、停用、校验中、报废）",
+        description="设备状态（正常、运行中、待机、报修中、故障、维修中、停用、校验中、报废）",
     )
     is_active = fields.BooleanField(default=True, description="是否启用")
     

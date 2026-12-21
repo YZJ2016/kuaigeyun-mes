@@ -69,6 +69,11 @@ import dayjs from 'dayjs';
 import DocumentAttachmentsField from '../../../components/DocumentAttachmentsField';
 import { normalizeDocumentAttachments } from '../../../utils/documentAttachments';
 import { formatDateTime, formatQuantity, formatCurrencyAmount } from '../../../../../utils/format';
+import {
+  encodeSingleOrInQuery,
+  pickProTableFilterValues,
+  withColumnHeaderFilters,
+} from '../../../../../utils/proTableColumnFilters';
 import { getAntdModal } from '../../../../../utils/antdAppApis';
 import { formatQuantityWithUnit } from '../../../../../utils/materialUnitDisplay';
 import { formDateRangeFormItemProps, toApiDateTimeString, nowSiteDateTimeString } from '../../../../../utils/formDate';
@@ -677,6 +682,15 @@ const StocktakingPage: React.FC = () => {
    */
   const workflowStatusValueEnum = useMemo(() => buildWarehouseWorkflowStatusValueEnum(t), [t]);
   const stocktakingTypeValueEnum = useMemo(() => buildStocktakingTypeValueEnum(t), [t]);
+  const stocktakingLifecycleFilterValueEnum = useMemo(
+    () => ({
+      draft: { text: t('app.kuaizhizao.warehouseCommon.statusDraft') },
+      in_progress: { text: t('app.kuaizhizao.stocktaking.statusInProgress') },
+      completed: { text: t('app.kuaizhizao.warehouseCommon.statusCompleted') },
+      cancelled: { text: t('app.kuaizhizao.warehouseCommon.statusCancelled') },
+    }),
+    [t],
+  );
 
   const columns: ProColumns<Stocktaking>[] = useMemo(() => alignProColumns<Stocktaking>([
     {
@@ -811,26 +825,30 @@ const StocktakingPage: React.FC = () => {
     },
     ...buildDocumentAuditColumns<Record<string, unknown>>(t),
     ...stocktakingCustomFieldColumns,
-    {
-      title: t('app.kuaizhizao.warehouseCommon.colLifecycle'),
-      dataIndex: 'lifecycle_stage',
-      fixed: 'right',
-      hideInSearch: true,
-      render: (_, record) => {
-        const lifecycle = getStocktakingLifecycle(record as Record<string, unknown>, t);
-        return (
-          <UniLifecycle
-            percent={lifecycle.percent}
-            stageName={lifecycle.stageName}
-            status={lifecycle.status}
-            subStages={lifecycle.subStages}
-            showLabel
-            size="small"
-            showCircleTooltip={false}
-          />
-        );
+    withColumnHeaderFilters(
+      {
+        title: t('app.kuaizhizao.warehouseCommon.colLifecycle'),
+        dataIndex: 'lifecycle_stage',
+        fixed: 'right',
+        hideInSearch: true,
+        render: (_, record) => {
+          const lifecycle = getStocktakingLifecycle(record as Record<string, unknown>, t);
+          return (
+            <UniLifecycle
+              percent={lifecycle.percent}
+              stageName={lifecycle.stageName}
+              status={lifecycle.status}
+              subStages={lifecycle.subStages}
+              showLabel
+              size="small"
+              showCircleTooltip={false}
+            />
+          );
+        },
       },
-    },
+      stocktakingLifecycleFilterValueEnum,
+      { filterMultiple: true },
+    ),
     {
       title: t('common.actions'),
       key: 'option',
@@ -878,7 +896,7 @@ const StocktakingPage: React.FC = () => {
         </Space>
       ),
     },
-  ], WAREHOUSE_DOC_LIST_FIELD_RANK), [t, canUpdate, canCreate, canStartStocktaking, canRevoke, workflowStatusValueEnum, stocktakingTypeValueEnum, stocktakingCustomFieldColumns]);
+  ], WAREHOUSE_DOC_LIST_FIELD_RANK), [t, canUpdate, canCreate, canStartStocktaking, canRevoke, workflowStatusValueEnum, stocktakingTypeValueEnum, stocktakingLifecycleFilterValueEnum, stocktakingCustomFieldColumns]);
 
   const detailColumns = useMemo(() => alignDescriptionColumns([
     {
@@ -1341,13 +1359,19 @@ const StocktakingPage: React.FC = () => {
         showCreateButton={canCreate}
         createButtonText={createButtonLabel}
         onCreate={canCreate ? handleCreate : undefined}
-        request={async (params, sort, _filter, searchFormValues, meta?: UniTableRequestMeta) => {
+        request={async (params, sort, filter, searchFormValues, meta?: UniTableRequestMeta) => {
           try {
-            const listParams = resolveStocktakingListParams(searchFormValues, sort);
+            const headerStatuses = pickProTableFilterValues(filter, 'lifecycle_stage');
+            const mergedSearch = {
+              ...(searchFormValues ?? {}),
+              ...(headerStatuses.length === 1 ? { status: headerStatuses[0] } : {}),
+            };
+            const listParams = resolveStocktakingListParams(mergedSearch, sort);
             const result = await stocktakingApi.list({
               skip: (params.current! - 1) * params.pageSize!,
               limit: params.pageSize,
               ...listParams,
+              ...encodeSingleOrInQuery('status', headerStatuses),
             });
             const { data: raw, total } = normalizeWarehouseListResponse(result);
             const data = meta?.purpose === 'prefetch'

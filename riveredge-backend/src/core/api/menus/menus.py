@@ -157,6 +157,17 @@ async def get_navigation_menu_tree(
     )
 
 
+@router.get("/function-navigation")
+async def get_function_navigation(
+    current_user: User = Depends(get_current_user),
+    tenant_id: int = Depends(get_current_tenant),
+):
+    """仪表板功能导航目录：四应用菜单与当前账号可访问标记，不含业务单据。"""
+    from core.services.system.function_navigation_service import FunctionNavigationService
+
+    return await FunctionNavigationService.build_catalog(tenant_id, current_user)
+
+
 @router.get("/custom-layout", response_model=CustomMenuLayoutResponse)
 async def get_custom_menu_layout(
     current_user: User = Depends(get_current_user),

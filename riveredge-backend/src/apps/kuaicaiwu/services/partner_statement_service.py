@@ -1237,7 +1237,7 @@ class PartnerStatementService(AppBaseService[PartnerStatement]):
         prior_map, closed_keys = await self._load_prior_stated_amounts(
             tenant_id, partner_id, partner_type
         )
-        expanded = await PartnerStatementLineService().expand_preview_lines_to_material_lines(
+        expanded = await PartnerStatementLineService().expand_preview_lines_from_source_documents(
             tenant_id, raw_lines, self, amount_basis
         )
         open_lines = _enrich_material_lines_with_prior(expanded, prior_map, closed_keys)
@@ -1574,7 +1574,7 @@ class PartnerStatementService(AppBaseService[PartnerStatement]):
         if workflow_material is not None:
             material_lines = workflow_material
         else:
-            material_lines = await line_svc.expand_preview_lines_to_material_lines(
+            material_lines = await line_svc.expand_preview_lines_from_source_documents(
                 tenant_id, workflow_lines, self, basis
             )
             prior_for_lines, closed_keys = await self._load_prior_stated_amounts(
@@ -1641,6 +1641,7 @@ class PartnerStatementService(AppBaseService[PartnerStatement]):
         skip: int = 0,
         limit: int = 20,
         partner_type: Optional[str] = None,
+        partner_types: Optional[List[str]] = None,
         partner_id: Optional[int] = None,
         statement_period: Optional[str] = None,
         status: Optional[str] = None,
@@ -1659,6 +1660,8 @@ class PartnerStatementService(AppBaseService[PartnerStatement]):
         query = PartnerStatement.filter(tenant_id=tenant_id, deleted_at__isnull=True)
         if partner_type:
             query = query.filter(partner_type=partner_type)
+        elif partner_types:
+            query = query.filter(partner_type__in=list(partner_types))
         if partner_id:
             query = query.filter(partner_id=partner_id)
         if status:
@@ -2981,7 +2984,7 @@ class PartnerStatementService(AppBaseService[PartnerStatement]):
         )
 
         line_svc = PartnerStatementLineService()
-        material_lines = await line_svc.expand_preview_lines_to_material_lines(
+        material_lines = await line_svc.expand_preview_lines_from_source_documents(
             tenant_id, lines, self, basis
         )
         material_lines = _enrich_material_lines_with_prior(
@@ -3149,6 +3152,201 @@ class PartnerStatementService(AppBaseService[PartnerStatement]):
             "outsource_material_receipt/委外收货 或 sales_delivery/销售出库"
         )
 
+    @staticmethod
+    def _stored_number(value: Any) -> Optional[float]:
+        if value is None:
+            return None
+        return float(value)
+
+    async def load_source_document_lines_for_expand(
+        self, tenant_id: int, doc_type: str, doc_id: int
+    ) -> Dict[str, Any]:
+        """生成或刷新对账单时读取来源单据已保存的物料行、单价和订单号，写入对账行快照。"""
+        raw = str(doc_type or "").strip()
+        if raw in self._PURCHASE_RECEIPT_DOC_TYPES:
+            return await self._load_purchase_receipt_source_lines(tenant_id, doc_id)
+        if raw in self._SALES_DELIVERY_DOC_TYPES:
+            return await self._load_sales_delivery_source_lines(tenant_id, doc_id)
+        if raw in {"outsource_order_receipt", "工序委外收货"}:
+            return await self._load_outsource_order_receipt_source_lines(tenant_id, doc_id)
+        if raw in self._OUTSOURCE_RECEIPT_DOC_TYPES:
+            return await self._load_outsource_material_receipt_source_lines(tenant_id, doc_id)
+        raise ValidationError(
+            "doc_type 仅支持 purchase_receipt/采购入库、"
+            "outsource_material_receipt/委外收货 或 sales_delivery/销售出库"
+        )
+
+    async def _load_purchase_receipt_source_lines(
+        self, tenant_id: int, receipt_id: int
+    ) -> Dict[str, Any]:
+        from apps.kuaizhizao.models.purchase_receipt import PurchaseReceipt
+        from apps.kuaizhizao.models.purchase_receipt_item import PurchaseReceiptItem
+
+        receipt = await PurchaseReceipt.get_or_none(
+            tenant_id=tenant_id, id=receipt_id, deleted_at__isnull=True
+        )
+        if not receipt:
+            raise NotFoundError(f"采购入库单不存在: {receipt_id}")
+        items = await PurchaseReceiptItem.filter(
+            tenant_id=tenant_id, receipt_id=receipt_id, deleted_at__isnull=True
+        ).order_by("id").all()
+        order_code = receipt.purchase_order_code
+        detail_items: List[Dict[str, Any]] = []
+        for item in items:
+            detail_items.append({
+                "id": item.id,
+                "source_line_id": item.id,
+                "material_id": item.material_id,
+                "material_code": item.material_code,
+                "material_name": item.material_name,
+                "material_spec": item.material_spec,
+                "unit": item.material_unit,
+                "quantity": self._stored_number(item.receipt_quantity),
+                "unit_price": self._stored_number(item.unit_price),
+                "display_unit_price": self._stored_number(item.display_unit_price),
+                "amount": self._stored_number(item.total_amount),
+                "amount_excluding_tax": self._stored_number(item.total_amount),
+                "tax_amount": self._stored_number(item.tax_amount),
+                "amount_including_tax": self._stored_number(item.net_amount),
+                "purchase_order_code": order_code,
+                "order_code": order_code,
+            })
+        return {
+            "doc_type": "purchase_receipt",
+            "doc_id": receipt.id,
+            "doc_code": receipt.receipt_code,
+            "partner_name": receipt.supplier_name,
+            "purchase_order_code": order_code,
+            "order_code": order_code,
+            "items": detail_items,
+        }
+
+    async def _load_sales_delivery_source_lines(
+        self, tenant_id: int, delivery_id: int
+    ) -> Dict[str, Any]:
+        from apps.kuaizhizao.models.sales_delivery import SalesDelivery
+        from apps.kuaizhizao.models.sales_delivery_item import SalesDeliveryItem
+
+        delivery = await SalesDelivery.get_or_none(
+            tenant_id=tenant_id, id=delivery_id, deleted_at__isnull=True
+        )
+        if not delivery:
+            raise NotFoundError(f"销售出库单不存在: {delivery_id}")
+        items = await SalesDeliveryItem.filter(
+            tenant_id=tenant_id, delivery_id=delivery_id, deleted_at__isnull=True
+        ).order_by("id").all()
+        header_order = delivery.customer_order_no
+        detail_items: List[Dict[str, Any]] = []
+        for item in items:
+            line_order = item.customer_order_no or header_order
+            detail_items.append({
+                "id": item.id,
+                "source_line_id": item.id,
+                "material_id": item.material_id,
+                "material_code": item.material_code,
+                "material_name": item.material_name,
+                "material_spec": item.material_spec,
+                "unit": item.material_unit,
+                "quantity": self._stored_number(item.delivery_quantity),
+                "unit_price": self._stored_number(item.unit_price),
+                "amount": self._stored_number(item.total_amount),
+                "amount_excluding_tax": self._stored_number(item.total_amount),
+                "customer_order_no": line_order,
+                "order_code": line_order,
+            })
+        return {
+            "doc_type": "sales_delivery",
+            "doc_id": delivery.id,
+            "doc_code": delivery.delivery_code,
+            "partner_name": delivery.customer_name,
+            "customer_order_no": header_order,
+            "order_code": header_order,
+            "items": detail_items,
+        }
+
+    async def _load_outsource_material_receipt_source_lines(
+        self, tenant_id: int, receipt_id: int
+    ) -> Dict[str, Any]:
+        from apps.kuaizhizao.models.outsource_work_order import (
+            OutsourceMaterialReceipt,
+            OutsourceWorkOrder,
+        )
+
+        receipt = await OutsourceMaterialReceipt.get_or_none(
+            tenant_id=tenant_id, id=receipt_id, deleted_at__isnull=True
+        )
+        if not receipt:
+            raise NotFoundError(f"委外收货单不存在: {receipt_id}")
+        work_order = await OutsourceWorkOrder.get_or_none(
+            tenant_id=tenant_id,
+            id=receipt.outsource_work_order_id,
+            deleted_at__isnull=True,
+        )
+        order_code = receipt.outsource_work_order_code
+        material_code = work_order.product_code if work_order else None
+        material_name = work_order.product_name if work_order else None
+        material_spec = getattr(work_order, "product_spec", None) if work_order else None
+        return {
+            "doc_type": "outsource_material_receipt",
+            "doc_id": receipt.id,
+            "doc_code": receipt.code,
+            "partner_name": work_order.supplier_name if work_order else None,
+            "purchase_order_code": order_code,
+            "order_code": order_code,
+            "items": [{
+                "id": receipt.id,
+                "source_line_id": receipt.id,
+                "material_code": material_code,
+                "material_name": material_name,
+                "material_spec": material_spec,
+                "unit": receipt.unit,
+                "quantity": self._stored_number(receipt.quantity),
+                "unit_price": self._stored_number(receipt.unit_price),
+                "amount": self._stored_number(receipt.total_amount),
+                "purchase_order_code": order_code,
+                "order_code": order_code,
+            }],
+        }
+
+    async def _load_outsource_order_receipt_source_lines(
+        self, tenant_id: int, receipt_id: int
+    ) -> Dict[str, Any]:
+        from apps.kuaizhizao.models.outsource_order import OutsourceOrder
+        from apps.kuaizhizao.models.outsource_order_receipt import OutsourceOrderReceipt
+
+        receipt = await OutsourceOrderReceipt.get_or_none(
+            tenant_id=tenant_id, id=receipt_id, deleted_at__isnull=True
+        )
+        if not receipt:
+            raise NotFoundError(f"工序委外收货不存在: {receipt_id}")
+        order = await OutsourceOrder.get_or_none(
+            tenant_id=tenant_id,
+            id=receipt.outsource_order_id,
+            deleted_at__isnull=True,
+        )
+        order_code = receipt.outsource_order_code
+        return {
+            "doc_type": "outsource_order_receipt",
+            "doc_id": receipt.id,
+            "doc_code": order_code,
+            "partner_name": order.supplier_name if order else None,
+            "purchase_order_code": order_code,
+            "order_code": order_code,
+            "items": [{
+                "id": receipt.id,
+                "source_line_id": receipt.id,
+                "material_code": order.product_code if order else None,
+                "material_name": None,
+                "material_spec": None,
+                "unit": None,
+                "quantity": self._stored_number(receipt.qualified_quantity),
+                "unit_price": self._stored_number(order.unit_price) if order else None,
+                "amount": None,
+                "purchase_order_code": order_code,
+                "order_code": order_code,
+            }],
+        }
+
     async def get_statement_line_detail(
         self, tenant_id: int, doc_type: str, doc_id: int
     ) -> Dict[str, Any]:
@@ -3313,6 +3511,30 @@ class PartnerStatementService(AppBaseService[PartnerStatement]):
             return f"  └ {doc_type}"
         return doc_type
 
+    @staticmethod
+    def _export_order_code(ln: Dict[str, Any], partner_type: str) -> str:
+        if partner_type == "Customer":
+            value = ln.get("customer_order_no") or ln.get("order_code")
+        else:
+            value = ln.get("purchase_order_code") or ln.get("order_code")
+        return "" if value is None else str(value)
+
+    @staticmethod
+    def _export_unit_price(ln: Dict[str, Any]):
+        if ln.get("display_unit_price") is not None:
+            return float(ln["display_unit_price"])
+        if ln.get("unit_price") is None:
+            return "—"
+        return float(ln["unit_price"])
+
+    @staticmethod
+    def _export_line_total(ln: Dict[str, Any]):
+        if ln.get("doc_amount") is not None:
+            return float(_q_money(ln["doc_amount"]))
+        if ln.get("statement_amount") is not None:
+            return float(_q_money(ln["statement_amount"]))
+        return "—"
+
     async def export_excel(self, obj: PartnerStatement) -> BytesIO:
         ctx = await self._statement_export_context(obj)
         wb = Workbook()
@@ -3324,7 +3546,7 @@ class PartnerStatementService(AppBaseService[PartnerStatement]):
 
         ws["A1"] = f"{ctx['company_name']} — 往来对账单"
         ws["A1"].font = title_font
-        ws.merge_cells("A1:L1")
+        ws.merge_cells("A1:H1")
         ws["A2"] = f"对账单号：{ctx['statement_code']}"
         ws["A3"] = f"往来单位：{ctx['partner_name']}"
         ws["A4"] = f"对账期间：{ctx['start_date']} 至 {ctx['end_date']}"
@@ -3352,10 +3574,9 @@ class PartnerStatementService(AppBaseService[PartnerStatement]):
         ws.cell(row, 7, summary["closing_balance"])
 
         row += 2
+        order_header = "客户订单号" if ctx.get("partner_type") == "Customer" else "采购订单号"
         headers = [
-            "日期", "单据类型", "单号", "摘要", "开票日期",
-            "不含税金额", "税额", "价税合计", "单据金额",
-            "借方", "贷方", ctx["balance_label"],
+            "日期", "单据类型", "单号", order_header, "物料号码", "数量", "单价", "总价",
         ]
         for col, h in enumerate(headers, 1):
             c = ws.cell(row, col, h)
@@ -3366,15 +3587,11 @@ class PartnerStatementService(AppBaseService[PartnerStatement]):
             ws.cell(row, 1, ln.get("date", "")).font = body_font
             ws.cell(row, 2, self._export_doc_type_label(ln)).font = body_font
             ws.cell(row, 3, ln.get("doc_code", "")).font = body_font
-            ws.cell(row, 4, ln.get("summary", "")).font = body_font
-            ws.cell(row, 5, ln.get("invoice_date") or "—").font = body_font
-            ws.cell(row, 6, self._export_stored_amount(ln, "amount_excluding_tax")).font = body_font
-            ws.cell(row, 7, self._export_stored_amount(ln, "tax_amount")).font = body_font
-            ws.cell(row, 8, self._export_stored_amount(ln, "amount_including_tax")).font = body_font
-            ws.cell(row, 9, ln.get("doc_amount") if ln.get("doc_amount") is not None else "—").font = body_font
-            ws.cell(row, 10, ln.get("debit", 0)).font = body_font
-            ws.cell(row, 11, ln.get("credit", 0)).font = body_font
-            ws.cell(row, 12, ln.get("balance", 0)).font = body_font
+            ws.cell(row, 4, self._export_order_code(ln, str(ctx.get("partner_type") or ""))).font = body_font
+            ws.cell(row, 5, ln.get("material_code") or "").font = body_font
+            ws.cell(row, 6, "—" if ln.get("quantity") is None else ln.get("quantity")).font = body_font
+            ws.cell(row, 7, self._export_unit_price(ln)).font = body_font
+            ws.cell(row, 8, self._export_line_total(ln)).font = body_font
             row += 1
 
         row += 1
@@ -3397,28 +3614,25 @@ class PartnerStatementService(AppBaseService[PartnerStatement]):
         elif ctx.get("amount_basis") == AMOUNT_BASIS_TAX_EXCLUSIVE:
             basis_label = "<p>金额口径：不含税</p>"
 
-        def _html_amount(ln: Dict[str, Any], key: str) -> str:
-            if ln.get(key) is None:
+        def _html_number(value: Any) -> str:
+            if value is None or value == "—":
                 return "—"
-            return f"{float(_q_money(ln[key])):,.2f}"
+            return f"{float(value):,.2f}"
 
+        order_header = "客户订单号" if ctx.get("partner_type") == "Customer" else "采购订单号"
         rows_html = ""
         for ln in ctx["lines"]:
-            doc_amount = "—" if ln.get("doc_amount") is None else f"{float(_q_money(ln.get('doc_amount'))):,.2f}"
+            qty = "—" if ln.get("quantity") is None else ln.get("quantity")
             rows_html += f"""
             <tr>
               <td>{ln.get('date', '')}</td>
               <td>{self._export_doc_type_label(ln)}</td>
               <td>{ln.get('doc_code', '')}</td>
-              <td>{ln.get('summary', '')}</td>
-              <td>{ln.get('invoice_date') or '—'}</td>
-              <td class="num">{_html_amount(ln, 'amount_excluding_tax')}</td>
-              <td class="num">{_html_amount(ln, 'tax_amount')}</td>
-              <td class="num">{_html_amount(ln, 'amount_including_tax')}</td>
-              <td class="num">{doc_amount}</td>
-              <td class="num">{ln.get('debit', 0):,.2f}</td>
-              <td class="num">{ln.get('credit', 0):,.2f}</td>
-              <td class="num">{ln.get('balance', 0):,.2f}</td>
+              <td>{self._export_order_code(ln, str(ctx.get('partner_type') or ''))}</td>
+              <td>{ln.get('material_code') or ''}</td>
+              <td class="num">{qty}</td>
+              <td class="num">{_html_number(self._export_unit_price(ln))}</td>
+              <td class="num">{_html_number(self._export_line_total(ln))}</td>
             </tr>"""
 
         return f"""<!DOCTYPE html>
@@ -3452,9 +3666,8 @@ class PartnerStatementService(AppBaseService[PartnerStatement]):
 </div>
 <table>
   <thead><tr>
-    <th>日期</th><th>单据类型</th><th>单号</th><th>摘要</th><th>开票日期</th>
-    <th>不含税金额</th><th>税额</th><th>价税合计</th><th>单据金额</th>
-    <th>借方</th><th>贷方</th><th>{ctx['balance_label']}</th>
+    <th>日期</th><th>单据类型</th><th>单号</th><th>{order_header}</th>
+    <th>物料号码</th><th>数量</th><th>单价</th><th>总价</th>
   </tr></thead>
   <tbody>{rows_html}</tbody>
 </table>

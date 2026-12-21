@@ -156,6 +156,8 @@ export interface DemandListParams {
   limit?: number;
   demand_type?: 'sales_forecast' | 'sales_order' | 'demand_plan';
   status?: string;
+  status_in?: string;
+  lifecycle_stage_in?: string;
   pushed_to_computation?: boolean;
   business_mode?: 'MTS' | 'MTO' | 'ATO';
   review_status?: string;

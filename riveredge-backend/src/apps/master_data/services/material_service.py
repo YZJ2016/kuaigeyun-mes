@@ -489,6 +489,38 @@ def _material_defaults_as_dict(raw: Any) -> Optional[Dict[str, Any]]:
     return None
 
 
+async def _apply_material_texture_on_write(tenant_id: int, material_data: Dict[str, Any]) -> None:
+    """材质档案引用写入规则（spec 453）。
+
+    - 传 texture_ref_id：校验同租户启用档案，texture 快照改写为档案显示名；
+    - 显式传 null 且未同时给 texture 文本：清除引用与快照；
+    - 未传 texture_ref_id（或传 null 但同时给了 texture 文本）：保留历史自由文本行为，
+      不自动建档、不自动合并，存量文本不静默丢失。
+    """
+    if "texture_ref_id" not in material_data:
+        return
+    ref = material_data.get("texture_ref_id")
+    if ref not in (None, ""):
+        from apps.master_data.services.material_texture_service import MaterialTextureService
+
+        try:
+            ref_id = int(ref)
+        except (TypeError, ValueError):
+            raise ValidationError("材质档案选择无效")
+        row = await MaterialTextureService.get_active_by_id(tenant_id, ref_id)
+        material_data["texture_ref_id"] = row.id
+        material_data["texture"] = row.name
+        return
+
+    material_data["texture_ref_id"] = None
+    legacy_text = material_data.get("texture")
+    if legacy_text is not None and str(legacy_text).strip():
+        # 自由文本写入（导入/旧客户端）：保留文本，不建立引用
+        material_data["texture"] = str(legacy_text).strip()
+    else:
+        material_data["texture"] = None
+
+
 def _normalize_material_logistics_fields(material_data: Dict[str, Any], *, for_create: bool = False) -> None:
     """规范化物流/贸易扩展字段（条码、保质期、重量体积等）。"""
     for key in ("barcode", "country_of_origin", "customs_code"):
@@ -951,6 +983,7 @@ def _material_to_response_data(material) -> Dict[str, Any]:
         "brand": getattr(material, "brand", None),
         "model": getattr(material, "model", None),
         "texture": getattr(material, "texture", None),
+        "texture_ref_id": getattr(material, "texture_ref_id", None),
         "inventory_category": getattr(material, "inventory_category", None),
         "images": getattr(material, "images", None),
         "weight": getattr(material, "weight", None),
@@ -1618,6 +1651,7 @@ class MaterialService:
         material_data["main_code"] = main_code_val.strip() if isinstance(main_code_val, str) else main_code_val
 
         _normalize_material_logistics_fields(material_data, for_create=True)
+        await _apply_material_texture_on_write(tenant_id, material_data)
         _apply_canonical_material_source_type(material_data)
         _normalize_material_source_config_types(material_data)
         if "units" in material_data:
@@ -2435,6 +2469,7 @@ class MaterialService:
             brand=master_material.brand,
             model=master_material.model,
             texture=master_material.texture,
+            texture_ref_id=master_material.texture_ref_id,
             is_active=master_material.is_active,
             defaults=master_material.defaults,
             source_type=master_material.source_type,
@@ -2533,6 +2568,7 @@ class MaterialService:
                     brand=master_material.brand,
                     model=master_material.model,
                     texture=master_material.texture,
+                    texture_ref_id=master_material.texture_ref_id,
                     is_active=master_material.is_active,
                     defaults=master_material.defaults,
                     source_type=master_material.source_type,
@@ -3228,6 +3264,7 @@ class MaterialService:
             update_data["variant_attributes"] = None
 
         _normalize_material_logistics_fields(update_data, for_create=False)
+        await _apply_material_texture_on_write(tenant_id, update_data)
         _apply_canonical_material_source_type(update_data)
         _normalize_material_source_config_types(
             update_data,

@@ -216,6 +216,9 @@ async def list_purchase_orders(
         None,
         description="履约页签：已确认、执行中、账款发票、已完成。草稿和审核页签仍用 status",
     ),
+    lifecycle_stage_in: Optional[str] = Query(
+        None, description="逗号分隔生命周期阶段，与 lifecycle_stage 二选一"
+    ),
     current_user: CurrentUser = Depends(get_current_user),
     tenant_id: int = Depends(get_current_tenant)
 ):
@@ -255,6 +258,7 @@ async def list_purchase_orders(
         column_filters=column_filters,
         pending_my_review=pending_my_review,
         lifecycle_stage=lifecycle_stage,
+        lifecycle_stage_in=lifecycle_stage_in,
     )
 
     result = await PurchaseService().list_purchase_orders(tenant_id, params, current_user=current_user)

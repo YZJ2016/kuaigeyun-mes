@@ -8,6 +8,7 @@ from typing import List, Optional
 from pydantic import Field
 
 from core.schemas.base import BaseSchema
+from apps.kuaizhizao.schemas.document_lifecycle import DocumentLifecycleIntentMixin
 from apps.kuaizhizao.schemas.document_line_dual_quantity import (
     DocumentLineDualQuantitySchemaMixin,
 )
@@ -66,7 +67,7 @@ class ProductionInboundNoticeBase(BaseSchema):
     attachments: Optional[List[dict]] = None
 
 
-class ProductionInboundNoticeCreate(ProductionInboundNoticeBase):
+class ProductionInboundNoticeCreate(DocumentLifecycleIntentMixin, ProductionInboundNoticeBase):
     items: Optional[List[ProductionInboundNoticeItemCreate]] = None
 
 

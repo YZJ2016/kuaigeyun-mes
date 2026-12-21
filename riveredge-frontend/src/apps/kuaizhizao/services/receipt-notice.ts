@@ -119,6 +119,7 @@ export interface ReceiptNoticeListParams {
   skip?: number;
   limit?: number;
   status?: string;
+  status_in?: string;
   purchase_order_id?: number;
   supplier_id?: number;
   warehouse_id?: number;

@@ -32,6 +32,7 @@ import {
   getChineseInvoiceTypeOptions,
   buildReviewStatusEnum,
 } from '../../../utils/financeSharedOptions';
+import { formatCurrency, getCurrencySelectOptions } from '../../../utils/financeUiLabels';
 import { canDeleteSalesInvoice } from '../../../utils/salesInvoiceUi';
 import { useResourcePermissions } from '../../../../../hooks/useResourcePermissions';
 import { useDetailDrawerFeatures } from '../../../../../hooks/useDetailDrawerFeatures';
@@ -89,6 +90,7 @@ interface SalesInvoiceDetail {
   invoice_number: string;
   invoice_date: string;
   invoice_type: string;
+  currency?: string | null;
   tax_rate: number;
   invoice_amount: number;
   tax_amount: number;
@@ -189,6 +191,7 @@ const SalesInvoiceDetailPage: React.FC = () => {
         invoice_number: res.invoice_number || '',
         invoice_date: res.invoice_date ? dayjs(res.invoice_date) : undefined,
         invoice_type: typeOpt ? typeOpt.value : res.invoice_type,
+        currency: res.currency || 'CNY',
         tax_rate: res.tax_rate,
         invoice_amount: res.invoice_amount,
         tax_amount: res.tax_amount,
@@ -218,6 +221,7 @@ const SalesInvoiceDetailPage: React.FC = () => {
           invoice_number: String(v.invoice_number ?? '').trim(),
           invoice_date: v.invoice_date?.format ? v.invoice_date.format('YYYY-MM-DD') : v.invoice_date,
           invoice_type: v.invoice_type,
+          currency: String(v.currency || data.currency || 'CNY'),
           tax_rate: Number(v.tax_rate),
           invoice_amount: Number(v.invoice_amount),
           notes: v.notes,
@@ -587,6 +591,12 @@ const SalesInvoiceDetailPage: React.FC = () => {
               }}
             />
             <ProFormSelect
+              name="currency"
+              label={t('app.kuaizhizao.warehouseInbound.field.currency')}
+              options={getCurrencySelectOptions(t)}
+              rules={[{ required: true, message: t('app.kuaicaiwu.gl.exchangeRate.currencyRequired') }]}
+            />
+            <ProFormSelect
               name="tax_rate"
               label={t(`${P}.col.taxRate`)}
               options={TAX_RATE_OPTIONS}
@@ -614,6 +624,7 @@ const SalesInvoiceDetailPage: React.FC = () => {
               </ProDescriptions.Item>
             )}
             <ProDescriptions.Item label={t(`${P}.col.invoiceType`)}>{formatChineseInvoiceType(data.invoice_type, t)}</ProDescriptions.Item>
+            <ProDescriptions.Item label={t('app.kuaizhizao.warehouseInbound.field.currency')}>{formatCurrency(data.currency, t)}</ProDescriptions.Item>
             <ProDescriptions.Item label={t(`${P}.col.taxRate`)}>{data.tax_rate}%</ProDescriptions.Item>
             <ProDescriptions.Item label={t(`${P}.col.exclTax`)}>
               {renderDocumentAmountDisplay(data.invoice_amount, KUAICAIWU_SALES_INVOICE_FIELD_RESOURCE, 'invoice_amount')}

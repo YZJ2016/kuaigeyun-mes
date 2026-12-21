@@ -142,6 +142,7 @@ import { withSingleNewShortcutHint } from '../../../../../utils/globalNewShortcu
 import { useKuaizhizaoPrintModal } from '../../../hooks/useKuaizhizaoPrintModal';
 import { formatBusinessDateOnly, formatDateTime, formatQuantity, todaySiteDateString } from '../../../../../utils/format';
 import { fetchAllListItems } from '../../../../../utils/fetchAllListPages';
+import { capDocumentBatchPrintRows } from '../../../utils/documentBatchPrint';
 import {
   enrichStandaloneDocsWithDetail,
   exportWarehouseDocLinesXlsx,
@@ -166,6 +167,11 @@ import {
   normalizeWarehouseListResponse,
   resolveWarehouseDocListParams,
 } from '../../../utils/warehouseListCore';
+import {
+  encodeSingleOrInQuery,
+  pickProTableFilterValues,
+  withColumnHeaderFilters,
+} from '../../../../../utils/proTableColumnFilters';
 import { buildDocumentListHelpViewConfig, DOCUMENT_LIST_HELP_KEYS } from '../../../../../components/page-help-wiki';
 import { loadAvailableQtyByMaterialId } from '../outbound/outboundConfirmInventoryOptions';
 import {
@@ -179,9 +185,12 @@ import {
   displayItemsToUsers,
   formatUserDisplayLabel,
   normalizeUserDisplayName,
-  personDepartmentFromUser,
 } from '../../../../../utils/userDisplay';
-import { useApplyPickDepartmentFromPerson } from '../outbound/outboundEntryShared';
+import {
+  pickDepartmentFormValuesFromMemberships,
+  useApplyPickDepartmentFromPerson,
+} from '../outbound/outboundEntryShared';
+import { filterPurchaseDepartmentOptionsByMembershipUuids } from '../../purchase-management/shared/PurchaseDepartmentFormField';
 import {
   getDepartmentTree,
   type DepartmentTreeItem,
@@ -190,7 +199,7 @@ import { CustomerSelectDropdown } from '../../../../master-data/components/Custo
 import type { Customer } from '../../../../master-data/types/supply-chain';
 
 const OTHER_OUTBOUND_HOST_RESOURCE = 'kuaizhizao:other-outbound';
-const OTHER_OUTBOUND_LIST_PERSISTENCE_ID = 'apps.kuaizhizao.pages.warehouse-management.other-outbound-width-v7';
+const OTHER_OUTBOUND_LIST_PERSISTENCE_ID = 'apps.kuaizhizao.pages.warehouse-management.other-outbound-width-v8';
 
 /** 明细物料+仓库指纹：触发按行仓库存重拉 */
 function otherOutboundStockFingerprint(items: unknown): string {
@@ -424,14 +433,17 @@ type OtherOutboundDepartmentOption = {
   label: string;
   code?: string;
   name?: string;
+  uuid?: string;
 };
 
 function OtherOutboundPickDepartmentSelect({
   value,
   onChange,
+  membershipUuids,
 }: {
   value?: number;
   onChange?: (value: number | undefined) => void;
+  membershipUuids?: readonly string[] | null;
 }) {
   const { t } = useTranslation();
   const { message } = App.useApp();
@@ -462,6 +474,7 @@ function OtherOutboundPickDepartmentSelect({
               || (item.code ? `${item.code} - ${item.name ?? ''}` : String(item.name ?? item.id)),
             code: item.code ?? undefined,
             name: item.name ?? undefined,
+            uuid: item.uuid ?? undefined,
           })),
       );
     } catch (error) {
@@ -472,15 +485,23 @@ function OtherOutboundPickDepartmentSelect({
     }
   }, [message, t]);
 
+  const scopedOptions = useMemo(() => {
+    if (membershipUuids == null) return options;
+    return filterPurchaseDepartmentOptionsByMembershipUuids(
+      membershipUuids,
+      options,
+    ) as OtherOutboundDepartmentOption[];
+  }, [membershipUuids, options]);
+
   const mergedOptions = useMemo(() => {
     const id = Number(value);
-    if (!Number.isFinite(id) || id <= 0) return options;
-    if (options.some((option) => option.value === id)) return options;
+    if (!Number.isFinite(id) || id <= 0) return scopedOptions;
+    if (scopedOptions.some((option) => option.value === id)) return scopedOptions;
     const name = String(selectedName ?? '').trim();
-    if (!name) return options;
+    if (!name) return scopedOptions;
     const code = String(selectedCode ?? '').trim();
-    return [{ value: id, label: code ? `${code} - ${name}` : name, code, name }, ...options];
-  }, [options, selectedCode, selectedName, value]);
+    return [{ value: id, label: code ? `${code} - ${name}` : name, code, name }, ...scopedOptions];
+  }, [scopedOptions, selectedCode, selectedName, value]);
 
   return (
     <Select
@@ -528,6 +549,7 @@ function OtherOutboundUserPickField({
   required,
   operatorNumberField,
   departmentOptions,
+  onMembershipsChange,
 }: {
   name: string;
   nameField: string;
@@ -536,6 +558,9 @@ function OtherOutboundUserPickField({
   required?: boolean;
   operatorNumberField?: string;
   departmentOptions?: Array<{ value: number; label: string; code?: string; uuid?: string }>;
+  onMembershipsChange?: (
+    memberships: Array<{ uuid: string; name?: string; is_primary?: boolean }> | null,
+  ) => void;
 }) {
   const form = AntForm.useFormInstance();
   const applyPersonDepartment = useApplyPickDepartmentFromPerson(departmentOptions);
@@ -594,6 +619,17 @@ function OtherOutboundUserPickField({
     void loadPickerUsers('');
   }, [loadPickerUsers]);
 
+  useEffect(() => {
+    const uid =
+      pickedId != null && pickedId !== '' && Number.isFinite(Number(pickedId))
+        ? Number(pickedId)
+        : NaN;
+    if (!Number.isFinite(uid) || uid <= 0) return;
+    const picked = userList.find((user) => Number(user.id) === uid);
+    if (!picked) return;
+    onMembershipsChange?.(picked.membership_departments ?? null);
+  }, [onMembershipsChange, pickedId, userList]);
+
   const options = useMemo(() => {
     const base = userList.map((u) => ({
       value: Number(u.id),
@@ -645,7 +681,12 @@ function OtherOutboundUserPickField({
             }
             form.setFieldsValue(patch);
             if (picked) {
-              applyPersonDepartment(personDepartmentFromUser(picked));
+              const memberships = picked.membership_departments ?? null;
+              onMembershipsChange?.(memberships);
+              applyPersonDepartment(memberships);
+            } else {
+              onMembershipsChange?.(null);
+              applyPersonDepartment(null);
             }
           }}
         />
@@ -682,6 +723,7 @@ const OtherOutboundPage: React.FC = () => {
   const [formSubmitting, setFormSubmitting] = useState(false);
   const { message: messageApi } = App.useApp();
   const actionRef = useRef<ActionType>(null);
+  const lastListSearchRef = useRef<Record<string, unknown>>({});
 
   const invalidateMenuBadgeCounts = useInvalidateMenuBadgeCounts();
   const outboundPerms = useResourcePermissions('kuaizhizao:other-outbound');
@@ -736,6 +778,13 @@ const OtherOutboundPage: React.FC = () => {
   const [departmentOptions, setDepartmentOptions] = useState<
     Array<{ value: number; label: string; code?: string; uuid?: string }>
   >([]);
+  const [pickerMemberships, setPickerMemberships] = useState<
+    Array<{ uuid: string; name?: string; is_primary?: boolean }> | null
+  >(null);
+  const pickerMembershipUuids = useMemo(
+    () => (pickerMemberships == null ? null : pickerMemberships.map((item) => item.uuid)),
+    [pickerMemberships],
+  );
   useEffect(() => {
     if (!isFormPage) return;
     let cancelled = false;
@@ -774,7 +823,15 @@ const OtherOutboundPage: React.FC = () => {
       picker_name: name,
       ...(emp ? { picker_operator_number: emp } : {}),
     });
-  }, [currentUser, isCreatePage]);
+    const memberships = currentUser.membership_departments ?? null;
+    setPickerMemberships(memberships);
+    if (!departmentOptions.length) return;
+    const existingDept = formRef.current?.getFieldValue?.('pick_department_id');
+    if (existingDept != null && Number(existingDept) > 0) return;
+    formRef.current?.setFieldsValue(
+      pickDepartmentFormValuesFromMemberships(memberships, departmentOptions),
+    );
+  }, [currentUser, departmentOptions, isCreatePage]);
 
   const defaultOutboundItem = {
     material_id: undefined,
@@ -1169,6 +1226,20 @@ const OtherOutboundPage: React.FC = () => {
       render: (_, r) => formatBusinessDateOnly(r.pick_date) || '—',
     },
     {
+      title: t('app.kuaizhizao.otherOutbound.field.picker'),
+      dataIndex: 'picker_name',
+      width: 100,
+      minWidth: 100,
+      uniTableKeepWidth: true,
+      resizable: false,
+      ellipsis: true,
+      hideInSearch: true,
+      render: (_, r) => {
+        const name = String(r.picker_name ?? '').trim();
+        return name || '—';
+      },
+    },
+    {
       title: t('app.kuaizhizao.otherOutbound.field.pickDepartment'),
       dataIndex: 'pick_department_name',
       width: 140,
@@ -1209,26 +1280,30 @@ const OtherOutboundPage: React.FC = () => {
     },
     ...buildDocumentAuditColumns<Record<string, unknown>>(t),
     otherOutboundAuditColumn,
-    {
-      title: t('app.kuaizhizao.warehouseOutbound.col.lifecycle'),
-      dataIndex: 'lifecycle_stage',
-      fixed: 'right',
-      hideInSearch: true,
-      render: (_, record) => {
-        const lifecycle = getOtherOutboundLifecycle(record as Record<string, unknown>, t);
-        return (
-          <UniLifecycle
-            percent={lifecycle.percent}
-            stageName={lifecycle.stageName}
-            status={lifecycle.status}
-            subStages={lifecycle.subStages}
-            showLabel
-            size="small"
-            showCircleTooltip={false}
-          />
-        );
+    withColumnHeaderFilters(
+      {
+        title: t('app.kuaizhizao.warehouseOutbound.col.lifecycle'),
+        dataIndex: 'lifecycle_stage',
+        fixed: 'right',
+        hideInSearch: true,
+        render: (_, record) => {
+          const lifecycle = getOtherOutboundLifecycle(record as Record<string, unknown>, t);
+          return (
+            <UniLifecycle
+              percent={lifecycle.percent}
+              stageName={lifecycle.stageName}
+              status={lifecycle.status}
+              subStages={lifecycle.subStages}
+              showLabel
+              size="small"
+              showCircleTooltip={false}
+            />
+          );
+        },
       },
-    },
+      otherOutboundStatusValueEnum,
+      { filterMultiple: true },
+    ),
     ...otherOutboundCustomFieldColumns,
     {
       title: t('common.actions'),
@@ -1347,10 +1422,65 @@ const OtherOutboundPage: React.FC = () => {
       .map((row) => Number(row.id));
   }, [selectedOtherOutboundIdsForDocumentPush]);
 
-  const canToolbarPrint =
-    selectedRowKeys.length === 1 &&
-    !!selectedOtherOutboundForBatch[0] &&
-    isOtherOutboundPrintable(selectedOtherOutboundForBatch[0]);
+  const canToolbarPrint = true;
+
+  const handleToolbarPrint = async (keys: React.Key[]) => {
+    let candidates: OtherOutbound[] = [];
+    if (keys.length > 0) {
+      const fromPage = keys
+        .map((key) => listRowsRef.current.get(String(key)))
+        .filter((row): row is OtherOutbound => row != null);
+      if (fromPage.length === keys.length) {
+        candidates = fromPage;
+      } else {
+        const searchFormValues = lastListSearchRef.current;
+        const listParams = resolveWarehouseDocListParams(searchFormValues, undefined, {
+          docDateParamPrefix: 'delivery',
+        });
+        const pickDepartmentName = pickSearchString(searchFormValues, 'pick_department_name');
+        const allRows = await fetchAllListItems<OtherOutbound>((p) =>
+          warehouseApi.otherOutbound.list({
+            ...listParams,
+            ...p,
+            ...(pickDepartmentName ? { pick_department_name: pickDepartmentName } : {}),
+          }),
+        );
+        const keySet = new Set(keys.map((key) => String(key)));
+        candidates = allRows.filter((row) => row.id != null && keySet.has(String(row.id)));
+      }
+    } else {
+      const searchFormValues = lastListSearchRef.current;
+      const listParams = resolveWarehouseDocListParams(searchFormValues, undefined, {
+        docDateParamPrefix: 'delivery',
+      });
+      const pickDepartmentName = pickSearchString(searchFormValues, 'pick_department_name');
+      candidates = await fetchAllListItems<OtherOutbound>((p) =>
+        warehouseApi.otherOutbound.list({
+          ...listParams,
+          ...p,
+          ...(pickDepartmentName ? { pick_department_name: pickDepartmentName } : {}),
+        }),
+      );
+    }
+    const printable = candidates.filter((row) => isOtherOutboundPrintable(row));
+    if (printable.length < candidates.length) {
+      messageApi.warning(t('app.kuaizhizao.warehouseOutbound.msg.printNotSupported'));
+    }
+    const capped = capDocumentBatchPrintRows(printable);
+    if (!capped.rows.length) {
+      messageApi.warning(t('common.noData'));
+      return;
+    }
+    if (capped.truncated) {
+      messageApi.warning(t('app.kuaizhizao.documentBatchPrint.truncated', { max: 100 }));
+    }
+    const ids = capped.rows.map((row) => Number(row.id)).filter((id) => id > 0);
+    openPrint({
+      documentType: 'other_outbound',
+      documentId: ids[0],
+      documentIds: ids,
+    });
+  };
 
   const handleBatchDelete = async (keys: React.Key[]) => {
     await runDocumentBatchDelete({
@@ -1968,6 +2098,9 @@ const OtherOutboundPage: React.FC = () => {
           const allocs = lineBatchAllocationsFromRow(it, qty);
           const payload: Record<string, unknown> = {
             id: rid,
+            material_id: Number(it.material_id) || undefined,
+            warehouse_id: Number(it.warehouse_id) || undefined,
+            warehouse_name: String(it.warehouse_name ?? '').trim() || undefined,
             outbound_quantity: qty,
             unit_price: Number(it.unit_price) || 0,
             location_id:
@@ -2382,6 +2515,7 @@ const OtherOutboundPage: React.FC = () => {
               required
               operatorNumberField="picker_operator_number"
               departmentOptions={departmentOptions}
+              onMembershipsChange={setPickerMemberships}
             />
           </Col>
           <Col span={12}>
@@ -2399,7 +2533,7 @@ const OtherOutboundPage: React.FC = () => {
                 },
               ]}
             >
-              <OtherOutboundPickDepartmentSelect />
+              <OtherOutboundPickDepartmentSelect membershipUuids={pickerMembershipUuids} />
             </ProFormItem>
             <AntForm.Item name="pick_department_code" hidden>
               <Input />
@@ -2671,6 +2805,7 @@ const OtherOutboundPage: React.FC = () => {
                   t,
                   sheetName: t('app.kuaizhizao.otherOutbound.title'),
                   includeDocTypeColumn: false,
+                  includeRecipientColumns: true,
                   direction: 'standalone',
                 },
               );
@@ -2679,12 +2814,18 @@ const OtherOutboundPage: React.FC = () => {
               messageApi.error((error as { message?: string })?.message || t('common.exportFailed'));
             }
           }}
-          request={async (params, sort, _filter, searchFormValues, meta?: UniTableRequestMeta) => {
+          request={async (params, sort, filter, searchFormValues, meta?: UniTableRequestMeta) => {
             try {
-              const listParams = resolveWarehouseDocListParams(searchFormValues, sort, {
+              const headerStatuses = pickProTableFilterValues(filter, 'lifecycle_stage');
+              const mergedSearch = {
+                ...(searchFormValues ?? {}),
+                ...encodeSingleOrInQuery('status', headerStatuses),
+              };
+              lastListSearchRef.current = mergedSearch as Record<string, unknown>;
+              const listParams = resolveWarehouseDocListParams(mergedSearch, sort, {
                 docDateParamPrefix: 'delivery',
               });
-              const pickDepartmentName = pickSearchString(searchFormValues, 'pick_department_name');
+              const pickDepartmentName = pickSearchString(mergedSearch, 'pick_department_name');
               const response = await warehouseApi.otherOutbound.list({
                 skip: ((params.current || 1) - 1) * (params.pageSize || 20),
                 limit: params.pageSize || 20,
@@ -2702,11 +2843,11 @@ const OtherOutboundPage: React.FC = () => {
             }
           }}
           showPrintButton
+          printAllowBatchSelection
           printButtonDisabled={!canToolbarPrint}
           printButtonText={t('components.uniAction.print')}
-          onPrint={() => {
-            const row = selectedOtherOutboundForBatch[0];
-            if (row) handlePrint(row);
+          onPrint={(keys) => {
+            void handleToolbarPrint(keys);
           }}
         />
       </ListPageTemplate>

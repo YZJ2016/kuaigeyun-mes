@@ -38,6 +38,7 @@ import {
 } from './spotCheckPaths';
 import { rowActionKind } from '../../../../../components/uni-action';
 import { useResourcePermissions } from '../../../../../hooks/useResourcePermissions';
+import { useManualAuditRequired } from '../../../../../hooks/useAuditRequired';
 import { UniAuditBatchMenuButton, createUniAuditBatchHandlers } from '../../../../../components/uni-batch';
 import { useNewShortcut } from '../../../../../hooks/useNewShortcut';
 import { withSingleNewShortcutHint } from '../../../../../utils/globalNewShortcut';
@@ -179,6 +180,7 @@ const SpotChecksPage: React.FC = () => {
   const { t } = useTranslation();
   const { message: messageApi } = App.useApp();
   const perms = useResourcePermissions(RESOURCE);
+  const spotCheckAuditEnabled = useManualAuditRequired('equipment_spot_check', true);
   const canApprove = perms.canAction?.('approve') ?? false;
   const canReject = perms.canAction?.('reject') ?? false;
   const canUseSpotCheckAudit =
@@ -1014,7 +1016,9 @@ const SpotChecksPage: React.FC = () => {
         fixed: 'right',
         hideInSearch: true,
         render: (_, record) => {
-          const editable = ['待执行', '待审核', '已驳回'].includes(record.status || '');
+          const editable =
+            ['待执行', '待审核', '已驳回'].includes(record.status || '') ||
+            (!spotCheckAuditEnabled && record.status === '已审核');
           return (
             <>
               {perms.canRead ? (
@@ -1069,7 +1073,7 @@ const SpotChecksPage: React.FC = () => {
         },
       },
     ] as ProColumns<SpotCheck>[], SALES_DOC_LIST_FIELD_RANK),
-    [t, perms, canApprove, canReject, spotCheckStatusValueEnum, abnormalityValueEnum, navigate, handleDetail, handleEdit],
+    [t, perms, canApprove, canReject, spotCheckAuditEnabled, spotCheckStatusValueEnum, abnormalityValueEnum, navigate, handleDetail, handleEdit],
   );
 
   const spotCheckFormPageTitle = isCreatePage ? t(`${P}.createModal`) : t(`${P}.editModal`);
@@ -1383,7 +1387,8 @@ const SpotChecksPage: React.FC = () => {
           Boolean(
             detail &&
               perms.canUpdate &&
-              ['待执行', '待审核', '已驳回'].includes(detail.status || ''),
+              (['待执行', '待审核', '已驳回'].includes(detail.status || '') ||
+                (!spotCheckAuditEnabled && detail.status === '已审核')),
           ),
           () => {
             if (!detail) return;

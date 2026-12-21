@@ -198,11 +198,17 @@ class UserService:
         page_size: int = 20,
         keyword: Optional[str] = None,
         username: Optional[str] = None,
+        username_in: Optional[str] = None,
         email: Optional[str] = None,
+        email_in: Optional[str] = None,
         full_name: Optional[str] = None,
+        full_name_in: Optional[str] = None,
         phone: Optional[str] = None,
+        phone_in: Optional[str] = None,
         department_uuid: Optional[str] = None,
+        department_uuid_in: Optional[str] = None,
         position_uuid: Optional[str] = None,
+        position_uuid_in: Optional[str] = None,
         is_active: Optional[bool] = None,
         is_tenant_admin: Optional[bool] = None,
         current_user_id: int = None
@@ -233,35 +239,58 @@ class UserService:
                      Q(email__icontains=keyword) | 
                      Q(full_name__icontains=keyword))
         
-        # 精确/模糊字段搜索（用于高级搜索）
-        if username:
+        from core.utils.list_query_csv import resolve_single_or_in
+
+        username_values = resolve_single_or_in(None, username_in)
+        email_values = resolve_single_or_in(None, email_in)
+        full_name_values = resolve_single_or_in(None, full_name_in)
+        phone_values = resolve_single_or_in(None, phone_in)
+        department_values = resolve_single_or_in(department_uuid, department_uuid_in)
+        position_values = resolve_single_or_in(position_uuid, position_uuid_in)
+
+        # 精确/模糊字段搜索（用于高级搜索）；表头多选走 *_in 精确匹配
+        if username_values:
+            query &= Q(username__in=username_values)
+        elif username:
             query &= Q(username__icontains=username)
-        if email:
+        if email_values:
+            query &= Q(email__in=email_values)
+        elif email:
             query &= Q(email__icontains=email)
-        if full_name:
+        if full_name_values:
+            query &= Q(full_name__in=full_name_values)
+        elif full_name:
             query &= Q(full_name__icontains=full_name)
-        if phone:
+        if phone_values:
+            query &= Q(phone__in=phone_values)
+        elif phone:
             query &= Q(phone__icontains=phone)
         
         # 部门筛选
-        if department_uuid:
-            department = await Department.filter(
-                uuid=department_uuid,
+        if department_values:
+            departments = await Department.filter(
+                uuid__in=department_values,
                 tenant_id=tenant_id,
                 deleted_at__isnull=True
-            ).first()
-            if department:
-                query &= Q(department_id=department.id)
+            ).all()
+            department_ids = [department.id for department in departments]
+            if department_ids:
+                query &= Q(department_id__in=department_ids)
+            else:
+                query &= Q(id__in=[])
         
         # 职位筛选
-        if position_uuid:
-            position = await Position.filter(
-                uuid=position_uuid,
+        if position_values:
+            positions = await Position.filter(
+                uuid__in=position_values,
                 tenant_id=tenant_id,
                 deleted_at__isnull=True
-            ).first()
-            if position:
-                query &= Q(position_id=position.id)
+            ).all()
+            position_ids = [position.id for position in positions]
+            if position_ids:
+                query &= Q(position_id__in=position_ids)
+            else:
+                query &= Q(id__in=[])
         
         # 状态筛选
         if is_active is not None:
@@ -828,10 +857,7 @@ class UserService:
         if not user:
             raise NotFoundError(f"用户不存在: {user_uuid}")
         
-        from core.domain.security.password_policy import (
-            default_simple_reset_password,
-            generate_temporary_password,
-        )
+        from core.domain.security.password_policy import generate_temporary_password
         from core.services.security.password_policy_service import PasswordPolicyService
         from core.services.security.password_user_utils import (
             apply_login_password_to_user,
@@ -843,15 +869,11 @@ class UserService:
         generated: Optional[str] = None
         if new_password:
             password = new_password
-            must_change = policy.is_strengthened
-        elif policy.is_strengthened:
+            must_change = True
+        else:
             password = generate_temporary_password(policy, user_context=user_context)
             generated = password
             must_change = True
-        else:
-            password = default_simple_reset_password(policy)
-            generated = password
-            must_change = False
 
         await apply_login_password_to_user(
             user,

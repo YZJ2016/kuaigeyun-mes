@@ -473,6 +473,7 @@ class InventoryTransferService(AppBaseService[InventoryTransfer]):
         from_warehouse_id: Optional[int] = None,
         to_warehouse_id: Optional[int] = None,
         status: Optional[str] = None,
+        status_in: Optional[str] = None,
         transfer_mode: Optional[str] = None,
         keyword: Optional[str] = None,
         search: Optional[str] = None,
@@ -515,8 +516,13 @@ class InventoryTransferService(AppBaseService[InventoryTransfer]):
             query = query.filter(from_warehouse_id=from_warehouse_id)
         if to_warehouse_id:
             query = query.filter(to_warehouse_id=to_warehouse_id)
-        if status:
-            query = query.filter(status=status)
+        from core.utils.list_query_csv import resolve_single_or_in
+
+        status_values = resolve_single_or_in(status, status_in)
+        if len(status_values) == 1:
+            query = query.filter(status=status_values[0])
+        elif len(status_values) > 1:
+            query = query.filter(status__in=status_values)
 
         if transfer_mode == "bin_relocation":
             query = query.filter(from_warehouse_id=F("to_warehouse_id"))

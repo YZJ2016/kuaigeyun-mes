@@ -17,9 +17,15 @@
 		</view>
 		<empty-state v-if="!loading && doc == null && errorTextValue.length == 0" title="未打开费用支出" />
 	</scroll-view>
-	<view v-if="submitVisible" class="bottom-bar">
-		<view class="bottom-slot">
-			<action-button label="提交审核" tone="primary" :busy="submitting" busy-label="提交中" :disabled="loading || submitting" @press="submitReview" />
+	<view v-if="submitVisible || editVisible || withdrawVisible" class="bottom-bar">
+		<view v-if="withdrawVisible" class="bottom-slot">
+			<action-button label="撤回并编辑" tone="secondary" :busy="withdrawing" busy-label="撤回中" :disabled="loading || submitting || withdrawing" @press="withdrawAndEdit" />
+		</view>
+		<view v-if="editVisible" class="bottom-slot">
+			<action-button label="编辑" tone="secondary" :disabled="loading || submitting || withdrawing" @press="openEdit" />
+		</view>
+		<view v-if="submitVisible" class="bottom-slot">
+			<action-button label="提交审核" tone="primary" :busy="submitting" busy-label="提交中" :disabled="loading || submitting || withdrawing" @press="submitReview" />
 		</view>
 	</view>
 	</view>
@@ -33,7 +39,7 @@
 	import { request } from '../../../shared/api/index.uts'
 	import { asJsonObject, errorText, fieldText } from '../../../shared/api/fields.uts'
 	import { OTHER_EXPENSES, joinParts } from '../http.uts'
-	import { advanceExpenseSubmit, expenseNeedsSubmit } from '../audit.uts'
+	import { advanceExpenseSubmit, capAllowed, expenseCanWithdraw, expenseNeedsSubmit, withdrawExpenseForEdit } from '../audit.uts'
 
 	const doc = ref<any | null>(null)
 	const items = ref<any[]>([])
@@ -41,6 +47,7 @@
 	const loading = ref(false)
 	const loadSettled = ref(false)
 	const submitting = ref(false)
+	const withdrawing = ref(false)
 	const errorTextValue = ref('')
 	let ticket = 0
 
@@ -72,6 +79,17 @@
 			return true
 		}
 		return expenseNeedsSubmit(doc.value)
+	})
+
+	const editVisible = computed((): boolean => {
+		return capAllowed(doc.value, 'update') && !withdrawVisible.value
+	})
+
+	const withdrawVisible = computed((): boolean => {
+		if (withdrawing.value) {
+			return true
+		}
+		return expenseCanWithdraw(doc.value)
 	})
 
 	function itemTitle(item : any) : string {
@@ -139,6 +157,28 @@
 		}
 		loading.value = false
 		loadSettled.value = true
+	}
+
+	function openEdit() : void {
+		if (docId.value <= 0) { return }
+		uni.navigateTo({ url: '/features/finance/expense-create/index?id=' + docId.value })
+	}
+
+	async function withdrawAndEdit() : Promise<void> {
+		if (loading.value || withdrawing.value || doc.value == null) {
+			return
+		}
+		withdrawing.value = true
+		errorTextValue.value = ''
+		try {
+			await withdrawExpenseForEdit(doc.value)
+			uni.showToast({ title: '已撤回', icon: 'none' })
+			uni.navigateTo({ url: '/features/finance/expense-create/index?id=' + docId.value })
+		} catch (err) {
+			errorTextValue.value = errorText(err)
+		} finally {
+			withdrawing.value = false
+		}
 	}
 
 	async function submitReview() {

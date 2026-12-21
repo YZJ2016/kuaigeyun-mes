@@ -51,6 +51,7 @@ const STATUS_I18N: Record<string, string> = {
   '正常': `${P}.status.normal`,
   '运行中': `${P}.status.running`,
   '待机': `${P}.status.standby`,
+  '报修中': `${P}.status.repairReported`,
   '维修中': `${P}.status.maintenance`,
   '故障': `${P}.status.fault`,
   '停用': `${P}.status.disabled`,
@@ -148,6 +149,7 @@ const EquipmentStatusPage: React.FC = () => {
       { label: t(`${P}.status.normal`), value: '正常' },
       { label: t(`${P}.status.running`), value: '运行中' },
       { label: t(`${P}.status.standby`), value: '待机' },
+      { label: t(`${P}.status.repairReported`), value: '报修中' },
       { label: t(`${P}.status.maintenance`), value: '维修中' },
       { label: t(`${P}.status.fault`), value: '故障' },
       { label: t(`${P}.status.disabled`), value: '停用' },
@@ -169,7 +171,7 @@ const EquipmentStatusPage: React.FC = () => {
       { title: t(`${P}.col.type`), dataIndex: 'type' },
       { title: t(`${P}.col.category`), dataIndex: 'category' },
       { title: t(`${P}.col.status`), dataIndex: 'status' },
-      { title: t(`${P}.col.onlineStatus`), dataIndex: 'is_online' },
+      { title: t(`${P}.col.monitorRunStatus`, { defaultValue: '运行状态' }), dataIndex: 'is_online' },
       { title: t(`${P}.col.runtimeHours`), dataIndex: 'runtime_hours' },
       { title: t(`${P}.col.temperature`), dataIndex: 'temperature' },
       { title: t(`${P}.col.pressure`), dataIndex: 'pressure' },
@@ -224,6 +226,7 @@ const EquipmentStatusPage: React.FC = () => {
       '正常': 'success',
       '运行中': 'processing',
       '待机': 'default',
+      '报修中': 'warning',
       '维修中': 'warning',
       '故障': 'error',
       '停用': 'default',
@@ -336,7 +339,7 @@ const EquipmentStatusPage: React.FC = () => {
       return false;
     }
 
-    // 在线状态筛选
+    // 运行/停止筛选，底层仍用 is_online
     if (onlineFilter !== 'all') {
       const isOnline = onlineFilter === 'online';
       if (item.is_online !== isOnline) {
@@ -373,8 +376,8 @@ const EquipmentStatusPage: React.FC = () => {
   const statCards = useMemo(
     () => [
       { key: 'total', value: stats.total, color: undefined as string | undefined, labelKey: `${P}.stat.total` },
-      { key: 'online', value: stats.online, color: '#52c41a', labelKey: `${P}.stat.online` },
-      { key: 'offline', value: stats.offline, color: '#ff4d4f', labelKey: `${P}.stat.offline` },
+      { key: 'online', value: stats.online, color: '#52c41a', labelKey: `${P}.stat.monitorRunning`, defaultValue: '运行' },
+      { key: 'offline', value: stats.offline, color: '#ff4d4f', labelKey: `${P}.stat.monitorStopped`, defaultValue: '停止' },
       { key: 'running', value: stats.running, color: '#1890ff', labelKey: `${P}.stat.running` },
       { key: 'maintenance', value: stats.maintenance, color: '#faad14', labelKey: `${P}.stat.maintenance` },
       { key: 'fault', value: stats.fault, color: '#ff4d4f', labelKey: `${P}.stat.fault` },
@@ -449,7 +452,9 @@ const EquipmentStatusPage: React.FC = () => {
               >
                 {item.value}
               </div>
-              <div className="kuaizhizao-equipment-status-stat-card__label">{t(item.labelKey)}</div>
+              <div className="kuaizhizao-equipment-status-stat-card__label">
+                {t(item.labelKey, item.defaultValue ? { defaultValue: item.defaultValue } : undefined)}
+              </div>
             </div>
           </Card>
         ))}
@@ -470,6 +475,7 @@ const EquipmentStatusPage: React.FC = () => {
                 <Option value="正常">{t(`${P}.status.normal`)}</Option>
                 <Option value="运行中">{t(`${P}.status.running`)}</Option>
                 <Option value="待机">{t(`${P}.status.standby`)}</Option>
+                <Option value="报修中">{t(`${P}.status.repairReported`)}</Option>
                 <Option value="维修中">{t(`${P}.status.maintenance`)}</Option>
                 <Option value="故障">{t(`${P}.status.fault`)}</Option>
                 <Option value="停用">{t(`${P}.status.disabled`)}</Option>
@@ -480,15 +486,15 @@ const EquipmentStatusPage: React.FC = () => {
           </Col>
           <Col xs={24} sm={8} md={6}>
             <Space>
-              <span>{t(`${P}.filter.onlineStatus`)}</span>
+              <span>{t(`${P}.filter.monitorRunStatus`, { defaultValue: '运行状态：' })}</span>
               <Select
                 value={onlineFilter}
                 onChange={setOnlineFilter}
                 style={{ width: 120 }}
               >
                 <Option value="all">{t(`${P}.filter.all`)}</Option>
-                <Option value="online">{t(`${P}.filter.online`)}</Option>
-                <Option value="offline">{t(`${P}.filter.offline`)}</Option>
+                <Option value="online">{t(`${P}.filter.monitorRunning`, { defaultValue: '运行' })}</Option>
+                <Option value="offline">{t(`${P}.filter.monitorStopped`, { defaultValue: '停止' })}</Option>
               </Select>
             </Space>
           </Col>
@@ -545,7 +551,11 @@ const EquipmentStatusPage: React.FC = () => {
                     <div style={{ marginBottom: 8 }}>
                       <Badge
                         status={item.is_online ? 'success' : 'error'}
-                        text={item.is_online ? t(`${P}.online`) : t(`${P}.offline`)}
+                        text={
+                          item.is_online
+                            ? t(`${P}.monitorRunning`, { defaultValue: '运行' })
+                            : t(`${P}.monitorStopped`, { defaultValue: '停止' })
+                        }
                       />
                     </div>
                     {hasMetric(item.runtime_hours) && (
@@ -618,7 +628,11 @@ const EquipmentStatusPage: React.FC = () => {
                 is_online: (
                   <Badge
                     status={currentEquipment.is_online ? 'success' : 'error'}
-                    text={currentEquipment.is_online ? t(`${P}.online`) : t(`${P}.offline`)}
+                    text={
+                      currentEquipment.is_online
+                        ? t(`${P}.monitorRunning`, { defaultValue: '运行' })
+                        : t(`${P}.monitorStopped`, { defaultValue: '停止' })
+                    }
                   />
                 ),
                 runtime_hours: formatMetric(currentEquipment.runtime_hours, 2, hoursSuffix),
@@ -649,7 +663,11 @@ const EquipmentStatusPage: React.FC = () => {
             <Timeline
               items={historyList.map((history) => ({
                 color:
-                  history.to_status === '故障' ? 'red' : history.to_status === '维修中' ? 'orange' : 'blue',
+                  history.to_status === '故障'
+                    ? 'red'
+                    : history.to_status === '维修中' || history.to_status === '报修中'
+                      ? 'orange'
+                      : 'blue',
                 children: (
                   <div>
                     <div>
@@ -729,10 +747,10 @@ const EquipmentStatusPage: React.FC = () => {
         />
         <ProFormSelect
           name="is_online"
-          label={t(`${P}.form.onlineStatus`)}
+          label={t(`${P}.form.monitorRunStatus`, { defaultValue: '运行状态' })}
           options={[
-            { label: t(`${P}.online`), value: true },
-            { label: t(`${P}.offline`), value: false },
+            { label: t(`${P}.monitorRunning`, { defaultValue: '运行' }), value: true },
+            { label: t(`${P}.monitorStopped`, { defaultValue: '停止' }), value: false },
           ]}
         />
         <ProFormTextArea

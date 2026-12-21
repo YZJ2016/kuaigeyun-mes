@@ -973,6 +973,7 @@ class PurchaseOrderChangeService(AppBaseService[PurchaseOrderChangeOrder]):
         tenant_id: int,
         docs: List[PurchaseOrderChangeOrder],
         lifecycle_stage: Optional[str] = None,
+        lifecycle_stages: Optional[List[str]] = None,
         include_items: bool = False,
         viewer_id: Optional[int] = None,
     ) -> List[PurchaseOrderChangeListResponse]:
@@ -995,7 +996,10 @@ class PurchaseOrderChangeService(AppBaseService[PurchaseOrderChangeOrder]):
         result: List[PurchaseOrderChangeListResponse] = []
         for doc in docs:
             lifecycle = get_purchase_order_change_lifecycle(doc.status, doc.review_status, doc.applied_at)
-            if lifecycle_stage and lifecycle.get("current_stage_key") != lifecycle_stage:
+            allowed_stages = [s for s in (lifecycle_stages or []) if s]
+            if not allowed_stages and lifecycle_stage:
+                allowed_stages = [lifecycle_stage]
+            if allowed_stages and lifecycle.get("current_stage_key") not in allowed_stages:
                 continue
             doc_items = items_by_change.get(doc.id, [])
             content_items = [i for i in doc_items if self._item_has_change_content(i)]
@@ -1065,6 +1069,7 @@ class PurchaseOrderChangeService(AppBaseService[PurchaseOrderChangeOrder]):
         source_order_id: Optional[int] = None,
         status: Optional[str] = None,
         lifecycle_stage: Optional[str] = None,
+        lifecycle_stage_in: Optional[str] = None,
         supplier_id: Optional[int] = None,
         change_category: Optional[str] = None,
         keyword: Optional[str] = None,
@@ -1117,14 +1122,16 @@ class PurchaseOrderChangeService(AppBaseService[PurchaseOrderChangeOrder]):
         field = order_clause.lstrip("-")
         if field not in PURCHASE_ORDER_CHANGE_SORTABLE_FIELDS:
             order_clause = "-created_at"
-        lifecycle_filter = (lifecycle_stage or "").strip()
+        from core.utils.list_query_csv import resolve_single_or_in
 
-        if lifecycle_filter:
+        lifecycle_values = resolve_single_or_in(lifecycle_stage, lifecycle_stage_in)
+
+        if lifecycle_values:
             docs = await qs.order_by(order_clause, "-id").all()
             rows = await self._build_change_list_rows(
                 tenant_id,
                 docs,
-                lifecycle_stage=lifecycle_filter,
+                lifecycle_stages=lifecycle_values,
                 include_items=include_items,
                 viewer_id=viewer_id,
             )
@@ -1525,6 +1532,47 @@ class PurchaseOrderChangeService(AppBaseService[PurchaseOrderChangeOrder]):
                 doc,
                 "apply",
                 source_has_confirmed_receipt=False,
+            )
+            current_po_items = await PurchaseOrderItem.filter(
+                tenant_id=tenant_id, order_id=order.id
+            ).all()
+            remaining_material_by_item_id = {
+                int(row.id): int(row.material_id)
+                for row in current_po_items
+                if int(getattr(row, "material_id", 0) or 0) > 0
+            }
+            added_material_ids: List[int] = []
+            for ch in items:
+                if not self._item_has_change_content(ch):
+                    continue
+                if ch.change_type == OrderChangeLineType.LINE_ADD.value:
+                    if ch.material_id:
+                        added_material_ids.append(int(ch.material_id))
+                    continue
+                if not ch.source_item_id:
+                    continue
+                source_item_id = int(ch.source_item_id)
+                if ch.change_type == OrderChangeLineType.LINE_CANCEL.value:
+                    remaining_material_by_item_id.pop(source_item_id, None)
+                    continue
+                after_qty = (
+                    Decimal(str(ch.after_quantity))
+                    if ch.after_quantity is not None
+                    else None
+                )
+                if after_qty is not None and after_qty <= 0:
+                    remaining_material_by_item_id.pop(source_item_id, None)
+            from apps.kuaizhizao.services.document_material_sync_consistency import (
+                validate_saved_document_material_sync,
+            )
+
+            await validate_saved_document_material_sync(
+                tenant_id=tenant_id,
+                material_ids=[
+                    *remaining_material_by_item_id.values(),
+                    *added_material_ids,
+                ],
+                document_label="采购订单",
             )
             if doc.header_changes:
                 for field, val in doc.header_changes.items():

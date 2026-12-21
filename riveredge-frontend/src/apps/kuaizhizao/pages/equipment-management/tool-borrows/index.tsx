@@ -13,6 +13,8 @@ import {
   ProFormTextArea,
 } from '@ant-design/pro-components';
 import { EquipmentPersonSelect, resolveUserUuidById } from '../../../components/EquipmentPersonSelect';
+import type { User } from '../../../../../services/user';
+import { useCurrentUser } from '../../../../../hooks/useCurrentUser';
 import { EQUIPMENT_DATE_FIELD_PROPS } from '../../../utils/equipmentFormFieldProps';
 import { App, Button, Col, Row, Space, Spin, Typography } from 'antd';
 import { ArrowLeftOutlined } from '@ant-design/icons';
@@ -130,6 +132,26 @@ interface ToolBorrow {
   updated_at?: string;
 }
 
+type MembershipDepartment = { uuid: string; name: string; is_primary?: boolean };
+
+/**
+ * 领用人所属部门：任职部门主部门优先，其次首个任职部门（接口按主部门在前排序），
+ * 最后回退用户主部门。spec 493：新建默认与换人联动共用同一口径。
+ */
+function resolveBorrowerDepartmentName(user: {
+  department?: { uuid: string; name: string } | null;
+  membership_departments?: MembershipDepartment[];
+}): string | undefined {
+  const memberships = (user.membership_departments ?? []).filter(
+    (d) => d && String(d.name ?? '').trim(),
+  );
+  const primary = memberships.find((d) => d.is_primary);
+  const picked = primary ?? memberships[0];
+  if (picked) return String(picked.name).trim();
+  const fallback = String(user.department?.name ?? '').trim();
+  return fallback || undefined;
+}
+
 const ToolBorrowsPage: React.FC = () => {
   const navigate = useNavigate();
   const location = useLocation();
@@ -147,6 +169,7 @@ const ToolBorrowsPage: React.FC = () => {
   const openCreateHandledRef = useRef<string | null>(null);
   const { t } = useTranslation();
   const { message: messageApi } = App.useApp();
+  const currentUser = useCurrentUser();
   const perms = useResourcePermissions(RESOURCE);
   const returnPerms = useResourcePermissions('kuaizhizao:tool-return');
   const actionRef = useRef<ActionType>(null);
@@ -305,6 +328,20 @@ const ToolBorrowsPage: React.FC = () => {
     searchParams,
     t,
   ]);
+
+  // spec 493：新建页领用人/部门默认取当前登录人；仅新建页且表单尚未选人时带入，
+  // 编辑页不触碰原值，用户手动改过的选择不被覆盖。
+  useEffect(() => {
+    if (!isCreatePage || !currentUser?.id) return;
+    const existing = formRef.current?.getFieldValue?.('borrower_id');
+    if (existing != null && Number(existing) > 0) return;
+    formRef.current?.setFieldsValue({
+      borrower_uuid: currentUser.uuid,
+      borrower_id: currentUser.id,
+      borrower_name: currentUser.full_name || currentUser.username,
+      department: resolveBorrowerDepartmentName(currentUser),
+    });
+  }, [isCreatePage, currentUser]);
 
   const handleDelete = async (keys: React.Key[]) => {
     for (const id of keys) {
@@ -646,6 +683,13 @@ const ToolBorrowsPage: React.FC = () => {
           nameFieldName="borrower_name"
           label={t(`${P}.col.borrower`)}
           formRef={formRef}
+          onUserChange={(user: User | User[] | undefined) => {
+            const picked = Array.isArray(user) ? user[0] : user;
+            // spec 493：更换领用人后部门按新领用人所属部门更新；清空人选时同步清空部门
+            formRef.current?.setFieldsValue({
+              department: picked ? resolveBorrowerDepartmentName(picked) : undefined,
+            });
+          }}
         />
       </Col>
       <Col span={12}>

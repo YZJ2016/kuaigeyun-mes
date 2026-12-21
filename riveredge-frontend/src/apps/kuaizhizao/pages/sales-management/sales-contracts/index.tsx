@@ -196,7 +196,6 @@ import { useImportMaterialUnitOptions } from '../../../../master-data/hooks/useI
 import {
   salesContractCapabilityReasonMessage,
   salesContractBatchDeleteAllowed,
-  salesContractBatchPrintAllowed,
   useSalesContractCapabilities,
 } from '../../../../../hooks/useDocumentCapabilities';
 import { useKuaizhizaoPrintModal } from '../../../hooks/useKuaizhizaoPrintModal';
@@ -231,6 +230,11 @@ import {
 } from '../../../utils/salesContractLifecycle';
 
 import { LIST_LIFECYCLE_STAGE_FIELD } from '../../../../../utils/listLifecycleStage';
+import {
+  encodeSingleOrInQuery,
+  pickProTableFilterValues,
+  withColumnHeaderFilters,
+} from '../../../../../utils/proTableColumnFilters';
 
 import { ListUniLifecycleCell } from '../shared/ListUniLifecycleCell';
 import {
@@ -242,6 +246,7 @@ import {
 import { createListAuditPhaseColumn } from '../shared/listAuditPhaseColumn';
 
 import { fetchAllListItems } from '../../../../../utils/fetchAllListPages';
+import { capDocumentBatchPrintRows } from '../../../utils/documentBatchPrint';
 import salesContractApi, {
   type SalesContract,
   type SalesContractChange,
@@ -572,6 +577,7 @@ const SalesContractsPage: React.FC = () => {
 
   const [selectedRowKeys, setSelectedRowKeys] = useState<React.Key[]>([]);
   const tableRowsRef = useRef<SalesContract[]>([]);
+  const lastContractListQueryRef = useRef<Record<string, unknown>>({});
 
   const selectedContractsForBatch = useMemo(
     () =>
@@ -1383,7 +1389,10 @@ const SalesContractsPage: React.FC = () => {
       if (editingId) {
         await salesContractApi.update(editingId, payload);
       } else {
-        const created = await salesContractApi.create(payload, false);
+        const created = await salesContractApi.create(
+          { ...payload, ...(commit ? {} : { skipPostCreateLifecycle: true }) },
+          false,
+        );
         savedId = created.id ?? null;
         if (savedId != null) {
           setEditingId(savedId);
@@ -2604,14 +2613,18 @@ const SalesContractsPage: React.FC = () => {
 
       ...(contractAuditColumn ? [contractAuditColumn] : []),
 
-      {
-        title: t('app.kuaizhizao.salesOrder.lifecycle'),
-        dataIndex: LIST_LIFECYCLE_STAGE_FIELD,
-        fixed: 'right',
-        valueType: 'select',
-        valueEnum: contractLifecycleValueEnum,
-        render: (_, r) => renderLifecycleCell(r),
-      },
+      withColumnHeaderFilters(
+        {
+          title: t('app.kuaizhizao.salesOrder.lifecycle'),
+          dataIndex: LIST_LIFECYCLE_STAGE_FIELD,
+          fixed: 'right',
+          valueType: 'select',
+          valueEnum: contractLifecycleValueEnum,
+          render: (_, r) => renderLifecycleCell(r),
+        },
+        contractLifecycleValueEnum,
+        { filterMultiple: true },
+      ),
 
       {
         title: t('common.actions'),
@@ -2806,18 +2819,22 @@ const SalesContractsPage: React.FC = () => {
           );
         },
       },
-      {
-        title: t('app.kuaizhizao.salesOrder.lifecycle'),
-        dataIndex: LIST_LIFECYCLE_STAGE_FIELD,
-        fixed: 'right',
-        hideInSearch: false,
-        valueEnum: contractLifecycleValueEnum,
-        render: (_, record) => (
-          <ListUniLifecycleCell
-            lifecycle={getSalesContractLifecycle(record as Record<string, unknown>, t)}
-          />
-        ),
-      },
+      withColumnHeaderFilters(
+        {
+          title: t('app.kuaizhizao.salesOrder.lifecycle'),
+          dataIndex: LIST_LIFECYCLE_STAGE_FIELD,
+          fixed: 'right',
+          hideInSearch: false,
+          valueEnum: contractLifecycleValueEnum,
+          render: (_, record) => (
+            <ListUniLifecycleCell
+              lifecycle={getSalesContractLifecycle(record as Record<string, unknown>, t)}
+            />
+          ),
+        },
+        contractLifecycleValueEnum,
+        { filterMultiple: true },
+      ),
         ],
         GLOBAL_DOC_DETAIL_TABLE_FIELD_RANK,
       ),
@@ -3193,14 +3210,62 @@ const SalesContractsPage: React.FC = () => {
                   selectedRecords={selectedContractsForBatch}
                   capabilityKey="print"
                   permAllowed={contractPerms.canPrint}
-                  batchAllowed={(recs, perm) => salesContractBatchPrintAllowed(recs, perm)}
-                  singleOnly
-                  onRun={async (id) => {
-                    const latest = await salesContractApi.get(id, false);
-                    if (!latest.capabilities?.print?.allowed) {
-                      throw new Error(t('app.kuaizhizao.salesContract.printNotAllowed'));
+                  allowEmptyRun
+                  batchAllowed={(recs, perm) =>
+                    Boolean(perm) &&
+                    (recs.length === 0 ||
+                      recs.some((record) => record.capabilities?.print?.allowed === true))
+                  }
+                  onRunSelected={async (ids) => {
+                    const loadFilteredRows = async () =>
+                      fetchAllListItems<SalesContract>((p) =>
+                        salesContractApi.list({
+                          ...lastContractListQueryRef.current,
+                          ...p,
+                        }),
+                      );
+                    let candidates: SalesContract[] = [];
+                    if (ids.length > 0) {
+                      const fromPage = ids
+                        .map((id) => tableRowsRef.current.find((row) => Number(row.id) === Number(id)))
+                        .filter((row): row is SalesContract => row != null);
+                      if (fromPage.length === ids.length) {
+                        candidates = fromPage;
+                      } else {
+                        const allRows = await loadFilteredRows();
+                        const idSet = new Set(ids.map((id) => Number(id)));
+                        candidates = allRows.filter((row) => row.id != null && idSet.has(Number(row.id)));
+                      }
+                    } else {
+                      candidates = await loadFilteredRows();
                     }
-                    await handlePrint(latest);
+                    if (candidates.length === 1) {
+                      const latest = await salesContractApi.get(Number(candidates[0].id), false);
+                      if (!latest.capabilities?.print?.allowed) {
+                        messageApi.warning(t('app.kuaizhizao.salesContract.printNotAllowed'));
+                        return;
+                      }
+                      handlePrint(latest);
+                      return;
+                    }
+                    const printable = candidates.filter((row) => row.capabilities?.print?.allowed === true);
+                    if (printable.length < candidates.length) {
+                      messageApi.warning(t('app.kuaizhizao.warehouseOutbound.msg.printNotSupported'));
+                    }
+                    const capped = capDocumentBatchPrintRows(printable);
+                    if (!capped.rows.length) {
+                      messageApi.warning(t('common.noData'));
+                      return;
+                    }
+                    if (capped.truncated) {
+                      messageApi.warning(t('app.kuaizhizao.documentBatchPrint.truncated', { max: 100 }));
+                    }
+                    const printIds = capped.rows.map((row) => Number(row.id)).filter((id) => id > 0);
+                    openPrint({
+                      documentType: 'sales_contract',
+                      documentId: printIds[0],
+                      documentIds: printIds,
+                    });
                   }}
                   notAllowedMessage={t('app.kuaizhizao.salesContract.printNotAllowed')}
                   labels={{
@@ -3244,11 +3309,15 @@ const SalesContractsPage: React.FC = () => {
           }
         }}
 
-        request={async (params, sort, _filter, searchFormValues) => {
-
-          const res = await salesContractApi.list(
-            resolveSalesContractListApiParams(params, sort, searchFormValues),
-          );
+        request={async (params, sort, filter, searchFormValues) => {
+          const headerStages = pickProTableFilterValues(filter, LIST_LIFECYCLE_STAGE_FIELD);
+          const mergedSearch = {
+            ...(searchFormValues ?? {}),
+            ...encodeSingleOrInQuery(LIST_LIFECYCLE_STAGE_FIELD, headerStages),
+          };
+          const listQuery = resolveSalesContractListApiParams(params, sort, mergedSearch);
+          lastContractListQueryRef.current = { ...(listQuery as Record<string, unknown>) };
+          const res = await salesContractApi.list(listQuery);
 
           const contracts = res.items || [];
           // 行缓存唯一真源：onTableDataChange（prefetchNextPage 也会走本 request，禁止在此覆盖）

@@ -95,6 +95,11 @@ import { useTranslation } from 'react-i18next';
 import { formatDateTime, formatDateTimeBySiteSetting } from '../../../../../utils/format';
 import { MarkerTag } from '../../../../../constants/statusBadges';
 import { extractProTableSort } from '../../../../../utils/tableQueryKey';
+import {
+  encodeSingleOrInQuery,
+  pickProTableFilterValues,
+  withColumnHeaderFilters,
+} from '../../../../../utils/proTableColumnFilters';
 import { formDateRangeFormItemProps } from '../../../../../utils/formDate';
 import { alignProColumns, alignDescriptionColumns, SALES_DOC_LIST_FIELD_RANK } from '../../sales-management/shared/documentFieldAlignment';
 import { buildDocumentAuditColumns } from '../../shared/documentAuditColumns';
@@ -1366,6 +1371,13 @@ const PackingBindingPage: React.FC = () => {
 
   const packingBindingMethodValueEnum = useMemo(() => buildPackingBindingMethodValueEnum(t), [t]);
   const packingBindingSourceValueEnum = useMemo(() => buildPackingBindingSourceValueEnum(t), [t]);
+  const packingBindingLifecycleFilterValueEnum = useMemo(
+    () => ({
+      bound: { text: t('app.kuaizhizao.packingBinding.statusBound') },
+      sealed: { text: t('app.kuaizhizao.packingBinding.statusSealed') },
+    }),
+    [t],
+  );
 
   const columns: ProColumns<PackingBinding>[] = useMemo(
     () => alignProColumns<PackingBinding>([
@@ -1603,27 +1615,31 @@ const PackingBindingPage: React.FC = () => {
         hideInSearch: true,
       },
       ...buildDocumentAuditColumns<PackingBinding>(t),
-      {
-        title: t('app.kuaizhizao.packingBinding.colLifecycle'),
-        key: 'lifecycle',
-        dataIndex: 'lifecycle_stage',
-        fixed: 'right',
-        hideInSearch: true,
-        render: (_, record) => {
-          const lifecycle = getPackingBindingLifecycle(record as Record<string, unknown>);
-          return (
-            <UniLifecycle
-              percent={lifecycle.percent}
-              stageName={lifecycle.stageName}
-              status={lifecycle.status}
-              subStages={lifecycle.subStages}
-              showLabel
-              size="small"
-              showCircleTooltip={false}
-            />
-          );
+      withColumnHeaderFilters(
+        {
+          title: t('app.kuaizhizao.packingBinding.colLifecycle'),
+          key: 'lifecycle',
+          dataIndex: 'lifecycle_stage',
+          fixed: 'right',
+          hideInSearch: true,
+          render: (_, record) => {
+            const lifecycle = getPackingBindingLifecycle(record as Record<string, unknown>);
+            return (
+              <UniLifecycle
+                percent={lifecycle.percent}
+                stageName={lifecycle.stageName}
+                status={lifecycle.status}
+                subStages={lifecycle.subStages}
+                showLabel
+                size="small"
+                showCircleTooltip={false}
+              />
+            );
+          },
         },
-      },
+        packingBindingLifecycleFilterValueEnum,
+        { filterMultiple: true },
+      ),
       ...packingBindingCustomFieldColumns,
       {
         title: t('common.actions'),
@@ -1641,6 +1657,7 @@ const PackingBindingPage: React.FC = () => {
       packingBindingCustomFieldColumns,
       packingBindingMethodValueEnum,
       packingBindingSourceValueEnum,
+      packingBindingLifecycleFilterValueEnum,
       renderPbRowActionNodes,
       t,
     ],
@@ -1649,12 +1666,19 @@ const PackingBindingPage: React.FC = () => {
   const handleRequest = async (
     params: any,
     sort: Record<string, 'ascend' | 'descend' | null>,
-    _filter: Record<string, React.ReactText[] | null>,
+    filter: Record<string, React.ReactText[] | null>,
     searchFormValues?: Record<string, unknown>,
     meta?: UniTableRequestMeta,
   ) => {
     try {
-      const apiParams = resolvePackingBindingListApiParams(params, sort, searchFormValues) as Parameters<
+      const headerStatuses = pickProTableFilterValues(filter, 'lifecycle_stage');
+      const headerSeal = encodeSingleOrInQuery('seal_status', headerStatuses);
+      const mergedSearch = {
+        ...(searchFormValues ?? {}),
+        ...(headerStatuses.length > 0 ? { seal_status: undefined, seal_status_in: undefined } : {}),
+        ...headerSeal,
+      };
+      const apiParams = resolvePackingBindingListApiParams(params, sort, mergedSearch) as Parameters<
         typeof packingBindingApi.listPage
       >[0];
 

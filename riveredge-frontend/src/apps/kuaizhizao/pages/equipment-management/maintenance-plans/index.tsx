@@ -28,6 +28,7 @@ import {
   Button,
   Checkbox,
   Col,
+  DatePicker,
   Descriptions,
   Empty,
   Input,
@@ -70,7 +71,7 @@ import { UniLifecycleStepper } from '../../../../../components/uni-lifecycle';
 import { useEquipmentDetailDrawer } from '../shared/equipmentMasterDataDetail';
 import { ListUniLifecycleCell } from '../../sales-management/shared/ListUniLifecycleCell';
 import { getMaintenancePlanLifecycle } from '../../../utils/equipmentLifecycle';
-import { maintenancePlanApi, sparePartApi, equipmentApi } from '../../../services/equipment';
+import { maintenancePlanApi, sparePartApi } from '../../../services/equipment';
 import { maintenanceSchemesApi } from '../../../services/equipmentOps';
 import dayjs from 'dayjs';
 import { DocumentTrackingTimelineBody, useDocumentTracking } from '../../../../../components/document-tracking-panel';
@@ -92,7 +93,6 @@ import { withSingleNewShortcutHint } from '../../../../../utils/globalNewShortcu
 import { buildDocumentListHelpViewConfig, DOCUMENT_LIST_HELP_KEYS } from '../../../../../components/page-help-wiki';
 import { UniUserSelect } from '../../../../../components/uni-user-select';
 import { useCurrentUser } from '../../../../../hooks/useCurrentUser';
-import { fetchAllListItems } from '../../../../../utils/fetchAllListPages';
 const P = 'app.kuaizhizao.maintenancePlan';
 
 function toApiDateTimeString(value: unknown): string | undefined {
@@ -220,7 +220,8 @@ const MaintenancePlansPage: React.FC = () => {
       item_id?: number;
       item_name?: string;
       requirement?: string;
-      done?: boolean;
+      status?: string;
+      executed_at?: string;
       attachments?: Array<{ uid?: string; name?: string; url?: string; status?: string }>;
     }>
   >([]);
@@ -249,26 +250,6 @@ const MaintenancePlansPage: React.FC = () => {
   const [selectedEquipmentUuids, setSelectedEquipmentUuids] = useState<string[]>([]);
   const [schemeEquipmentLoading, setSchemeEquipmentLoading] = useState(false);
   const [activeSchemeId, setActiveSchemeId] = useState<number | undefined>();
-  const equipmentCatalogRef = useRef<SchemeEquipmentOption[]>([]);
-
-  const ensureEquipmentCatalog = useCallback(async (): Promise<SchemeEquipmentOption[]> => {
-    if (equipmentCatalogRef.current.length > 0) {
-      return equipmentCatalogRef.current;
-    }
-    const rows = await fetchAllListItems((p) =>
-      equipmentApi.list({ ...p, is_active: true }),
-    );
-    const items = (rows as Array<Record<string, unknown>>)
-      .map((row) => ({
-        id: typeof row.id === 'number' ? row.id : Number(row.id),
-        uuid: row.uuid != null ? String(row.uuid) : undefined,
-        code: row.code != null ? String(row.code) : undefined,
-        name: row.name != null ? String(row.name) : undefined,
-      }))
-      .filter((item) => Boolean(item.uuid));
-    equipmentCatalogRef.current = items;
-    return items;
-  }, []);
 
   const loadSchemeEquipment = useCallback(
     async (
@@ -282,20 +263,16 @@ const MaintenancePlansPage: React.FC = () => {
       }
       setSchemeEquipmentLoading(true);
       try {
-        const [catalog, boundRes] = await Promise.all([
-          ensureEquipmentCatalog(),
-          maintenancePlanApi.listSchemeBoundEquipment(schemeId),
-        ]);
+        const boundRes = await maintenancePlanApi.listSchemeBoundEquipment(schemeId);
         const bound = (Array.isArray(boundRes) ? boundRes : []) as SchemeEquipmentOption[];
-        setSchemeEquipmentPool(catalog);
-        const catalogUuids = catalog.map((i) => i.uuid).filter(Boolean) as string[];
+        setSchemeEquipmentPool(bound);
         const boundUuids = bound.map((i) => i.uuid).filter(Boolean) as string[];
         if (selection === 'all') {
           setSelectedEquipmentUuids(boundUuids);
         } else if (selection === 'keep') {
-          setSelectedEquipmentUuids((prev) => prev.filter((u) => catalogUuids.includes(u)));
+          setSelectedEquipmentUuids((prev) => prev.filter((u) => boundUuids.includes(u)));
         } else {
-          setSelectedEquipmentUuids(selection.filter((u) => catalogUuids.includes(u)));
+          setSelectedEquipmentUuids(selection.filter((u) => boundUuids.includes(u)));
         }
       } catch (error: unknown) {
         const err = error as { message?: string };
@@ -306,7 +283,7 @@ const MaintenancePlansPage: React.FC = () => {
         setSchemeEquipmentLoading(false);
       }
     },
-    [ensureEquipmentCatalog, messageApi, t],
+    [messageApi, t],
   );
 
   const boundLabel = useCallback(
@@ -360,7 +337,6 @@ const MaintenancePlansPage: React.FC = () => {
         planned_start_date: dayjs(),
         status: '草稿',
       });
-      void ensureEquipmentCatalog();
       return;
     }
     if (!isEditPage || !editRouteUuid) return;
@@ -410,7 +386,6 @@ const MaintenancePlansPage: React.FC = () => {
     })();
   }, [
     editRouteUuid,
-    ensureEquipmentCatalog,
     isCreatePage,
     isEditPage,
     isFormPage,
@@ -496,6 +471,17 @@ const MaintenancePlansPage: React.FC = () => {
    * 处理提交表单（创建/更新）
    */
   const handleSubmit = async (values: any): Promise<void> => {
+    const poolUuids = new Set(
+      schemeEquipmentPool.map((item) => item.uuid).filter((uuid): uuid is string => Boolean(uuid)),
+    );
+    if (selectedEquipmentUuids.some((uuid) => !poolUuids.has(uuid))) {
+      messageApi.error(
+        t(`${P}.form.equipmentOutOfScheme`, {
+          defaultValue: '所选设备未绑定当前保养方案，不能纳入维护计划',
+        }),
+      );
+      return;
+    }
     setFormSubmitting(true);
     try {
       const submitData = buildMaintenancePlanSubmitPayload(values, selectedEquipmentUuids);
@@ -597,7 +583,8 @@ const MaintenancePlansPage: React.FC = () => {
             item_id: l.item_id,
             item_name: l.item_name,
             requirement: l.requirement,
-            done: false,
+            status: undefined,
+            executed_at: undefined,
           }),
         ),
       );
@@ -613,6 +600,17 @@ const MaintenancePlansPage: React.FC = () => {
     const equipmentUuids = executePlan ? resolveMaintenancePlanEquipmentUuids(executePlan) : [];
     const equipmentUuid = values.equipment_uuid ?? equipmentUuids[0];
     if (!executePlan?.uuid || !equipmentUuid) return;
+    const missingItem = executedItems.find(
+      (item) => !String(item.status || '').trim() || !String(item.executed_at || '').trim(),
+    );
+    if (executedItems.length > 0 && missingItem) {
+      messageApi.error(
+        t(`${P}.form.itemRecordRequired`, {
+          defaultValue: '每个保养项都要填写执行时间和状态',
+        }),
+      );
+      return;
+    }
     setExecuteSubmitting(true);
     try {
       const validParts = sparePartLines.filter((l) => l.spare_part_id && l.quantity);
@@ -620,7 +618,14 @@ const MaintenancePlansPage: React.FC = () => {
         equipment_uuid: equipmentUuid,
         maintenance_plan_uuid: executePlan.uuid,
         maintenance_scheme_id: values.maintenance_scheme_id,
-        executed_items: executedItems.filter((i) => i.done),
+        executed_items: executedItems.map((item) => ({
+          item_id: item.item_id,
+          item_name: item.item_name,
+          requirement: item.requirement,
+          status: item.status,
+          executed_at: item.executed_at,
+          attachments: item.attachments,
+        })),
         execution_date:
           toApiDateTimeString(values.execution_date) ??
           formatDateTimeBySiteSetting(new Date()),
@@ -1320,24 +1325,62 @@ const MaintenancePlansPage: React.FC = () => {
                       padding: 12,
                     }}
                   >
-                    <Checkbox
-                      checked={item.done}
-                      onChange={(e) => {
-                        const next = [...executedItems];
-                        next[index] = { ...next[index], done: e.target.checked };
-                        setExecutedItems(next);
-                      }}
-                    >
+                    <Typography.Text strong>
                       {item.item_name ?? `#${item.item_id}`}
-                    </Checkbox>
+                    </Typography.Text>
                     <Typography.Paragraph
                       type="secondary"
-                      style={{ marginTop: 4, marginBottom: 0, marginLeft: 24, whiteSpace: 'pre-wrap' }}
+                      style={{ marginTop: 4, marginBottom: 8, whiteSpace: 'pre-wrap' }}
                     >
                       {item.requirement?.trim()
                         ? item.requirement.trim()
                         : '—'}
                     </Typography.Paragraph>
+                    <Row gutter={16}>
+                      <Col span={12}>
+                        <div style={{ marginBottom: 4 }}>
+                          {t(`${P}.form.itemStatus`, { defaultValue: '执行状态' })}
+                        </div>
+                        <Select
+                          style={{ width: '100%' }}
+                          placeholder={t(`${P}.form.selectItemStatus`, {
+                            defaultValue: '请选择执行状态',
+                          })}
+                          value={item.status}
+                          options={[
+                            { label: t(`${P}.executionResult.normal`), value: '正常' },
+                            { label: t(`${P}.executionResult.abnormal`), value: '异常' },
+                            { label: t(`${P}.executionResult.pending`), value: '待处理' },
+                          ]}
+                          onChange={(val: string) => {
+                            const next = [...executedItems];
+                            next[index] = { ...next[index], status: val };
+                            setExecutedItems(next);
+                          }}
+                        />
+                      </Col>
+                      <Col span={12}>
+                        <div style={{ marginBottom: 4 }}>
+                          {t(`${P}.form.itemExecutedAt`, { defaultValue: '执行时间' })}
+                        </div>
+                        <DatePicker
+                          showTime
+                          style={{ width: '100%' }}
+                          placeholder={t(`${P}.form.selectItemExecutedAt`, {
+                            defaultValue: '请选择执行时间',
+                          })}
+                          value={item.executed_at ? dayjs(item.executed_at) : null}
+                          onChange={(val) => {
+                            const next = [...executedItems];
+                            next[index] = {
+                              ...next[index],
+                              executed_at: toApiDateTimeString(val),
+                            };
+                            setExecutedItems(next);
+                          }}
+                        />
+                      </Col>
+                    </Row>
                     <div style={{ marginTop: 8 }}>
                       <LineAttachmentsUpload
                         category="maintenance_execution_item"

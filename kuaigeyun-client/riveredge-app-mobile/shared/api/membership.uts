@@ -1,0 +1,55 @@
+import { asJsonObject, fieldBool, fieldInt, fieldText } from './fields.uts'
+import { request } from './index.uts'
+
+/** 当前登录人的任职部门（主部门在前），数据来自 GET /auth/me 的 membership_departments。 */
+export class MembershipDepartment {
+	id: number = 0
+	uuid: string = ''
+	name: string = ''
+	isPrimary: boolean = false
+}
+
+export async function fetchMyMembershipDepartments(): Promise<MembershipDepartment[]> {
+	const list: MembershipDepartment[] = []
+	const rawMe = await request({
+		url: '/auth/me',
+		method: 'GET'
+	})
+	const me = asJsonObject(rawMe)
+	if (me == null) {
+		return list
+	}
+	const raw = me['membership_departments']
+	if (raw == null || !Array.isArray(raw)) {
+		return list
+	}
+	const items = raw as Array<any>
+	for (let i = 0; i < items.length; i++) {
+		const item = asJsonObject(items[i])
+		if (item == null) {
+			continue
+		}
+		const row = new MembershipDepartment()
+		row.id = fieldInt(item, 'id')
+		row.uuid = fieldText(item, 'uuid')
+		row.name = fieldText(item, 'name')
+		row.isPrimary = fieldBool(item, 'is_primary', false)
+		if (row.id > 0 && row.name != '') {
+			list.push(row)
+		}
+	}
+	return list
+}
+
+/** 唯一任职或主部门自动值；多任职且没有主部门时返回 null，由用户显式选择。 */
+export function automaticMembershipDepartment(list: MembershipDepartment[]): MembershipDepartment | null {
+	if (list.length == 1) {
+		return list[0]
+	}
+	for (let i = 0; i < list.length; i++) {
+		if (list[i].isPrimary) {
+			return list[i]
+		}
+	}
+	return null
+}

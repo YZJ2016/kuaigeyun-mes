@@ -214,6 +214,12 @@ export const workOrderApi = {
     quantity: number;
     batch_rule_id?: number;
     serial_rule_id?: number;
+    work_order_id?: number;
+    bom_lines?: Array<{
+      material_id?: number;
+      material_code?: string;
+      batch_no?: string;
+    }>;
   }) =>
     apiRequest<{
       tracking_mode: string;

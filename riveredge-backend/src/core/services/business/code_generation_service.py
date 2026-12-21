@@ -37,6 +37,14 @@ _SCOPE_FIELD_ALIASES = {
     "source_type": "sourceType",
 }
 
+# 发布 35 引入的资料型规则字段。这些字段一旦为空，不能把占位符写进正式批号/序列号。
+_STRICT_CONTEXT_FIELD_LABELS = {
+    "drawing_number": "图号",
+    "texture_code": "材质编码",
+    "supplier_serial_identifier": "供应商序列号标识码",
+}
+_RAW_MATERIAL_BATCH_FIELD = "raw_material_batch"
+
 
 def _get_context_value(context: Dict, field: str) -> Any:
     """从 context 获取字段值，兼容 snake_case 与 camelCase"""
@@ -73,12 +81,87 @@ def _count_group_code_fields_before_counter(
     return count
 
 
+def _clean_rule_context_value(value: Any) -> str:
+    return str(value or "").strip()
+
+
+def _raw_material_batch_rows(context: Dict[str, Any]) -> List[Dict[str, str]]:
+    raw_rows = context.get("raw_material_batch_lines") or []
+    if not isinstance(raw_rows, list):
+        return []
+    rows: List[Dict[str, str]] = []
+    for row in raw_rows:
+        if not isinstance(row, dict):
+            continue
+        material_code = _clean_rule_context_value(row.get("material_code"))
+        batch_no = _clean_rule_context_value(row.get("batch_no"))
+        if material_code and batch_no:
+            rows.append({"material_code": material_code, "batch_no": batch_no})
+    return rows
+
+
+def _get_raw_material_batch_for_render(
+    context: Optional[Dict[str, Any]],
+    component: Dict[str, Any],
+) -> str:
+    """取工单原材料批次；多原料必须由组件 material_code 明确指定。"""
+    if not context:
+        raise ValidationError("当前上下文没有工单原材料批次，不能生成序列号")
+
+    specified_material_code = _clean_rule_context_value(component.get("material_code"))
+    rows = _raw_material_batch_rows(context)
+    if specified_material_code:
+        values = {
+            row["batch_no"]
+            for row in rows
+            if row["material_code"] == specified_material_code
+        }
+        if not values:
+            raise ValidationError(f"工单中未找到物料 {specified_material_code} 的原材料批次")
+        if len(values) > 1:
+            raise ValidationError(f"工单物料 {specified_material_code} 存在多个原材料批次，无法唯一取值")
+        return next(iter(values))
+
+    if rows:
+        values = {row["batch_no"] for row in rows}
+    else:
+        direct = _clean_rule_context_value(context.get(_RAW_MATERIAL_BATCH_FIELD))
+        values = {direct} if direct else set()
+
+    if not values:
+        raise ValidationError("当前工单未填写原材料批次，不能生成序列号")
+    if len(values) > 1:
+        raise ValidationError("当前工单有多个原材料批次，请在序列号规则组件上填写物料编码")
+    return next(iter(values))
+
+
+def validate_strict_rule_context(
+    components: Optional[List[Dict[str, Any]]],
+    context: Optional[Dict[str, Any]],
+) -> None:
+    """发号前校验资料型字段，避免先消耗流水再把占位符写入正式号码。"""
+    if not components:
+        return
+    for comp in sorted(components, key=lambda x: x.get("order", 0)):
+        if comp.get("type") != "form_field":
+            continue
+        field_name = _clean_rule_context_value(comp.get("field_name"))
+        if field_name in _STRICT_CONTEXT_FIELD_LABELS:
+            value = _clean_rule_context_value((context or {}).get(field_name))
+            if not value:
+                label = _STRICT_CONTEXT_FIELD_LABELS[field_name]
+                raise ValidationError(f"生成编号缺少{label}，请先完善物料或供应商资料")
+        elif field_name == _RAW_MATERIAL_BATCH_FIELD:
+            _get_raw_material_batch_for_render(context, comp)
+
+
 def _get_form_field_value_for_render(
     context: Optional[Dict[str, Any]],
     field_name: str,
     *,
     group_code_field_index: int,
     group_code_field_total: int = 0,
+    component: Optional[Dict[str, Any]] = None,
 ) -> Any:
     """
     渲染表单字段值。物料规则中的 group_code 一律只取物料所属末级分组的编号。
@@ -88,6 +171,8 @@ def _get_form_field_value_for_render(
     if field_name == "group_code":
         leaf = _get_leaf_group_code(context)
         return leaf if leaf else None
+    if field_name == _RAW_MATERIAL_BATCH_FIELD:
+        return _get_raw_material_batch_for_render(context, component or {})
     return _get_context_value(context, field_name)
 
 
@@ -188,16 +273,23 @@ def _render_prefix_before_auto_counter(
             parts.append(comp.get("text") or "")
         elif ct == "form_field":
             fn = comp.get("field_name") or ""
-            val = (
-                _get_form_field_value_for_render(
-                    render_ctx,
-                    fn,
-                    group_code_field_index=group_code_field_index,
-                    group_code_field_total=group_code_field_total,
+            try:
+                val = (
+                    _get_form_field_value_for_render(
+                        render_ctx,
+                        fn,
+                        group_code_field_index=group_code_field_index,
+                        group_code_field_total=group_code_field_total,
+                        component=comp,
+                    )
+                    if render_ctx
+                    else None
                 )
-                if render_ctx
-                else None
-            )
+            except ValidationError:
+                # 前缀扫描阶段取不到工单原材料批次等上下文值时，与「表单字段无值」
+                # 同等处理：返回 None 跳过库内流水校准；正式发号的严格校验在
+                # validate_strict_rule_context 中先行完成。
+                return None
             if fn == "group_code":
                 group_code_field_index += 1
             if val is None or not str(val).strip():

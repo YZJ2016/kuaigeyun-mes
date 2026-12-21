@@ -428,7 +428,15 @@ export function resolveSalesOrderListApiParams(
     include_items: options?.includeItems === true,
   };
 
-  Object.assign(apiParams, resolveSalesOrderListLifecycleParams(searchFormValues, params));
+  const lifecycleStageIn =
+    typeof searchFormValues?.lifecycle_stage_in === 'string'
+      ? searchFormValues.lifecycle_stage_in.trim()
+      : '';
+  if (lifecycleStageIn) {
+    apiParams.lifecycle_stage_in = lifecycleStageIn;
+  } else {
+    Object.assign(apiParams, resolveSalesOrderListLifecycleParams(searchFormValues, params));
+  }
 
   if (fuzzyKeyword) {
     apiParams.keyword = fuzzyKeyword;

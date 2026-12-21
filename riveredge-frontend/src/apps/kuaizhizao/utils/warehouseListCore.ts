@@ -132,6 +132,7 @@ export function resolveWarehouseDocListParams(
     order_by: resolveOrderBy(sort),
     keyword: pickListSearchKeyword(searchFormValues),
     status: pickSearchString(searchFormValues, 'status'),
+    status_in: pickSearchString(searchFormValues, 'status_in'),
     reason_type: pickSearchString(searchFormValues, 'reason_type'),
     warehouse_id:
       pickFiniteNumber(searchFormValues, 'warehouse_id'),
@@ -335,6 +336,7 @@ export function resolveCustomerMaterialRegistrationListParams(
     order_by: resolveOrderBy(sort),
     keyword: pickListSearchKeyword(searchFormValues),
     status: pickSearchString(searchFormValues, 'status'),
+    status_in: pickSearchString(searchFormValues, 'status_in'),
     customer_id: pickFiniteNumber(searchFormValues, 'customer_id'),
     registration_date_start: registration_start_date,
     registration_date_end: registration_end_date,

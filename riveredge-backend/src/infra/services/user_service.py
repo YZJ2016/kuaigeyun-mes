@@ -426,6 +426,13 @@ class UserService:
             }
         roles = await DataScopeService.serialize_active_roles(user.id, effective_tenant_id)
 
+        requires_password_change = False
+        if effective_tenant_id is not None and not bool(getattr(user, "is_infra_admin", False)):
+            from core.services.security.password_policy_service import PasswordPolicyService
+
+            password_policy = await PasswordPolicyService.get_policy(int(effective_tenant_id))
+            requires_password_change = PasswordPolicyService.user_requires_change(user, password_policy)
+
         membership_departments: List[dict] = []
         if effective_tenant_id is not None:
             from core.models.department import Department
@@ -498,4 +505,5 @@ class UserService:
             "membership_departments": membership_departments,
             "position": position,
             "roles": roles,
+            "requires_password_change": requires_password_change,
         }

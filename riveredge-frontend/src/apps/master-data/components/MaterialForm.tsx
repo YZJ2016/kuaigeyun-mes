@@ -73,6 +73,7 @@ import { isAutoGenerateEnabled, getPageRuleCode } from '../../../utils/codeRuleP
 import { testGenerateCode } from '../../../services/codeRule';
 
 import { MaterialUnitQuickSelect } from './MaterialUnitQuickSelect';
+import { MaterialTextureSelect } from './MaterialTextureSelect';
 import { useMaterialUnitOptions } from '../hooks/useMaterialUnitOptions';
 import { useResourcePermissions } from '../../../hooks/useResourcePermissions';
 import { useUserFieldMasks } from '../../../hooks/useUserFieldMasks';
@@ -1464,7 +1465,11 @@ export const MaterialForm: React.FC<MaterialFormProps> = ({
         description: restValues.description,
         brand: restValues.brand,
         model: restValues.model,
-        texture: restValues.texture,
+        ...(restValues.textureId != null && restValues.textureId !== ''
+          ? { textureId: Number(restValues.textureId) }
+          : isEdit && (material?.textureRefId ?? (material as any)?.texture_ref_id ?? (material as any)?.textureId)
+            ? { textureId: null }
+            : {}),
         inventory_category:
           restValues.inventoryCategory == null ||
           String(restValues.inventoryCategory ?? '').trim() === ''
@@ -1709,6 +1714,15 @@ export const MaterialForm: React.FC<MaterialFormProps> = ({
     // - 仅有 inspection_stages（snake）→ normalize 写入 camel，勿当「已有」跳过
     // - 两者皆无（如 BOM 弹窗漏传）→ 从 material 详情补齐，避免回显全 none
     if (isEdit && material) {
+      const textureId =
+        material.textureRefId
+        ?? (material as { texture_ref_id?: number | null }).texture_ref_id
+        ?? (material as { textureId?: number | null }).textureId
+        ?? null;
+      vals = {
+        ...(vals as object),
+        textureId,
+      } as typeof vals;
       const valsRec = vals as
         | {
             inspectionStages?: unknown;
@@ -2938,12 +2952,21 @@ const BasicInfoTab: React.FC<BasicInfoTabProps> = ({
           />
         </div>
         <div className="material-form-basic-grid__cell">
-          <ProFormText
-            name="texture"
+          <ProFormItem
+            name="textureId"
             label={t('app.master-data.materialForm.texture')}
-            placeholder={t('app.master-data.materialForm.texturePlaceholder')}
-            rules={[{ max: 100, message: t('app.master-data.materialForm.textureMax') }]}
-          />
+            extra={
+              isEdit
+              && !(material?.textureRefId ?? (material as any)?.texture_ref_id ?? (material as any)?.textureId)
+              && material?.texture
+                ? material.texture
+                : undefined
+            }
+          >
+            <MaterialTextureSelect
+              placeholder={t('app.master-data.materialForm.texturePlaceholder')}
+            />
+          </ProFormItem>
         </div>
         <div className="material-form-basic-grid__cell">
           <ProFormSwitch

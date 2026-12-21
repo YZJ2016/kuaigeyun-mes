@@ -104,6 +104,11 @@ import {
   normalizeWarehouseListResponse,
   resolveDeliveryNoticeListParams,
 } from '../../../utils/warehouseListCore';
+import {
+  encodeSingleOrInQuery,
+  pickProTableFilterValues,
+  withColumnHeaderFilters,
+} from '../../../../../utils/proTableColumnFilters';
 import { getApiErrorMessage } from '../../../../../utils/errorHandler';
 import { getAntdModal } from '../../../../../utils/antdAppApis';
 import { lookupFreightOrderBySource } from '../../../services/logistics';
@@ -111,6 +116,7 @@ import { buildLogisticsTrackingUrl } from '../../logistics-management/tracking/l
 import { useNewShortcut } from '../../../../../hooks/useNewShortcut';
 import { withSingleNewShortcutHint } from '../../../../../utils/globalNewShortcut';
 import { fetchAllListItems } from '../../../../../utils/fetchAllListPages';
+import { capDocumentBatchPrintRows } from '../../../utils/documentBatchPrint';
 import {
   enrichDeliveryNoticesForExport,
   exportDeliveryNoticeLinesXlsx,
@@ -480,26 +486,30 @@ const DeliveryNotesPage: React.FC = () => {
     },
     ...buildDocumentAuditColumns<Record<string, unknown>>(t),
     ...deliveryNoticeCustomFieldColumns,
-    {
-      title: t('app.kuaizhizao.warehouseOutbound.col.lifecycle'),
-      dataIndex: 'lifecycle_stage',
-      fixed: 'right',
-      hideInSearch: true,
-      render: (_, record) => {
-        const lc = getDeliveryNoticeLifecycle(record as Record<string, unknown>, t);
-        return (
-          <UniLifecycle
-            percent={lc.percent}
-            stageName={lc.stageName}
-            status={lc.status}
-            subStages={lc.subStages}
-            showLabel
-            showCircleTooltip={false}
-            size="small"
-          />
-        );
+    withColumnHeaderFilters(
+      {
+        title: t('app.kuaizhizao.warehouseOutbound.col.lifecycle'),
+        dataIndex: 'lifecycle_stage',
+        fixed: 'right',
+        hideInSearch: true,
+        render: (_, record) => {
+          const lc = getDeliveryNoticeLifecycle(record as Record<string, unknown>, t);
+          return (
+            <UniLifecycle
+              percent={lc.percent}
+              stageName={lc.stageName}
+              status={lc.status}
+              subStages={lc.subStages}
+              showLabel
+              showCircleTooltip={false}
+              size="small"
+            />
+          );
+        },
       },
-    },
+      deliveryNoticeStatusValueEnum,
+      { filterMultiple: true },
+    ),
     {
       title: t('common.actions'),
       key: 'option',
@@ -730,13 +740,51 @@ const DeliveryNotesPage: React.FC = () => {
     }
   };
 
-  const handlePrint = (record: DeliveryNotice) => {
-    if (!record.id) return;
-    openPrint({ documentType: 'delivery_notice', documentId: record.id });
-  };
-
   const listRowsRef = useRef<Map<string, DeliveryNotice>>(new Map());
+  const lastListSearchRef = useRef<Record<string, unknown>>({});
   const isDeliveryNoticePrintable = (record: DeliveryNotice) => !!record.id;
+
+  const handleToolbarPrint = async (keys: React.Key[]) => {
+    let candidates: DeliveryNotice[] = [];
+    if (keys.length > 0) {
+      const fromPage = keys
+        .map((key) => listRowsRef.current.get(String(key)))
+        .filter((row): row is DeliveryNotice => row != null);
+      if (fromPage.length === keys.length) {
+        candidates = fromPage;
+      } else {
+        const listParams = resolveDeliveryNoticeListParams(lastListSearchRef.current, undefined);
+        const allRows = await fetchAllListItems<DeliveryNotice>((p) =>
+          deliveryNoticeApi.list({ ...listParams, ...p }),
+        );
+        const keySet = new Set(keys.map((key) => String(key)));
+        candidates = allRows.filter((row) => row.id != null && keySet.has(String(row.id)));
+      }
+    } else {
+      const listParams = resolveDeliveryNoticeListParams(lastListSearchRef.current, undefined);
+      candidates = await fetchAllListItems<DeliveryNotice>((p) =>
+        deliveryNoticeApi.list({ ...listParams, ...p }),
+      );
+    }
+    const printable = candidates.filter((row) => isDeliveryNoticePrintable(row));
+    if (printable.length < candidates.length) {
+      messageApi.warning(t('app.kuaizhizao.warehouseOutbound.msg.printNotSupported'));
+    }
+    const capped = capDocumentBatchPrintRows(printable);
+    if (!capped.rows.length) {
+      messageApi.warning(t('common.noData'));
+      return;
+    }
+    if (capped.truncated) {
+      messageApi.warning(t('app.kuaizhizao.documentBatchPrint.truncated', { max: 100 }));
+    }
+    const ids = capped.rows.map((row) => Number(row.id)).filter((id) => id > 0);
+    openPrint({
+      documentType: 'delivery_notice',
+      documentId: ids[0],
+      documentIds: ids,
+    });
+  };
 
   const selectedDeliveryNoticeForBatch = useMemo(
     () =>
@@ -746,13 +794,13 @@ const DeliveryNotesPage: React.FC = () => {
     [selectedRowKeys],
   );
 
-  const canToolbarPrint =
-    selectedRowKeys.length === 1 &&
-    !!selectedDeliveryNoticeForBatch[0] &&
-    isDeliveryNoticePrintable(selectedDeliveryNoticeForBatch[0]);
+  const canToolbarPrint = true;
 
   const canToolbarPrintCertificate =
-    canToolbarPrint && canPrintQualityCertificate;
+    selectedRowKeys.length === 1 &&
+    !!selectedDeliveryNoticeForBatch[0] &&
+    isDeliveryNoticePrintable(selectedDeliveryNoticeForBatch[0]) &&
+    canPrintQualityCertificate;
 
   const selectedDeliveryNoticeForPush = useMemo(
     () => (selectedRowKeys.length === 1 ? selectedDeliveryNoticeForBatch[0] : undefined),
@@ -1657,11 +1705,11 @@ const DeliveryNotesPage: React.FC = () => {
               : undefined
           }
           showPrintButton
+          printAllowBatchSelection
           printButtonDisabled={!canToolbarPrint}
           printButtonText={t('components.uniAction.print')}
-          onPrint={() => {
-            const row = selectedDeliveryNoticeForBatch[0];
-            if (row) handlePrint(row);
+          onPrint={(keys) => {
+            void handleToolbarPrint(keys);
           }}
           onExport={async (type, keys, pageData) => {
             try {
@@ -1701,13 +1749,20 @@ const DeliveryNotesPage: React.FC = () => {
           }}
           showSyncButton
           onSync={() => setSyncModalVisible(true)}
-          request={async (params, sort, _filter, searchFormValues, meta?: UniTableRequestMeta) => {
+          request={async (params, sort, filter, searchFormValues, meta?: UniTableRequestMeta) => {
             try {
-              const listParams = resolveDeliveryNoticeListParams(searchFormValues, sort);
+              const headerStatuses = pickProTableFilterValues(filter, 'lifecycle_stage');
+              const mergedSearch = {
+                ...(searchFormValues ?? {}),
+                ...(headerStatuses.length === 1 ? { status: headerStatuses[0] } : {}),
+              };
+              lastListSearchRef.current = mergedSearch as Record<string, unknown>;
+              const listParams = resolveDeliveryNoticeListParams(mergedSearch, sort);
               const response = await deliveryNoticeApi.list({
                 skip: ((params.current || 1) - 1) * (params.pageSize || 20),
                 limit: params.pageSize || 20,
                 ...listParams,
+                ...encodeSingleOrInQuery('status', headerStatuses),
               });
               const { data: raw, total } = normalizeWarehouseListResponse(response);
               const data = meta?.purpose === 'prefetch'

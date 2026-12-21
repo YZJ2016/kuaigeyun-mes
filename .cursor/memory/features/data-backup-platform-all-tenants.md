@@ -45,7 +45,7 @@ standard: 创建弹窗仅平台管理员可选「全平台所有组织」；记�
 - 全平台包若写入当前租户，该组织管理员能下载到所有租户数据
 - 平台账号常无 `tenant_id=null`；租户级必须显式传 `target_tenant_id`，不能再要求「先切换组织」
 - 权限判断用 `is_infra_admin` 标志（`_is_platform_backup_admin`），不要用 `is_infra_admin_user()`：后者要求 `tenant_id is None`，切换进组织后会误判成非平台管理员
-- 可见性：`all` 仅平台管理员；`tenant` = 归属组织 + 平台管理员（列表/详情/下载/worker-health 同一套）
+- 可见性：`all` 仅平台管理员；`tenant` = 归属组织 + 平台管理员。列表/详情/下载地址/下载还须 `_require_backup_administrator`（组织管理员或平台管理员）
 - 平台管理员列表必须 `DataBackup.all()`：指定组织备份挂在目标 `tenant_id`，若只查「当前租户|null|all」会创建成功却看不见
 - 组织侧列表：`tenant_id=当前` 且 `exclude(backup_scope=all)`，防止误挂全平台包泄露
 - Windows 默认关热重载（`RIVEREDGE_DEV_RELOAD`）；改列表过滤后须重启 8201（Caddy:8080 反代目标），只 touch `main.py` 不生效

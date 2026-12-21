@@ -114,6 +114,11 @@ import {
   resolveDemandComputationListLifecycleParams,
   LIST_LIFECYCLE_STAGE_FIELD,
 } from '../../../utils/demandComputationLifecycle'
+import {
+  encodeSingleOrInQuery,
+  pickProTableFilterValues,
+  withColumnHeaderFilters,
+} from '../../../../../utils/proTableColumnFilters'
 import { getDemandBusinessModeLabel, getDemandBusinessModeTagColor, buildDemandBusinessModeValueEnum, renderDemandBusinessModeMarkerTag } from '../../../utils/businessMode'
 import { translateDemandType, renderDemandTypeMarkerTag } from '../../../utils/demandType'
 import { DemandComputationSourceCode } from '../../../../../components/linked-document-code/DemandComputationSourceCode'
@@ -2566,30 +2571,34 @@ const DemandComputationPage: React.FC = () => {
       },
     },
     ...buildDocumentAuditColumns<DemandComputation>(t),
-    {
-      title: t('app.kuaizhizao.demandComputation.colLifecycle'),
-      dataIndex: LIST_LIFECYCLE_STAGE_FIELD,
-      key: 'lifecycle',
-      fixed: 'right',
-      hideInSearch: false,
-      valueType: 'select',
-      valueEnum: demandComputationLifecycleValueEnum,
-      fieldProps: { allowClear: true },
-      render: (_, record) => {
-        const lifecycle = getDemandComputationLifecycle(record, t)
-        return (
-          <UniLifecycle
-            percent={lifecycle.percent}
-            stageName={lifecycle.stageName}
-            status={lifecycle.status}
-            subStages={lifecycle.subStages}
-            showLabel
-            size="small"
-            showCircleTooltip={false}
-          />
-        )
+    withColumnHeaderFilters(
+      {
+        title: t('app.kuaizhizao.demandComputation.colLifecycle'),
+        dataIndex: LIST_LIFECYCLE_STAGE_FIELD,
+        key: 'lifecycle',
+        fixed: 'right',
+        hideInSearch: false,
+        valueType: 'select',
+        valueEnum: demandComputationLifecycleValueEnum,
+        fieldProps: { allowClear: true },
+        render: (_, record) => {
+          const lifecycle = getDemandComputationLifecycle(record, t)
+          return (
+            <UniLifecycle
+              percent={lifecycle.percent}
+              stageName={lifecycle.stageName}
+              status={lifecycle.status}
+              subStages={lifecycle.subStages}
+              showLabel
+              size="small"
+              showCircleTooltip={false}
+            />
+          )
+        },
       },
-    },
+      demandComputationLifecycleValueEnum,
+      { filterMultiple: true },
+    ),
     {
       title: t('common.actions'),
       key: 'option',
@@ -2786,11 +2795,20 @@ const DemandComputationPage: React.FC = () => {
         skipFuzzyPinyinClientFilter
         pinnedTabsField={LIST_LIFECYCLE_STAGE_FIELD}
         pinnedTabsValueEnum={demandComputationLifecycleValueEnum}
-        request={async (params, sort, _filter, searchFormValues) => {
-          const lifecycleParams = resolveDemandComputationListLifecycleParams(
-            searchFormValues,
-            params as Record<string, unknown>,
-          )
+        request={async (params, sort, filter, searchFormValues) => {
+          const headerStages = pickProTableFilterValues(filter, LIST_LIFECYCLE_STAGE_FIELD)
+          const mergedSearch = {
+            ...(searchFormValues ?? {}),
+            ...(headerStages.length === 1
+              ? { [LIST_LIFECYCLE_STAGE_FIELD]: headerStages[0] }
+              : {}),
+          }
+          const lifecycleParams = headerStages.length > 1
+            ? {}
+            : resolveDemandComputationListLifecycleParams(
+                mergedSearch,
+                params as Record<string, unknown>,
+              )
           const { sortBy, sortOrder } = extractProTableSort(sort)
           const orderBy =
             sortBy && sortOrder ? (sortOrder === 'desc' ? `-${sortBy}` : sortBy) : undefined
@@ -2800,6 +2818,9 @@ const DemandComputationPage: React.FC = () => {
             skip: (params.current! - 1) * params.pageSize!,
             limit: params.pageSize!,
             ...lifecycleParams,
+            ...(headerStages.length > 1
+              ? encodeSingleOrInQuery('computation_status', headerStages)
+              : {}),
             order_by: orderBy,
             business_mode: pickSearchString(searchFormValues, 'business_mode') as DemandComputation['business_mode'],
             demand_type: pickSearchString(searchFormValues, 'demand_type') as DemandComputation['demand_type'],

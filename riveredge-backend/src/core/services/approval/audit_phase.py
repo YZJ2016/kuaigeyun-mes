@@ -301,7 +301,8 @@ def derive_audit_phase(
             allowed = ["submit_review"]
 
     if entity_type == "equipment_spot_check":
-        # 点检单用业务状态表达审核，不另写已提交。关审时仍保留人工审核。
+        # 点检单用业务状态表达审核，不另写已提交。
+        # 关审时保存直接已审核；历史待审核单仍保留人工审核。
         if s in ("待执行",) or s in _DRAFT:
             phase = "draft"
             allowed = ["submit"]

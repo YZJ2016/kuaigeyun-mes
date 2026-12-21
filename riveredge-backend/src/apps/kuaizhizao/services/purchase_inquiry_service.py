@@ -437,6 +437,7 @@ class PurchaseInquiryService(AppBaseService[PurchaseInquiry]):
         skip: int = 0,
         limit: int = 20,
         lifecycle_stage: Optional[str] = None,
+        lifecycle_stage_in: Optional[str] = None,
         keyword: Optional[str] = None,
         inquiry_code: Optional[str] = None,
         inquiry_name: Optional[str] = None,
@@ -498,8 +499,24 @@ class PurchaseInquiryService(AppBaseService[PurchaseInquiry]):
                 created_at__lte=datetime.combine(created_end_date, time(23, 59, 59))
             )
 
-        lifecycle_filter = (lifecycle_stage or "").strip()
-        status_values = self._statuses_for_lifecycle_stage(lifecycle_filter)
+        from core.utils.list_query_csv import resolve_single_or_in
+
+        lifecycle_values = resolve_single_or_in(lifecycle_stage, lifecycle_stage_in)
+        lifecycle_filter = lifecycle_values[0] if len(lifecycle_values) == 1 else ""
+        status_values: Optional[Tuple[str, ...]] = None
+        if lifecycle_values:
+            collected: List[str] = []
+            unknown_stage = False
+            for stage in lifecycle_values:
+                mapped = self._statuses_for_lifecycle_stage(stage)
+                if not mapped:
+                    unknown_stage = True
+                    break
+                for value in mapped:
+                    if value not in collected:
+                        collected.append(value)
+            if not unknown_stage:
+                status_values = tuple(collected)
         if status_values:
             qs = qs.filter(status__in=list(status_values))
 
@@ -508,7 +525,7 @@ class PurchaseInquiryService(AppBaseService[PurchaseInquiry]):
         )
         primary_order, secondary_order = self._resolve_list_order_by(order_by)
 
-        if lifecycle_filter and not status_values:
+        if lifecycle_values and not status_values:
             # 未知阶段名：回退内存筛选（不应成为常态路径）
             from apps.kuaizhizao.services.document_lifecycle_service import (
                 get_purchase_inquiry_lifecycle,
@@ -516,13 +533,18 @@ class PurchaseInquiryService(AppBaseService[PurchaseInquiry]):
             )
 
             candidate_rows = await qs.order_by(primary_order, secondary_order).all()
-            norm_target = normalize_purchase_inquiry_lifecycle_stage(lifecycle_filter)
             matched_rows: List[PurchaseInquiry] = []
             for inquiry in candidate_rows:
                 lc = get_purchase_inquiry_lifecycle(inquiry, audit_required=audit_required)
                 stage_name = lc.get("current_stage_name")
                 stage_key = lc.get("current_stage_key")
-                if stage_name == norm_target or stage_key == lifecycle_filter:
+                matched = False
+                for stage in lifecycle_values:
+                    norm_target = normalize_purchase_inquiry_lifecycle_stage(stage)
+                    if stage_name == norm_target or stage_key == stage:
+                        matched = True
+                        break
+                if matched:
                     matched_rows.append(inquiry)
             sorted_rows = self._sort_inquiries_in_memory(
                 matched_rows, primary_order, secondary_order
@@ -704,6 +726,7 @@ class PurchaseInquiryService(AppBaseService[PurchaseInquiry]):
         if not source_type:
             from apps.kuaizhizao.services.manual_create_auto_lifecycle import (
                 apply_manual_create_auto_submit,
+                explicit_save_draft_requested,
             )
 
             applied = await apply_manual_create_auto_submit(
@@ -711,6 +734,7 @@ class PurchaseInquiryService(AppBaseService[PurchaseInquiry]):
                 node_key="purchase_inquiry",
                 entity_id=created_inquiry_id,
                 operator_id=created_by,
+                skip=explicit_save_draft_requested(data),
             )
             if applied:
                 return await self.get_inquiry_by_id(tenant_id, created_inquiry_id)

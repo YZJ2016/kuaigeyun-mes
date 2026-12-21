@@ -145,6 +145,11 @@ import { UniWorkflowActions } from '../../../../../components/uni-workflow-actio
 import { isManualAuditEnabled } from '../../../../../utils/auditMode';
 import { listSalesOrders } from '../../../services/sales-order';
 import { LIST_LIFECYCLE_STAGE_FIELD } from '../../../../../utils/listLifecycleStage';
+import {
+  encodeSingleOrInQuery,
+  pickProTableFilterValues,
+  withColumnHeaderFilters,
+} from '../../../../../utils/proTableColumnFilters';
 import { ListUniLifecycleCell } from '../shared/ListUniLifecycleCell';
 import { buildDocumentAuditColumns } from '../../shared/documentAuditColumns';
 import { DictionaryLabel } from '../../../../../components/dictionary-label';
@@ -170,6 +175,8 @@ import {
 import { mapAttachmentsToUploadList, normalizeDocumentAttachments } from '../../../utils/documentAttachments';
 import { buildKuaizhizaoPullCreateMenuItems, resolveKuaizhizaoDocumentAction } from '../../../constants/documentActionRegistry';
 import { useKuaizhizaoPrintModal } from '../../../hooks/useKuaizhizaoPrintModal';
+import { fetchAllListItems } from '../../../../../utils/fetchAllListPages';
+import { capDocumentBatchPrintRows } from '../../../utils/documentBatchPrint';
 import { formatBusinessDateOnly, formatDateTime, formatQuantity, formatAmount } from '../../../../../utils/format';
 import { useNumericPrecision } from '../../../../../hooks/useNumericPrecision';
 import type { SalesReturnDeliveryPullLine, SalesReturnOrderPullLine } from '../../../services/warehouse-execution';
@@ -526,6 +533,7 @@ const SalesReturnsPage: React.FC = () => {
   const [importModalVisible, setImportModalVisible] = useState(false);
   const [selectedRowKeys, setSelectedRowKeys] = useState<React.Key[]>([]);
   const tableRowsRef = useRef<SalesReturn[]>([]);
+  const lastSalesReturnListQueryRef = useRef<Record<string, unknown>>({});
   const [viewTypeState, setViewTypeState] = useState<'table' | 'help'>(() =>
     readPersistedUniTableViewType(SALES_RETURN_LIST_PERSISTENCE_ID, 'table', [
       'table',
@@ -1106,17 +1114,21 @@ const SalesReturnsPage: React.FC = () => {
       formItemProps: formDateRangeFormItemProps,
     },
     ...(salesReturnAuditColumn ? [salesReturnAuditColumn] : []),
-    {
-      title: t('app.kuaizhizao.salesReturn.colLifecycle'),
-      dataIndex: LIST_LIFECYCLE_STAGE_FIELD,
-      key: 'lifecycle',
-      fixed: 'right',
-      valueType: 'select',
-      valueEnum: salesReturnLifecycleValueEnum,
-      render: (_, record) => (
-        <ListUniLifecycleCell lifecycle={getSalesReturnLifecycle(record as any, t)} />
-      ),
-    },
+    withColumnHeaderFilters(
+      {
+        title: t('app.kuaizhizao.salesReturn.colLifecycle'),
+        dataIndex: LIST_LIFECYCLE_STAGE_FIELD,
+        key: 'lifecycle',
+        fixed: 'right',
+        valueType: 'select',
+        valueEnum: salesReturnLifecycleValueEnum,
+        render: (_, record) => (
+          <ListUniLifecycleCell lifecycle={getSalesReturnLifecycle(record as any, t)} />
+        ),
+      },
+      salesReturnLifecycleValueEnum,
+      { filterMultiple: true },
+    ),
     ...salesReturnCustomFieldColumns,
     {
       title: t('common.actions'),
@@ -2390,18 +2402,22 @@ const SalesReturnsPage: React.FC = () => {
         render: (_, record) =>
           record.return_time ? formatDateTime(record.return_time, 'YYYY-MM-DD HH:mm') : '-',
       },
-      {
-        title: t('app.kuaizhizao.salesReturn.colLifecycle'),
-        dataIndex: LIST_LIFECYCLE_STAGE_FIELD,
-        key: 'lifecycle',
-        fixed: 'right',
-        hideInSearch: false,
-        valueType: 'select',
-        valueEnum: salesReturnLifecycleValueEnum,
-        render: (_, record) => (
-          <ListUniLifecycleCell lifecycle={getSalesReturnLifecycle(record as SalesReturn, t)} />
-        ),
-      },
+      withColumnHeaderFilters(
+        {
+          title: t('app.kuaizhizao.salesReturn.colLifecycle'),
+          dataIndex: LIST_LIFECYCLE_STAGE_FIELD,
+          key: 'lifecycle',
+          fixed: 'right',
+          hideInSearch: false,
+          valueType: 'select',
+          valueEnum: salesReturnLifecycleValueEnum,
+          render: (_, record) => (
+            <ListUniLifecycleCell lifecycle={getSalesReturnLifecycle(record as SalesReturn, t)} />
+          ),
+        },
+        salesReturnLifecycleValueEnum,
+        { filterMultiple: true },
+      ),
     ],
     [salesReturnLifecycleValueEnum, t],
   );
@@ -3158,13 +3174,24 @@ const SalesReturnsPage: React.FC = () => {
               buttonText={t('components.uniAction.audit')}
             />,
           ]}
-          request={async (params, sort, _filter, searchFormValues, meta?: UniTableRequestMeta) => {
+          request={async (params, sort, filter, searchFormValues, meta?: UniTableRequestMeta) => {
             try {
-              const apiParams = resolveSalesReturnListApiParams(
-                params,
-                sort,
-                searchFormValues,
-              ) as SalesReturnListParams;
+              const headerStages = pickProTableFilterValues(filter, LIST_LIFECYCLE_STAGE_FIELD);
+              const mergedSearch = {
+                ...(searchFormValues ?? {}),
+                ...(headerStages.length === 1
+                  ? { [LIST_LIFECYCLE_STAGE_FIELD]: headerStages[0] }
+                  : {}),
+              };
+              const apiParams = {
+                ...resolveSalesReturnListApiParams(
+                  params,
+                  sort,
+                  mergedSearch,
+                ),
+                ...encodeSingleOrInQuery('status', headerStages),
+              } as SalesReturnListParams;
+              lastSalesReturnListQueryRef.current = { ...(apiParams as Record<string, unknown>) };
               const response = await warehouseApi.salesReturn.list(apiParams);
               const list = response?.data ?? [];
               const enriched = meta?.purpose === 'prefetch'
@@ -3309,12 +3336,53 @@ const SalesReturnsPage: React.FC = () => {
               selectedRecords={selectedReturnsForBatch}
               capabilityKey="print"
               permAllowed={salesReturnPerms.canPrint}
+              allowEmptyRun
               batchAllowed={(records, perm) =>
-                Boolean(perm) && records.some((record) => record.capabilities?.print?.allowed === true)
+                Boolean(perm) &&
+                (records.length === 0 ||
+                  records.some((record) => record.capabilities?.print?.allowed === true))
               }
-              singleOnly
-              onRun={async (id) => {
-                openPrint({ documentType: 'sales_return', documentId: id });
+              onRunSelected={async (ids) => {
+                const loadFilteredRows = async () =>
+                  fetchAllListItems<SalesReturn>((p) =>
+                    warehouseApi.salesReturn.list({
+                      ...lastSalesReturnListQueryRef.current,
+                      ...p,
+                    }),
+                  );
+                let candidates: SalesReturn[] = [];
+                if (ids.length > 0) {
+                  const fromPage = ids
+                    .map((id) => tableRowsRef.current.find((row) => Number(row.id) === Number(id)))
+                    .filter((row): row is SalesReturn => row != null);
+                  if (fromPage.length === ids.length) {
+                    candidates = fromPage;
+                  } else {
+                    const allRows = await loadFilteredRows();
+                    const idSet = new Set(ids.map((id) => Number(id)));
+                    candidates = allRows.filter((row) => row.id != null && idSet.has(Number(row.id)));
+                  }
+                } else {
+                  candidates = await loadFilteredRows();
+                }
+                const printable = candidates.filter((row) => row.capabilities?.print?.allowed === true);
+                if (printable.length < candidates.length) {
+                  messageApi.warning(t('app.kuaizhizao.warehouseOutbound.msg.printNotSupported'));
+                }
+                const capped = capDocumentBatchPrintRows(printable);
+                if (!capped.rows.length) {
+                  messageApi.warning(t('common.noData'));
+                  return;
+                }
+                if (capped.truncated) {
+                  messageApi.warning(t('app.kuaizhizao.documentBatchPrint.truncated', { max: 100 }));
+                }
+                const printIds = capped.rows.map((row) => Number(row.id)).filter((id) => id > 0);
+                openPrint({
+                  documentType: 'sales_return',
+                  documentId: printIds[0],
+                  documentIds: printIds,
+                });
               }}
               labels={{
                 single: t('components.uniAction.print'),

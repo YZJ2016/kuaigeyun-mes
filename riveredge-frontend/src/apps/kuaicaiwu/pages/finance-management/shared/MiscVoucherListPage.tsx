@@ -147,6 +147,12 @@ import {
   payableLedgerRecognitionLabel,
 } from '../../../../../utils/documentLedgerRecognition';
 import { MiscVoucherCounterpartyPayeeSection } from './MiscVoucherCounterpartyPayeeSection';
+import { useCurrentUser } from '../../../../../hooks/useCurrentUser';
+import {
+  resolveDepartmentOnPersonChange,
+  usePurchaseDepartmentOptions,
+  type PersonMembershipDepartment,
+} from '../../../../kuaizhizao/pages/purchase-management/shared/PurchaseDepartmentFormField';
 
 type VoucherKind = 'income' | 'expense';
 type AuditEntityType = 'other_income' | 'other_expense' | 'other_expense_application';
@@ -538,6 +544,9 @@ export const MiscVoucherListPage: React.FC<MiscVoucherListPageProps> = ({
   const tableRowsRef = useRef<VoucherRow[]>([]);
   const perms = useResourcePermissions(resource);
   const miscCategoryPerms = useResourcePermissions('kuaicaiwu:finance-misc-category');
+  const currentUser = useCurrentUser();
+  const isExpenseDocumentKind = kind === 'expense' && documentVariant !== 'expense_application';
+  const { options: expenseDepartmentOptions } = usePurchaseDepartmentOptions(isExpenseDocumentKind);
   const { openPrint, PrintModal } = useKuaizhizaoPrintModal();
   const auditEnabled = useAuditRequired(auditEntityType, true);
   const miscAuditColumn = useMemo(
@@ -1927,6 +1936,23 @@ export const MiscVoucherListPage: React.FC<MiscVoucherListPageProps> = ({
     service,
     t,
   ]);
+
+  useEffect(() => {
+    if (!isOtherExpenseDoc || !isCreatePage || !expenseDepartmentOptions.length) return;
+    const form = formRef.current;
+    if (!form) return;
+    const existing = form.getFieldValue('department_id');
+    if (existing != null && existing !== '') return;
+    const userWithMemberships = currentUser as (typeof currentUser & {
+      membership_departments?: PersonMembershipDepartment[] | null;
+    }) | undefined;
+    const payload = resolveDepartmentOnPersonChange(userWithMemberships, expenseDepartmentOptions);
+    if (payload.department_id == null) return;
+    form.setFieldsValue({
+      department_id: payload.department_id,
+      department_name: payload.department_name,
+    });
+  }, [currentUser, expenseDepartmentOptions, isCreatePage, isOtherExpenseDoc]);
 
   const miscVoucherFormPageHeader = (
     <>

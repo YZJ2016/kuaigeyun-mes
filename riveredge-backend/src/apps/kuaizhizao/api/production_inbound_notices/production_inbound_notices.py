@@ -98,6 +98,7 @@ async def list_notices(
     limit: int = Query(20, ge=1, le=1000),
     keyword: Optional[str] = Query(None),
     status: Optional[str] = Query(None),
+    status_in: Optional[str] = Query(None, description="逗号分隔状态，与 status 二选一"),
     work_order_id: Optional[int] = Query(None),
     current_user: User = Depends(get_current_user),
     tenant_id: int = Depends(get_current_tenant),
@@ -108,6 +109,7 @@ async def list_notices(
         limit=limit,
         keyword=keyword,
         status=status,
+        status_in=status_in,
         work_order_id=work_order_id,
         viewer_id=current_user.id,
     )

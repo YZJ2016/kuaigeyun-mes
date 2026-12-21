@@ -11,7 +11,7 @@ from apps.kuaicaiwu.services.partner_statement_line_service import (
 class _ExpandStubStatementSvc:
     call_count = 0
 
-    async def get_statement_line_detail(self, tenant_id, doc_type, doc_id):
+    async def load_source_document_lines_for_expand(self, tenant_id, doc_type, doc_id):
         type(self).call_count += 1
         return {
             "items": [
@@ -36,7 +36,7 @@ async def test_expand_skips_already_materialized_lines():
         "source_line_id": 850,
         "statement_amount": 80,
     }
-    out = await svc.expand_preview_lines_to_material_lines(1, [already], stub)
+    out = await svc.expand_preview_lines_from_source_documents(1, [already], stub)
     assert len(out) == 1
     assert out[0]["source_line_id"] == 850
     assert _ExpandStubStatementSvc.call_count == 0
@@ -55,7 +55,7 @@ async def test_expand_document_header_still_loads_detail():
         "prior_stated_amount": 90,
         "amount_including_tax": 999,
     }
-    out = await svc.expand_preview_lines_to_material_lines(1, [header], stub)
+    out = await svc.expand_preview_lines_from_source_documents(1, [header], stub)
     assert len(out) == 2
     by_id = {r["source_line_id"]: r for r in out}
     assert by_id[850]["doc_amount"] == 100
@@ -71,7 +71,7 @@ async def test_expand_material_line_uses_statement_basis_not_header_tax():
     svc = PartnerStatementLineService()
 
     class _TaxStub:
-        async def get_statement_line_detail(self, tenant_id, doc_type, doc_id):
+        async def load_source_document_lines_for_expand(self, tenant_id, doc_type, doc_id):
             return {
                 "items": [
                     {
@@ -94,10 +94,10 @@ async def test_expand_material_line_uses_statement_basis_not_header_tax():
         "tax_amount": 1832.57,
         "amount_including_tax": 15929.20,
     }
-    inclusive = await svc.expand_preview_lines_to_material_lines(
+    inclusive = await svc.expand_preview_lines_from_source_documents(
         1, [header], _TaxStub(), "tax_inclusive"
     )
-    exclusive = await svc.expand_preview_lines_to_material_lines(
+    exclusive = await svc.expand_preview_lines_from_source_documents(
         1, [header], _TaxStub(), "tax_exclusive"
     )
     assert inclusive[0]["doc_amount"] == 7079.60

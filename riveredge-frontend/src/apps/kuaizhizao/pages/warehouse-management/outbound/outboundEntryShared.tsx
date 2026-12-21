@@ -21,6 +21,11 @@ import {
   type WarehouseSelectOption,
 } from '../inbound/inboundEntryShared';
 import type { Material } from '../../../../master-data/types/material';
+import {
+  filterPurchaseDepartmentOptionsByMembershipUuids,
+  resolveAutoPurchaseDepartmentFromMembership,
+  type PersonMembershipDepartment,
+} from '../../purchase-management/shared/PurchaseDepartmentFormField';
 
 function flattenDepartmentTree(items: DepartmentTreeItem[]): DepartmentTreeItem[] {
   const out: DepartmentTreeItem[] = [];
@@ -92,12 +97,57 @@ export function pickDepartmentFormValues(
   };
 }
 
+export function pickDepartmentFormValuesFromMemberships(
+  memberships: readonly PersonMembershipDepartment[] | null | undefined,
+  departmentOptions: OutboundPickDepartmentOption[],
+): PickDepartmentFormValues {
+  if (memberships == null) {
+    return {
+      pick_department_id: null,
+      pick_department_code: null,
+      pick_department_name: null,
+    };
+  }
+  const scoped = filterPurchaseDepartmentOptionsByMembershipUuids(
+    memberships.map((item) => item.uuid),
+    departmentOptions,
+  );
+  const auto = resolveAutoPurchaseDepartmentFromMembership(memberships, scoped);
+  if (!auto.department_id) {
+    return {
+      pick_department_id: null,
+      pick_department_code: null,
+      pick_department_name: null,
+    };
+  }
+  const row = scoped.find((item) => item.value === auto.department_id);
+  return {
+    pick_department_id: auto.department_id,
+    pick_department_code: row?.code || null,
+    pick_department_name: row
+      ? departmentNameFromOptionLabel(row.label)
+      : auto.department_name || null,
+  };
+}
+
 export function useApplyPickDepartmentFromPerson(
   departmentOptions: OutboundPickDepartmentOption[] | undefined,
 ) {
   const form = Form.useFormInstance();
-  return useCallback((personDepartment: PersonDepartmentFields) => {
-    form.setFieldsValue(pickDepartmentFormValues(personDepartment, departmentOptions ?? []));
+  return useCallback((
+    personDepartmentOrMemberships:
+      | PersonDepartmentFields
+      | readonly PersonMembershipDepartment[]
+      | null,
+  ) => {
+    const options = departmentOptions ?? [];
+    if (Array.isArray(personDepartmentOrMemberships) || personDepartmentOrMemberships == null) {
+      form.setFieldsValue(
+        pickDepartmentFormValuesFromMemberships(personDepartmentOrMemberships, options),
+      );
+      return;
+    }
+    form.setFieldsValue(pickDepartmentFormValues(personDepartmentOrMemberships, options));
   }, [departmentOptions, form]);
 }
 
@@ -107,6 +157,7 @@ export function useOutboundPickDepartmentSelect(enabled = true) {
   const [departmentId, setDepartmentId] = useState<number | undefined>();
   const [departmentCode, setDepartmentCode] = useState<string | undefined>();
   const [departmentName, setDepartmentName] = useState<string | undefined>();
+  const [memberships, setMemberships] = useState<PersonMembershipDepartment[] | null>(null);
 
   useEffect(() => {
     if (!enabled) return;
@@ -156,23 +207,56 @@ export function useOutboundPickDepartmentSelect(enabled = true) {
     setDepartmentId(undefined);
     setDepartmentCode(undefined);
     setDepartmentName(undefined);
+    setMemberships(null);
   }, []);
 
+  const scopedOptions = useMemo(() => {
+    if (memberships == null) return options;
+    return filterPurchaseDepartmentOptionsByMembershipUuids(
+      memberships.map((item) => item.uuid),
+      options,
+    ) as OutboundPickDepartmentOption[];
+  }, [memberships, options]);
+
   const mergedOptions = useMemo(() => {
-    if (departmentId == null || departmentId <= 0) return options;
-    if (options.some((o) => o.value === departmentId)) return options;
+    if (departmentId == null || departmentId <= 0) return scopedOptions;
+    if (scopedOptions.some((o) => o.value === departmentId)) return scopedOptions;
     const fallbackLabel =
       departmentCode && departmentName
         ? `${departmentCode} - ${departmentName}`
         : departmentName || departmentCode || `#${departmentId}`;
     return [
       { value: departmentId, label: fallbackLabel, code: departmentCode },
-      ...options,
+      ...scopedOptions,
     ];
-  }, [departmentCode, departmentId, departmentName, options]);
+  }, [departmentCode, departmentId, departmentName, scopedOptions]);
 
   const applyPersonDepartment = useCallback((personDepartment: PersonDepartmentFields) => {
-    const fields = pickDepartmentFormValues(personDepartment, options);
+    const fields = pickDepartmentFormValues(personDepartment, scopedOptions);
+    setDepartmentId(fields.pick_department_id ?? undefined);
+    setDepartmentCode(fields.pick_department_code ?? undefined);
+    setDepartmentName(fields.pick_department_name ?? undefined);
+  }, [scopedOptions]);
+
+  const scopePersonMemberships = useCallback((
+    nextMemberships: readonly PersonMembershipDepartment[] | null,
+  ) => {
+    setMemberships(nextMemberships == null ? null : [...nextMemberships]);
+  }, []);
+
+  const applyPersonMemberships = useCallback((
+    nextMemberships: readonly PersonMembershipDepartment[] | null,
+  ) => {
+    const list = nextMemberships == null ? null : [...nextMemberships];
+    setMemberships(list);
+    const scoped =
+      list == null
+        ? options
+        : (filterPurchaseDepartmentOptionsByMembershipUuids(
+            list.map((item) => item.uuid),
+            options,
+          ) as OutboundPickDepartmentOption[]);
+    const fields = pickDepartmentFormValuesFromMemberships(list, scoped);
     setDepartmentId(fields.pick_department_id ?? undefined);
     setDepartmentCode(fields.pick_department_code ?? undefined);
     setDepartmentName(fields.pick_department_name ?? undefined);
@@ -206,6 +290,8 @@ export function useOutboundPickDepartmentSelect(enabled = true) {
     departmentId,
     handleDepartmentChange,
     applyPersonDepartment,
+    applyPersonMemberships,
+    scopePersonMemberships,
     restoreFromDetail,
     reset,
     toPayload,

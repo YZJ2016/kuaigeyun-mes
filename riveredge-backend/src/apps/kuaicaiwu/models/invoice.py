@@ -41,6 +41,7 @@ class Invoice(BaseModel):
     tax_amount = fields.DecimalField(max_digits=16, decimal_places=4, description="税额")
     total_amount = fields.DecimalField(max_digits=16, decimal_places=4, description="价税合计")
     tax_rate = fields.DecimalField(max_digits=6, decimal_places=4, default=0.13, description="税率")
+    currency = fields.CharField(max_length=10, default="CNY", description="币种")
 
     # 日期
     invoice_date = fields.DateField(description="开票日期")

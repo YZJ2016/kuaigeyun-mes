@@ -64,7 +64,7 @@ export const PartnerSettlementAccountsFormTable: React.FC<PartnerSettlementAccou
               style={{ margin: 0 }}
               rules={[{ max: 200, message: t('field.partner.settlementAccountNameMaxLength') }]}
             >
-              <Input placeholder={t('field.partner.settlementAccountNamePlaceholder')} size="small" allowClear />
+              <Input placeholder={t('field.partner.settlementAccountNamePlaceholder')}  allowClear />
             </Form.Item>
           ),
         },
@@ -78,7 +78,7 @@ export const PartnerSettlementAccountsFormTable: React.FC<PartnerSettlementAccou
               style={{ margin: 0 }}
               rules={[{ max: 200, message: t('field.partner.settlementBankNameMaxLength') }]}
             >
-              <Input placeholder={t('field.partner.settlementBankNamePlaceholder')} size="small" allowClear />
+              <Input placeholder={t('field.partner.settlementBankNamePlaceholder')}  allowClear />
             </Form.Item>
           ),
         },
@@ -92,7 +92,7 @@ export const PartnerSettlementAccountsFormTable: React.FC<PartnerSettlementAccou
               style={{ margin: 0 }}
               rules={[{ max: 64, message: t('field.partner.settlementBankAccountMaxLength') }]}
             >
-              <Input placeholder={t('field.partner.settlementBankAccountPlaceholder')} size="small" allowClear />
+              <Input placeholder={t('field.partner.settlementBankAccountPlaceholder')}  allowClear />
             </Form.Item>
           ),
         },

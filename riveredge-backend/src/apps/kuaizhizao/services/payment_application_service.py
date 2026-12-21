@@ -561,6 +561,7 @@ class PaymentApplicationService(AppBaseService[PaymentApplication]):
             app_id = app.id
         from apps.kuaizhizao.services.manual_create_auto_lifecycle import (
             apply_manual_create_auto_submit,
+            explicit_save_draft_requested,
         )
 
         await apply_manual_create_auto_submit(
@@ -568,7 +569,7 @@ class PaymentApplicationService(AppBaseService[PaymentApplication]):
             node_key="payment_application",
             entity_id=app_id,
             operator_id=created_by,
-            skip=skip_manual_create_auto_submit,
+            skip=skip_manual_create_auto_submit or explicit_save_draft_requested(data),
         )
         return await self.get_by_id(tenant_id, app_id)
 

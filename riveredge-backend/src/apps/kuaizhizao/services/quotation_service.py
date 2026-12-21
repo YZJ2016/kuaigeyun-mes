@@ -855,12 +855,13 @@ class QuotationService:
                 **header_amount_split(item_rows, stored="inclusive"),
             )
             quotation = await Quotation.get(id=quotation.id)
-            should_submit = bool(auto_submit)
-            if not should_submit:
-                from apps.kuaizhizao.services.manual_create_auto_lifecycle import (
-                    is_manual_create_auto_submit_enabled,
-                )
+            from apps.kuaizhizao.services.manual_create_auto_lifecycle import (
+                explicit_save_draft_requested,
+                is_manual_create_auto_submit_enabled,
+            )
 
+            should_submit = bool(auto_submit) and not explicit_save_draft_requested(quotation_data)
+            if not should_submit and not explicit_save_draft_requested(quotation_data):
                 should_submit = await is_manual_create_auto_submit_enabled(
                     tenant_id, "quotation"
                 )
@@ -1752,6 +1753,7 @@ class QuotationService:
         limit: int = 100,
         status: Optional[str] = None,
         lifecycle_stage: Optional[str] = None,
+        lifecycle_stage_in: Optional[str] = None,
         salesman_id: Optional[int] = None,
         customer_id: Optional[int] = None,
         start_date: Optional[date] = None,
@@ -1773,12 +1775,15 @@ class QuotationService:
         query = Quotation.filter(tenant_id=tenant_id, deleted_at__isnull=True)
 
         query = await self._apply_quotation_list_scope(query, tenant_id, current_user, list_scope)
-        lifecycle_filter = (lifecycle_stage or "").strip()
+        from core.utils.list_query_csv import resolve_single_or_in
+
+        lifecycle_values = resolve_single_or_in(lifecycle_stage, lifecycle_stage_in)
+        lifecycle_filter = lifecycle_values[0] if len(lifecycle_values) == 1 else ""
         if quotation_series_code and str(quotation_series_code).strip():
             query = query.filter(
                 quotation_series_code=str(quotation_series_code).strip()
             )
-        if status and not lifecycle_filter:
+        if status and not lifecycle_values:
             query = query.filter(status=status)
         if salesman_id is not None and int(salesman_id) > 0:
             query = query.filter(salesman_id=int(salesman_id))
@@ -1842,10 +1847,24 @@ class QuotationService:
                 )
         order_clause = order_by if order_by else "-created_at"
 
-        if lifecycle_filter:
+        if len(lifecycle_values) == 1:
             query = await self._apply_quotation_lifecycle_query(
-                tenant_id, query, lifecycle_filter
+                tenant_id, query, lifecycle_values[0]
             )
+        elif len(lifecycle_values) > 1:
+            matched_ids: List[int] = []
+            seen_ids = set()
+            for stage in lifecycle_values:
+                stage_query = await self._apply_quotation_lifecycle_query(
+                    tenant_id, query, stage
+                )
+                stage_ids = await stage_query.order_by(order_clause).values_list("id", flat=True)
+                for oid in stage_ids:
+                    oid_int = int(oid)
+                    if oid_int not in seen_ids:
+                        seen_ids.add(oid_int)
+                        matched_ids.append(oid_int)
+            query = query.filter(id__in=matched_ids or [0])
         total = await query.count()
         quotations = await query.offset(skip).limit(limit).order_by(order_clause)
         from apps.kuaizhizao.services.document_lifecycle_service import get_quotation_lifecycle

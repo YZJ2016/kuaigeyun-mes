@@ -139,6 +139,11 @@ import {
   QUALITY_INSPECTION_PINNED_STATUS_FIELD,
   resolveQualityInspectionListParams,
 } from '../../../utils/qualityInspectionListCore';
+import {
+  encodeSingleOrInQuery,
+  pickProTableFilterValues,
+  withColumnHeaderFilters,
+} from '../../../../../utils/proTableColumnFilters';
 import dayjs from 'dayjs';
 import { formatQuantityWithUnit } from '../../../../../utils/materialUnitDisplay';
 import { formatQuantity } from '../../../../../utils/format';
@@ -340,6 +345,13 @@ const IncomingInspectionPage: React.FC = () => {
   const inspectionDocStatusValueEnum = useMemo(
     () => buildQualityInspectionDocStatusValueEnum(t),
     [t],
+  );
+  const inspectionLifecycleFilterValueEnum = useMemo(
+    () => ({
+      待检验: inspectionDocStatusValueEnum['待检验'],
+      已检验: inspectionDocStatusValueEnum['已检验'],
+    }),
+    [inspectionDocStatusValueEnum],
   );
   const inspectionQualityStatusValueEnum = useMemo(
     () => buildQualityInspectionQualityStatusValueEnum(t),
@@ -1745,26 +1757,30 @@ const IncomingInspectionPage: React.FC = () => {
     ...buildDocumentAuditColumns<IncomingInspection>(t),
     ...inspectionCustomFieldColumns,
     ...(incomingAuditColumn ? [incomingAuditColumn] : []),
-    {
-      title: t('app.kuaizhizao.quality.common.columns.lifecycle'),
-      dataIndex: 'lifecycle_stage',
-      fixed: 'right',
-      hideInSearch: true,
-      render: (_, record) => {
-        const lifecycle = getIncomingInspectionLifecycle(record as Record<string, unknown>);
-        return (
-          <UniLifecycle
-            percent={lifecycle.percent}
-            stageName={lifecycle.stageName}
-            status={lifecycle.status}
-            subStages={lifecycle.subStages}
-            showLabel
-            size="small"
-            showCircleTooltip={false}
-          />
-        );
+    withColumnHeaderFilters(
+      {
+        title: t('app.kuaizhizao.quality.common.columns.lifecycle'),
+        dataIndex: 'lifecycle_stage',
+        fixed: 'right',
+        hideInSearch: true,
+        render: (_, record) => {
+          const lifecycle = getIncomingInspectionLifecycle(record as Record<string, unknown>);
+          return (
+            <UniLifecycle
+              percent={lifecycle.percent}
+              stageName={lifecycle.stageName}
+              status={lifecycle.status}
+              subStages={lifecycle.subStages}
+              showLabel
+              size="small"
+              showCircleTooltip={false}
+            />
+          );
+        },
       },
-    },
+      inspectionLifecycleFilterValueEnum,
+      { filterMultiple: true },
+    ),
     {
       title: t('common.actions'),
       key: 'action',
@@ -1773,7 +1789,7 @@ const IncomingInspectionPage: React.FC = () => {
       render: (_, record) => renderIncomingRowNodes(record),
     },
   ], SALES_DOC_LIST_FIELD_RANK),
-    [t, incomingAuditColumn, inspectionCustomFieldColumns, inspectionDocStatusValueEnum, inspectionQualityStatusValueEnum],
+    [t, incomingAuditColumn, inspectionCustomFieldColumns, inspectionDocStatusValueEnum, inspectionLifecycleFilterValueEnum, inspectionQualityStatusValueEnum],
   );
 
   const conductFormUsesLargeWidth = hasInspectionPlanSteps(
@@ -1933,13 +1949,19 @@ const IncomingInspectionPage: React.FC = () => {
         showAdvancedSearch={true}
         pinnedTabsField={QUALITY_INSPECTION_PINNED_STATUS_FIELD}
         skipFuzzyPinyinClientFilter
-        request={async (params, sort, _filter, searchFormValues, meta?: UniTableRequestMeta) => {
+        request={async (params, sort, filter, searchFormValues, meta?: UniTableRequestMeta) => {
           try {
-            const listParams = resolveQualityInspectionListParams(searchFormValues, sort);
+            const headerStatuses = pickProTableFilterValues(filter, 'lifecycle_stage');
+            const mergedSearch = {
+              ...(searchFormValues ?? {}),
+              ...(headerStatuses.length === 1 ? { status: headerStatuses[0] } : {}),
+            };
+            const listParams = resolveQualityInspectionListParams(mergedSearch, sort);
             const response = await qualityApi.incomingInspection.list({
               skip: (params.current! - 1) * params.pageSize!,
               limit: params.pageSize,
               ...listParams,
+              ...encodeSingleOrInQuery('status', headerStatuses),
               ...urlListFiltersRef.current,
             });
             const { data: raw, total } = normalizeQualityInspectionListResponse(response);

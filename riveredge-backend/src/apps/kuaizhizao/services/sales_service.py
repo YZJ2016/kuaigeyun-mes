@@ -331,6 +331,7 @@ class SalesForecastService(AppBaseService[SalesForecast]):
 
         from apps.kuaizhizao.services.manual_create_auto_lifecycle import (
             apply_manual_create_auto_submit,
+            explicit_save_draft_requested,
         )
 
         applied = await apply_manual_create_auto_submit(
@@ -338,6 +339,7 @@ class SalesForecastService(AppBaseService[SalesForecast]):
             node_key="sales_forecast",
             entity_id=forecast_id,
             operator_id=created_by,
+            skip=explicit_save_draft_requested(forecast_data),
         )
         if applied:
             return await self.get_sales_forecast_by_id(tenant_id, forecast_id)
@@ -410,8 +412,13 @@ class SalesForecastService(AppBaseService[SalesForecast]):
         query = SalesForecast.filter(tenant_id=tenant_id, deleted_at__isnull=True)
 
         # 应用过滤条件
-        if filters.get('status'):
-            query = query.filter(status=filters['status'])
+        from core.utils.list_query_csv import resolve_single_or_in
+
+        status_values = resolve_single_or_in(filters.get('status'), filters.get('status_in'))
+        if len(status_values) == 1:
+            query = query.filter(status=status_values[0])
+        elif len(status_values) > 1:
+            query = query.filter(status__in=status_values)
         if filters.get('forecast_period'):
             query = query.filter(forecast_period=filters['forecast_period'])
         if filters.get('start_date'):

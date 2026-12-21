@@ -1090,6 +1090,7 @@ class PackingBindingService(AppBaseService[PackingBinding]):
         packing_material_name: Optional[str] = None,
         binding_method: Optional[str] = None,
         seal_status: Optional[str] = None,
+        seal_status_in: Optional[str] = None,
         source_type: Optional[str] = None,
         bound_at_from: Optional[Any] = None,
         bound_at_to: Optional[Any] = None,
@@ -1136,8 +1137,13 @@ class PackingBindingService(AppBaseService[PackingBinding]):
             query = query.filter(packing_material_name__icontains=pmn)
         if binding_method:
             query = query.filter(binding_method=binding_method)
-        if seal_status:
-            query = query.filter(seal_status=seal_status.strip())
+        from core.utils.list_query_csv import resolve_single_or_in
+
+        seal_values = resolve_single_or_in(seal_status, seal_status_in)
+        if len(seal_values) == 1:
+            query = query.filter(seal_status=seal_values[0])
+        elif len(seal_values) > 1:
+            query = query.filter(seal_status__in=seal_values)
         st = (source_type or "").strip()
         if st == "finished_goods_receipt":
             query = query.filter(finished_goods_receipt_id__isnull=False)

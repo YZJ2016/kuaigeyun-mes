@@ -186,7 +186,7 @@ const SuppliersPage: React.FC = () => {
         [
           { field: 'code', required: true, labelKey: 'field.supplier.code' },
           { field: 'name', required: true, labelKey: 'field.supplier.name' },
-          { field: 'shortName', labelKey: 'field.supplier.shortName' },
+          { field: 'shortName', labelKey: 'field.supplier.serialIdentifier' },
           { field: 'category', labelKey: 'field.supplier.category' , options: importDropdownLabelsFromCodeLabelMap(dictLabelMaps.CUSTOMER_CATEGORY ?? {}) },
           { field: 'contactPerson', labelKey: 'field.supplier.contactPerson' },
           { field: 'contactTitle', labelKey: 'field.supplier.contactTitle' , options: importDropdownLabelsFromCodeLabelMap(dictLabelMaps.CONTACT_TITLE ?? {}) },
@@ -707,7 +707,7 @@ const SuppliersPage: React.FC = () => {
       const headers = [
         t('field.supplier.code'),
         t('field.supplier.name'),
-        t('field.supplier.shortName'),
+        t('field.supplier.serialIdentifier'),
         t('field.supplier.category'),
         t('field.supplier.contactPerson'),
         t('field.supplier.contactTitle'),
@@ -816,7 +816,7 @@ const SuppliersPage: React.FC = () => {
       ),
     },
     {
-      title: t('field.supplier.shortName'),
+      title: t('field.supplier.serialIdentifier'),
       dataIndex: 'shortName',
       width: 96,
       minWidth: 96,
@@ -992,7 +992,7 @@ const SuppliersPage: React.FC = () => {
   const detailColumnsBasic: ProDescriptionsItemProps<Supplier>[] = [
     { title: t('field.supplier.code'), dataIndex: 'code', copyable: true },
     { title: t('field.supplier.name'), dataIndex: 'name' },
-    { title: t('field.supplier.shortName'), dataIndex: 'shortName' },
+    { title: t('field.supplier.serialIdentifier'), dataIndex: 'shortName' },
     {
       title: t('field.supplier.category'),
       dataIndex: 'category',

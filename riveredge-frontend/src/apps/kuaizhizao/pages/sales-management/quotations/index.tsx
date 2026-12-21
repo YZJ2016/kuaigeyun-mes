@@ -115,6 +115,11 @@ import { OrderLineVariantAttributesCell } from '../../../../master-data/componen
 import { parseVariantAttributesValue } from '../../../../master-data/components/VariantAttributeFields';
 import { ListPageTemplate, DetailDrawerTemplate, DetailDrawerSection, DRAWER_CONFIG, MODAL_CONFIG, MODAL_ABOVE_DETAIL_SIDECHAIN_OFFSET, MODAL_NESTED_ABOVE_PARENT_OFFSET, DocumentFormPageLayout, DocumentFormPageHeaderActions, DOCUMENT_DETAIL_PAGE_TITLE_STYLE, useDetailDrawerDescriptionItems } from '../../../../../components/layout-templates';
 import { LIST_LIFECYCLE_STAGE_FIELD } from '../../../../../utils/listLifecycleStage';
+import {
+  encodeSingleOrInQuery,
+  pickProTableFilterValues,
+  withColumnHeaderFilters,
+} from '../../../../../utils/proTableColumnFilters';
 import { ListUniLifecycleCell } from '../shared/ListUniLifecycleCell';
 import { DocumentBasicStamps } from '../sales-orders/components/SalesOrderBasicStamps';
 import { createListAuditPhaseColumn } from '../shared/listAuditPhaseColumn';
@@ -286,6 +291,7 @@ const quotationEditPath = (id: number) => `${QUOTATION_LIST_PATH}/${id}/edit`;
 import { KUAIZHIZAO_QUOTATION_FIELD_RESOURCE as QUOTATION_FIELD_RESOURCE } from '../../../../../constants/fieldPermissionResources';
 import { resolveDocumentStackedPartyPrimary } from '../../../utils/documentFieldDisplay';
 import { fetchAllListItems } from '../../../../../utils/fetchAllListPages';
+import { capDocumentBatchPrintRows } from '../../../utils/documentBatchPrint';
 import {
   exportQuotationItemsXlsx,
   exportQuotationsXlsx,
@@ -790,6 +796,7 @@ const QuotationsPage: React.FC = () => {
   );
   const dataViewModeRef = useRef<'order' | 'detail'>('order');
   const lastQuotationsFlatCacheRef = useRef<Quotation[]>([]);
+  const lastQuotationListQueryRef = useRef<Record<string, unknown>>({});
   const pendingListReloadRef = useRef(false);
   const queryClient = useQueryClient();
   const [listScopeFilter, setListScopeFilter] = useState<QuotationListScope>(resolveDefaultQuotationListScope);
@@ -1418,20 +1425,24 @@ const QuotationsPage: React.FC = () => {
     },
     ...buildDocumentAuditColumns<Quotation>(t),
     ...(quotationAuditColumn ? [quotationAuditColumn] : []),
-    {
-      title: t('app.kuaizhizao.quotation.colLifecycle'),
-      dataIndex: LIST_LIFECYCLE_STAGE_FIELD,
-      fixed: 'right',
-      order: 40,
-      valueType: 'select',
-      valueEnum: quotationLifecycleValueEnum,
-      render: (_, record) => (
-        <ListUniLifecycleCell
-          lifecycle={getQuotationLifecycle(record, quotationAuditRequired, t)}
-          withSubStages
-        />
-      ),
-    },
+    withColumnHeaderFilters(
+      {
+        title: t('app.kuaizhizao.quotation.colLifecycle'),
+        dataIndex: LIST_LIFECYCLE_STAGE_FIELD,
+        fixed: 'right',
+        order: 40,
+        valueType: 'select',
+        valueEnum: quotationLifecycleValueEnum,
+        render: (_, record) => (
+          <ListUniLifecycleCell
+            lifecycle={getQuotationLifecycle(record, quotationAuditRequired, t)}
+            withSubStages
+          />
+        ),
+      },
+      quotationLifecycleValueEnum,
+      { filterMultiple: true },
+    ),
     ...quotationCustomFieldColumns,
     {
       title: t('common.actions'),
@@ -1635,19 +1646,23 @@ const QuotationsPage: React.FC = () => {
               );
             },
           },
-          {
-            title: t('app.kuaizhizao.quotation.colLifecycle'),
-            dataIndex: LIST_LIFECYCLE_STAGE_FIELD,
-            fixed: 'right',
-            hideInSearch: false,
-            valueEnum: quotationLifecycleValueEnum,
-            render: (_, record) => (
-              <ListUniLifecycleCell
-                lifecycle={getQuotationLifecycle(record, quotationAuditRequired, t)}
-                withSubStages
-              />
-            ),
-          },
+          withColumnHeaderFilters(
+            {
+              title: t('app.kuaizhizao.quotation.colLifecycle'),
+              dataIndex: LIST_LIFECYCLE_STAGE_FIELD,
+              fixed: 'right',
+              hideInSearch: false,
+              valueEnum: quotationLifecycleValueEnum,
+              render: (_, record) => (
+                <ListUniLifecycleCell
+                  lifecycle={getQuotationLifecycle(record, quotationAuditRequired, t)}
+                  withSubStages
+                />
+              ),
+            },
+            quotationLifecycleValueEnum,
+            { filterMultiple: true },
+          ),
         ],
         GLOBAL_DOC_DETAIL_TABLE_FIELD_RANK,
       ),
@@ -2449,30 +2464,69 @@ const QuotationsPage: React.FC = () => {
 
   const handleToolbarPrint = useCallback(
     async (keys: React.Key[]) => {
-      if (!keys || keys.length !== 1) {
-        messageApi.warning(t('app.kuaizhizao.quotation.selectOneValid'));
-        return;
+      const loadFilteredRows = async () =>
+        fetchAllListItems<Quotation>((p) =>
+          listQuotations({
+            ...lastQuotationListQueryRef.current,
+            ...p,
+          }),
+        );
+      let candidates: Quotation[] = [];
+      if (keys.length > 0) {
+        const fromPage = keys
+          .map((key) => lastQuotationsFlatCacheRef.current.find((row) => String(row.id) === String(key)))
+          .filter((row): row is Quotation => row != null);
+        if (fromPage.length === keys.length) {
+          candidates = fromPage;
+        } else {
+          const allRows = await loadFilteredRows();
+          const keySet = new Set(keys.map((key) => String(key)));
+          candidates = allRows.filter((row) => row.id != null && keySet.has(String(row.id)));
+        }
+      } else {
+        candidates = await loadFilteredRows();
       }
-      const numericId = Number(keys[0]);
-      if (!Number.isFinite(numericId) || numericId <= 0) {
-        messageApi.warning(t('app.kuaizhizao.quotation.selectOneValid'));
-        return;
-      }
-      try {
-        const latest = await getQuotation(numericId);
-        if (!latest.capabilities?.print_formal?.allowed) {
-          messageApi.warning(
-            quotationCapabilityReasonMessage(latest.capabilities?.print_formal?.reason, t) ||
-              t('app.kuaizhizao.quotation.formalPrintDenied'),
-          );
+      if (candidates.length === 1) {
+        const numericId = Number(candidates[0]?.id);
+        if (!Number.isFinite(numericId) || numericId <= 0) {
+          messageApi.warning(t('app.kuaizhizao.quotation.selectOneValid'));
           return;
         }
-        await handlePrint(latest);
-      } catch (error: any) {
-        messageApi.error(error?.message || t('app.kuaizhizao.quotation.loadFailed'));
+        try {
+          const latest = await getQuotation(numericId);
+          if (!latest.capabilities?.print_formal?.allowed) {
+            messageApi.warning(
+              quotationCapabilityReasonMessage(latest.capabilities?.print_formal?.reason, t) ||
+                t('app.kuaizhizao.quotation.formalPrintDenied'),
+            );
+            return;
+          }
+          await handlePrint(latest);
+        } catch (error: any) {
+          messageApi.error(error?.message || t('app.kuaizhizao.quotation.loadFailed'));
+        }
+        return;
       }
+      const printable = candidates.filter((row) => row.capabilities?.print_formal?.allowed === true);
+      if (printable.length < candidates.length) {
+        messageApi.warning(t('app.kuaizhizao.warehouseOutbound.msg.printNotSupported'));
+      }
+      const capped = capDocumentBatchPrintRows(printable);
+      if (!capped.rows.length) {
+        messageApi.warning(t('common.noData'));
+        return;
+      }
+      if (capped.truncated) {
+        messageApi.warning(t('app.kuaizhizao.documentBatchPrint.truncated', { max: 100 }));
+      }
+      const ids = capped.rows.map((row) => Number(row.id)).filter((id) => id > 0);
+      openPrint({
+        documentType: 'quotation',
+        documentId: ids[0],
+        documentIds: ids,
+      });
     },
-    [handlePrint, messageApi, quotationAuditRequired, t],
+    [handlePrint, messageApi, openPrint, t],
   );
 
   const handleToolbarRevision = useCallback(
@@ -3196,6 +3250,7 @@ const QuotationsPage: React.FC = () => {
         price_type: normalizeSalesPriceType(values.price_type),
         discount_amount: Number(values.discount_amount ?? 0) || 0,
         items: submitItems,
+        ...(commit ? {} : { skipPostCreateLifecycle: true }),
       },
       { autoSubmit: false },
     );
@@ -4735,7 +4790,7 @@ const QuotationsPage: React.FC = () => {
                       <Button
                         key="toolbar-print-direct"
                         icon={<PrinterOutlined />}
-                        disabled={Boolean(toolbarPrintDisabledReason) || selectedRowKeys.length !== 1}
+                        disabled={Boolean(toolbarPrintDisabledReason)}
                         onClick={() => void handleToolbarPrint(selectedRowKeys)}
                       >
                         {t('components.uniAction.print')}
@@ -4828,21 +4883,24 @@ const QuotationsPage: React.FC = () => {
           }}
           showSyncButton
           onSync={() => setSyncModalVisible(true)}
-          request={async (params, sort, _filter, searchFormValues, meta?: UniTableRequestMeta) => {
+          request={async (params, sort, filter, searchFormValues, meta?: UniTableRequestMeta) => {
             const isPrefetch = meta?.purpose === 'prefetch';
             try {
+              const headerStages = pickProTableFilterValues(filter, LIST_LIFECYCLE_STAGE_FIELD);
+              const mergedSearch = {
+                ...(searchFormValues ?? {}),
+                ...encodeSingleOrInQuery(LIST_LIFECYCLE_STAGE_FIELD, headerStages),
+              };
               const { date_start: startDate, date_end: endDate } = parseSalesReportDateRange(
-                searchFormValues ?? {},
+                mergedSearch,
                 ['date_range'],
               );
               const { sortBy, sortOrder } = extractProTableSort(sort);
-              const lifecycleParams = resolveQuotationListLifecycleParams(searchFormValues, params);
+              const lifecycleParams = resolveQuotationListLifecycleParams(mergedSearch, params);
               const orderBy =
                 sortBy && sortOrder ? (sortOrder === 'desc' ? `-${sortBy}` : sortBy) : undefined;
               const customerIdRaw = pickSearchString(searchFormValues, 'customer_id');
-              const response = await listQuotations({
-                skip: ((params.current || 1) - 1) * (params.pageSize || 20),
-                limit: params.pageSize || 20,
+              const listQuery = {
                 ...lifecycleParams,
                 keyword: pickListSearchKeyword(searchFormValues),
                 quotation_code: pickSearchString(searchFormValues, 'quotation_code'),
@@ -4857,6 +4915,12 @@ const QuotationsPage: React.FC = () => {
                 order_by: orderBy,
                 list_scope: params.list_scope,
                 include_items: true,
+              };
+              lastQuotationListQueryRef.current = listQuery;
+              const response = await listQuotations({
+                skip: ((params.current || 1) - 1) * (params.pageSize || 20),
+                limit: params.pageSize || 20,
+                ...listQuery,
               });
               if (!isPrefetch) {
                 setListTotal(response.total ?? 0);

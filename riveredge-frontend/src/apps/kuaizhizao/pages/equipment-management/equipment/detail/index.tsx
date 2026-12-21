@@ -78,6 +78,7 @@ function equipmentStatusTag(
     正常: { text: t('app.kuaizhizao.equipment.statusNormal'), color: 'success' },
     运行中: { text: t('app.kuaizhizao.equipment.statusRunning'), color: 'processing' },
     待机: { text: t('app.kuaizhizao.equipment.statusStandby'), color: 'default' },
+    报修中: { text: t('app.kuaizhizao.equipment.statusRepairReported'), color: 'warning' },
     故障: { text: t('app.kuaizhizao.equipment.statusFault'), color: 'error' },
     维修中: { text: t('app.kuaizhizao.equipment.statusRepairing'), color: 'warning' },
     停用: { text: t('app.kuaizhizao.equipment.statusDisabled'), color: 'default' },

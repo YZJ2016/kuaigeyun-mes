@@ -357,11 +357,16 @@ class ReportService:
         tenant_id: int,
         warehouse_id: Optional[int] = None,
     ) -> List[Dict[str, Any]]:
-        """即时库存按物料+仓库合计。收发存汇总与明细共用这一份快照。"""
+        """即时库存按物料+仓库合计。收发存汇总与明细共用这一份快照。
+
+        spec 477：既无库存流水又无来源单据的批次数量不滚入结存，
+        避免主数据直建/异常同步产生的悬空批号虚增期初与期末。
+        """
         rows = await self._load_inventory_rows(
             tenant_id,
             warehouse_id=warehouse_id,
             include_expired=True,
+            require_movement_or_source=True,
         )
         grouped: Dict[tuple, Dict[str, Any]] = {}
         for r in rows:
@@ -2708,6 +2713,48 @@ class ReportService:
                 row["storage_area_name"] = area.name
                 row["storage_area_code"] = area.code
 
+    async def _load_movement_batch_keys(
+        self,
+        tenant_id: int,
+        *,
+        material_ids: Optional[List[int]] = None,
+    ) -> set:
+        """收发存结存来源核验：全期库存流水出现过的（物料, 批号）键集。
+
+        批号两侧用同一展示归一化（DEFAULT 占位不暴露），空批号与占位批号可互配。
+        只按物料+批号匹配，不带仓库/库位：历史行仓库可能未归属（0），
+        调拨后同批多仓各自有流水，收窄维度反而会误杀有流水的真实批次。
+        """
+        from apps.kuaizhizao.models.material_stock_movement import MaterialStockMovement
+
+        query = MaterialStockMovement.filter(tenant_id=tenant_id)
+        ids = [int(mid) for mid in (material_ids or []) if int(mid or 0) > 0]
+        if ids:
+            query = query.filter(material_id__in=ids)
+        rows = await query.distinct().values_list("material_id", "batch_no")
+        keys = set()
+        for mid, raw_batch in rows:
+            keys.add((int(mid), self._normalize_batch_no_for_report(raw_batch)))
+        return keys
+
+    def _material_batch_has_provenance(
+        self,
+        batch: Any,
+        movement_batch_keys: Optional[set],
+    ) -> bool:
+        """批次有来源单据（source_doc_*）或全期任一库存流水即为真源批次。"""
+        if getattr(batch, "source_doc_id", None):
+            return True
+        if str(getattr(batch, "source_doc_code", None) or "").strip():
+            return True
+        if movement_batch_keys is None:
+            return False
+        key = (
+            int(batch.material_id),
+            self._normalize_batch_no_for_report(getattr(batch, "batch_no", None)),
+        )
+        return key in movement_batch_keys
+
     async def _load_inventory_rows(
         self,
         tenant_id: int,
@@ -2716,6 +2763,8 @@ class ReportService:
         batch_number: Optional[str] = None,
         include_expired: bool = False,
         include_zero_stock: bool = False,
+        *,
+        require_movement_or_source: bool = False,
     ) -> List[Dict[str, Any]]:
         from apps.master_data.constants.batch_quality_status import QUALIFIED
         from apps.master_data.models.material_batch import MaterialBatch
@@ -2771,6 +2820,15 @@ class ReportService:
             batches = await batch_query.prefetch_related("material").all()
         await self._heal_material_batches_ledger_quantities(batches)
         lines = await line_query.all()
+        movement_batch_keys: Optional[set] = None
+        if require_movement_or_source:
+            line_material_ids = [
+                int(row.material_id) for row in lines if row.material_id is not None
+            ]
+            movement_batch_keys = await self._load_movement_batch_keys(
+                tenant_id,
+                material_ids=sorted({*batch_material_ids, *line_material_ids}),
+            )
 
         line_wh_map: Dict[int, Any] = {}
         line_wh_ids = {int(l.warehouse_id) for l in lines if l.warehouse_id}
@@ -2795,6 +2853,12 @@ class ReportService:
                     wh_name_cache=wh_name_cache,
                 )
                 if not self._material_batch_matches_warehouse_filter(resolved_wh_id, main_warehouse_filter_id):
+                    continue
+                if require_movement_or_source and not self._material_batch_has_provenance(
+                    b,
+                    movement_batch_keys,
+                ):
+                    # spec 477：既无库存流水又无来源单据的批次不滚入收发存结存
                     continue
                 expiry_iso = to_api_isoformat(b.expiry_date) if b.expiry_date else None
                 qty = float(b.quantity or 0)
@@ -2836,6 +2900,12 @@ class ReportService:
                     "location_code": getattr(b, "location_code", None),
                 })
         for l in lines:
+            if require_movement_or_source and not self._material_batch_has_provenance(
+                l,
+                movement_batch_keys,
+            ):
+                # spec 477：线边结存与主仓批次同一口径，无流水且无来源单不滚入
+                continue
             qty = float((l.quantity or 0) - (l.reserved_quantity or 0))
             aux_qty = float(
                 getattr(l, "aux_quantity", None)

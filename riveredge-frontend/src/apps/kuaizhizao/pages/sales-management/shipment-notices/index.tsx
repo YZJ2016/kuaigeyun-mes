@@ -137,6 +137,11 @@ import { LinkedOqcPanel } from '../../quality-management/components/LinkedInspec
 import { getShipmentNoticeLifecycle, buildShipmentNoticeLifecycleValueEnum, resolveShipmentNoticeListApiParams } from '../../../utils/shipmentNoticeLifecycle';
 import { UniLifecycleStepper } from '../../../../../components/uni-lifecycle';
 import { LIST_LIFECYCLE_STAGE_FIELD } from '../../../../../utils/listLifecycleStage';
+import {
+  encodeSingleOrInQuery,
+  pickProTableFilterValues,
+  withColumnHeaderFilters,
+} from '../../../../../utils/proTableColumnFilters';
 import { ListUniLifecycleCell } from '../shared/ListUniLifecycleCell';
 import { DocumentPushProgressBar, DOCUMENT_PROGRESS_COLUMN_DEFAULTS, DETAIL_TABLE_PROGRESS_COLUMN_DEFAULTS } from '../shared/DocumentPushProgressBar';
 import {
@@ -186,6 +191,7 @@ import { QuantityWithUnitDisplay } from '../../../../../components/quantity-with
 import { extractProTableSort } from '../../../../../utils/tableQueryKey';
 import { formDateRangeFormItemProps } from '../../../../../utils/formDate';
 import { fetchAllListItems } from '../../../../../utils/fetchAllListPages';
+import { capDocumentBatchPrintRows } from '../../../utils/documentBatchPrint';
 import { downloadRecordsAsXlsx } from '../../../../../utils/exportRecordsXlsx';
 import {
   referenceDisplayToIdOptions,
@@ -315,6 +321,7 @@ const ShipmentNoticesPage: React.FC = () => {
   const shipmentNoticeEntityName = t('app.kuaizhizao.shipmentNotice.entityName');
   const statusMap = useMemo(
     () => ({
+      草稿: { text: t('documentStatus.draft'), color: 'default' },
       待发货: { text: t('app.kuaizhizao.shipmentNotice.statusPending'), color: 'default' },
       已通知: { text: t('app.kuaizhizao.shipmentNotice.statusNotified'), color: 'processing' },
       已出库: { text: t('app.kuaizhizao.shipmentNotice.statusShipped'), color: 'success' },
@@ -426,6 +433,7 @@ const ShipmentNoticesPage: React.FC = () => {
   const [importVisible, setImportVisible] = useState(false);
   const [selectedRowKeys, setSelectedRowKeys] = useState<React.Key[]>([]);
   const tableRowsRef = useRef<ShipmentNotice[]>([]);
+  const lastShipmentNoticeListQueryRef = useRef<Record<string, unknown>>({});
 
   const pullSourceOrderIdRef = useRef<number | undefined>(undefined);
   const [pullSourceOrderId, setPullSourceOrderId] = useState<number | undefined>();
@@ -857,17 +865,21 @@ const ShipmentNoticesPage: React.FC = () => {
       formItemProps: formDateRangeFormItemProps,
     },
     shipmentNoticeAuditColumn,
-    {
-      title: t('app.kuaizhizao.salesOrder.lifecycle'),
-      dataIndex: LIST_LIFECYCLE_STAGE_FIELD,
-      key: 'lifecycle',
-      fixed: 'right',
-      valueType: 'select',
-      valueEnum: shipmentNoticeLifecycleValueEnum,
-      render: (_, record) => (
-        <ListUniLifecycleCell lifecycle={getShipmentNoticeLifecycle(record as any, t)} />
-      ),
-    },
+    withColumnHeaderFilters(
+      {
+        title: t('app.kuaizhizao.salesOrder.lifecycle'),
+        dataIndex: LIST_LIFECYCLE_STAGE_FIELD,
+        key: 'lifecycle',
+        fixed: 'right',
+        valueType: 'select',
+        valueEnum: shipmentNoticeLifecycleValueEnum,
+        render: (_, record) => (
+          <ListUniLifecycleCell lifecycle={getShipmentNoticeLifecycle(record as any, t)} />
+        ),
+      },
+      shipmentNoticeLifecycleValueEnum,
+      { filterMultiple: true },
+    ),
     ...shipmentNoticeCustomFieldColumns,
     {
       title: t('common.actions'),
@@ -1039,19 +1051,23 @@ const ShipmentNoticesPage: React.FC = () => {
           );
         },
       },
-      {
-        title: t('app.kuaizhizao.salesOrder.lifecycle'),
-        dataIndex: LIST_LIFECYCLE_STAGE_FIELD,
-        key: 'lifecycle',
-        fixed: 'right',
-        hideInSearch: false,
-        valueEnum: shipmentNoticeLifecycleValueEnum,
-        render: (_, record) => (
-          <ListUniLifecycleCell
-            lifecycle={getShipmentNoticeLifecycle(record as Record<string, unknown>, t)}
-          />
-        ),
-      },
+      withColumnHeaderFilters(
+        {
+          title: t('app.kuaizhizao.salesOrder.lifecycle'),
+          dataIndex: LIST_LIFECYCLE_STAGE_FIELD,
+          key: 'lifecycle',
+          fixed: 'right',
+          hideInSearch: false,
+          valueEnum: shipmentNoticeLifecycleValueEnum,
+          render: (_, record) => (
+            <ListUniLifecycleCell
+              lifecycle={getShipmentNoticeLifecycle(record as Record<string, unknown>, t)}
+            />
+          ),
+        },
+        shipmentNoticeLifecycleValueEnum,
+        { filterMultiple: true },
+      ),
     ],
     [shipmentNoticeLifecycleValueEnum, t],
   );
@@ -1791,6 +1807,7 @@ const ShipmentNoticesPage: React.FC = () => {
         notes: standardValues.notes ?? values.notes,
         attachments: normalizeDocumentAttachments(standardValues.attachments ?? values.attachments),
         items: payloadItems,
+        ...(shouldCommit ? {} : { skipPostCreateLifecycle: true }),
       });
       const createdId = Number((created as { id?: number })?.id);
       if (Number.isFinite(createdId) && createdId > 0) {
@@ -1809,7 +1826,7 @@ const ShipmentNoticesPage: React.FC = () => {
           await shipmentNoticeApi.commit(createdId);
         } catch (error: unknown) {
           setEditingId(createdId);
-          setEditingBusinessStatus('待发货');
+          setEditingBusinessStatus('草稿');
           setEditingReviewStatus('草稿');
           editFormRef.current?.setFieldsValue({
             sales_order_id: values.sales_order_id,
@@ -2621,7 +2638,7 @@ const ShipmentNoticesPage: React.FC = () => {
 
   const shipmentNoticeCanCommitEdit =
     isCreatePage
-    || (['待发货'].includes(String(editingBusinessStatus ?? '').trim())
+    || (['待发货', '草稿'].includes(String(editingBusinessStatus ?? '').trim())
       && ['', '草稿', 'draft', 'DRAFT', '已驳回', '审核驳回', 'rejected'].includes(
         String(editingReviewStatus ?? '').trim(),
       ));
@@ -2834,12 +2851,53 @@ const ShipmentNoticesPage: React.FC = () => {
               selectedRecords={selectedNoticesForBatch}
               capabilityKey="print"
               permAllowed={shipmentNoticePerms.canPrint}
+              allowEmptyRun
               batchAllowed={(records, perm) =>
-                Boolean(perm) && records.some((record) => record.capabilities?.print?.allowed === true)
+                Boolean(perm) &&
+                (records.length === 0 ||
+                  records.some((record) => record.capabilities?.print?.allowed === true))
               }
-              singleOnly
-              onRun={async (id) => {
-                openPrint({ documentType: 'shipment_notice', documentId: id });
+              onRunSelected={async (ids) => {
+                const loadFilteredRows = async () =>
+                  fetchAllListItems<ShipmentNotice>((p) =>
+                    shipmentNoticeApi.list({
+                      ...lastShipmentNoticeListQueryRef.current,
+                      ...p,
+                    }),
+                  );
+                let candidates: ShipmentNotice[] = [];
+                if (ids.length > 0) {
+                  const fromPage = ids
+                    .map((id) => tableRowsRef.current.find((row) => Number(row.id) === Number(id)))
+                    .filter((row): row is ShipmentNotice => row != null);
+                  if (fromPage.length === ids.length) {
+                    candidates = fromPage;
+                  } else {
+                    const allRows = await loadFilteredRows();
+                    const idSet = new Set(ids.map((id) => Number(id)));
+                    candidates = allRows.filter((row) => row.id != null && idSet.has(Number(row.id)));
+                  }
+                } else {
+                  candidates = await loadFilteredRows();
+                }
+                const printable = candidates.filter((row) => row.capabilities?.print?.allowed === true);
+                if (printable.length < candidates.length) {
+                  messageApi.warning(t('app.kuaizhizao.warehouseOutbound.msg.printNotSupported'));
+                }
+                const capped = capDocumentBatchPrintRows(printable);
+                if (!capped.rows.length) {
+                  messageApi.warning(t('common.noData'));
+                  return;
+                }
+                if (capped.truncated) {
+                  messageApi.warning(t('app.kuaizhizao.documentBatchPrint.truncated', { max: 100 }));
+                }
+                const printIds = capped.rows.map((row) => Number(row.id)).filter((id) => id > 0);
+                openPrint({
+                  documentType: 'shipment_notice',
+                  documentId: printIds[0],
+                  documentIds: printIds,
+                });
               }}
               labels={{
                 single: t('components.uniAction.print'),
@@ -2877,13 +2935,19 @@ const ShipmentNoticesPage: React.FC = () => {
               messageApi.error(error?.message || t('common.exportFailed'));
             }
           }}
-          request={async (params, sort, _filter, searchFormValues) => {
+          request={async (params, sort, filter, searchFormValues) => {
             try {
+              const headerStages = pickProTableFilterValues(filter, LIST_LIFECYCLE_STAGE_FIELD);
+              const mergedSearch = {
+                ...(searchFormValues ?? {}),
+                ...encodeSingleOrInQuery(LIST_LIFECYCLE_STAGE_FIELD, headerStages),
+              };
               const apiParams = resolveShipmentNoticeListApiParams(
                 params,
                 sort,
-                searchFormValues,
+                mergedSearch,
               ) as ShipmentNoticeListParams;
+              lastShipmentNoticeListQueryRef.current = { ...(apiParams as Record<string, unknown>) };
               const response = await shipmentNoticeApi.list(apiParams);
               const rawNotices = response?.data ?? [];
               const notices = await enrichShipmentNoticeRecordsWithCustomFields(rawNotices);
@@ -3026,7 +3090,7 @@ const ShipmentNoticesPage: React.FC = () => {
                 resourcePrefix={SHIPMENT_NOTICE_RESOURCE}
                 statusField="status"
                 reviewStatusField="review_status"
-                draftStatuses={['待发货']}
+                draftStatuses={['待发货', '草稿']}
                 pendingStatuses={['待审核']}
                 approvedStatuses={['审核通过', '已通过', '已审核']}
                 rejectedStatuses={['审核驳回', '已驳回']}

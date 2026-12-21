@@ -120,11 +120,25 @@ async def execute_audit_action(
         raise ValidationError(f"实体 {entity_type} 未在任何 manifest.audit 中声明为可审核")
 
     permission_action = action_permission_for(action)
+    required_codes = _uni_audit_required_permission_codes(entry.resource, permission_action)
+    if entity_type == "partner_statement":
+        from apps.kuaicaiwu.models.partner_statement import PartnerStatement
+        from apps.kuaicaiwu.services.partner_statement_access import statement_action_codes
+
+        stmt = await PartnerStatement.get_or_none(
+            tenant_id=tenant_id, id=entity_id, deleted_at__isnull=True
+        )
+        partner_type = str(getattr(stmt, "partner_type", "") or "").strip() or None
+        typed_codes: list[str] = []
+        for code in required_codes:
+            action_name = code.rsplit(":", 1)[-1]
+            typed_codes.extend(statement_action_codes(action_name, partner_type))
+        required_codes = list(dict.fromkeys(typed_codes))
     await ensure_permission_codes(
         auth,
         tenant_id,
         request,
-        _uni_audit_required_permission_codes(entry.resource, permission_action),
+        required_codes,
         require_all=False,
     )
 
@@ -159,11 +173,22 @@ async def execute_audit_edit(
         raise ValidationError(f"实体 {entity_type} 未在任何 manifest.audit 中声明为可审核")
 
     comment = payload.pop("comment", None) if isinstance(payload, dict) else None
+    required_codes = [f"{entry.resource}:update"]
+    if entity_type == "partner_statement":
+        from apps.kuaicaiwu.models.partner_statement import PartnerStatement
+        from apps.kuaicaiwu.services.partner_statement_access import statement_action_codes
+
+        stmt = await PartnerStatement.get_or_none(
+            tenant_id=tenant_id, id=entity_id, deleted_at__isnull=True
+        )
+        partner_type = str(getattr(stmt, "partner_type", "") or "").strip() or None
+        required_codes = statement_action_codes("update", partner_type)
     await ensure_permission_codes(
         auth,
         tenant_id,
         request,
-        [f"{entry.resource}:update"],
+        required_codes,
+        require_all=False,
     )
     return await execute_uni_audit_edit(
         entity_type=entity_type,

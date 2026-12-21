@@ -116,6 +116,7 @@ export interface DemandComputationListParams {
   /** 兼容后端筛选：MRP≈MTS、LRP≈MTO（列表请优先用 business_mode） */
   computation_type?: 'MRP' | 'LRP';
   computation_status?: string;
+  computation_status_in?: string;
   business_mode?: 'MTS' | 'MTO' | 'ATO';
   demand_type?: 'sales_forecast' | 'sales_order' | 'demand_plan';
   start_date?: string;

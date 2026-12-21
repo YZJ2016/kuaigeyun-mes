@@ -2140,11 +2140,16 @@ class SalesOrderService:
                 created_by=created_by,
                 selected_item_ids=item_ids,
             )
-            await self.apply_push_default_mode_after_create(
-                tenant_id=tenant_id,
-                sales_order_id=sales_order_id,
-                created_by=created_by,
+            from apps.kuaizhizao.services.manual_create_auto_lifecycle import (
+                explicit_save_draft_requested,
             )
+
+            if not explicit_save_draft_requested(sales_order_data):
+                await self.apply_push_default_mode_after_create(
+                    tenant_id=tenant_id,
+                    sales_order_id=sales_order_id,
+                    created_by=created_by,
+                )
             return
         if source_type == "sales_contract":
             release_lines = getattr(sales_order_data, "document_flow_release_lines", None)
@@ -2857,6 +2862,7 @@ class SalesOrderService:
         status: Optional[str] = None,
         review_status: Optional[str] = None,
         lifecycle_stage: Optional[str] = None,
+        lifecycle_stage_in: Optional[str] = None,
         start_date: Optional[date] = None,
         end_date: Optional[date] = None,
         customer_id: Optional[int] = None,
@@ -2887,10 +2893,13 @@ class SalesOrderService:
             current_user=current_user,
             list_scope=list_scope,
         )
-        lifecycle_filter = (lifecycle_stage or "").strip()
-        if status and not lifecycle_filter:
+        from core.utils.list_query_csv import resolve_single_or_in
+
+        lifecycle_values = resolve_single_or_in(lifecycle_stage, lifecycle_stage_in)
+        lifecycle_filter = lifecycle_values[0] if len(lifecycle_values) == 1 else ""
+        if status and not lifecycle_values:
             query = query.filter(status=status)
-        if review_status and not lifecycle_filter:
+        if review_status and not lifecycle_values:
             query = query.filter(review_status=review_status)
         if start_date:
             query = query.filter(order_date__gte=start_date)
@@ -3080,24 +3089,58 @@ class SalesOrderService:
 
         order_clause = order_by if order_by else "-created_at"
 
-        if lifecycle_filter:
+        if lifecycle_values:
             from apps.kuaizhizao.services.document_lifecycle_service import (
                 normalize_sales_order_lifecycle_filter,
             )
 
-            target = normalize_sales_order_lifecycle_filter(lifecycle_filter)
-            if target == "已取消":
-                query = query.filter(status__in=["CANCELLED", "已取消"])
-                total = await query.count()
-                orders = await query.offset(skip).limit(limit).order_by(order_clause)
-            elif target == "已关闭":
-                query = query.filter(status__in=["CLOSED", "已关闭", "closed"])
-                total = await query.count()
-                orders = await query.offset(skip).limit(limit).order_by(order_clause)
+            if len(lifecycle_values) == 1:
+                lifecycle_filter = lifecycle_values[0]
+                target = normalize_sales_order_lifecycle_filter(lifecycle_filter)
+                if target == "已取消":
+                    query = query.filter(status__in=["CANCELLED", "已取消"])
+                    total = await query.count()
+                    orders = await query.offset(skip).limit(limit).order_by(order_clause)
+                elif target == "已关闭":
+                    query = query.filter(status__in=["CLOSED", "已关闭", "closed"])
+                    total = await query.count()
+                    orders = await query.offset(skip).limit(limit).order_by(order_clause)
+                else:
+                    matched_ids = await self._sales_order_ids_matching_lifecycle(
+                        tenant_id, query, lifecycle_filter, order_clause
+                    )
+                    total = len(matched_ids)
+                    page_ids = matched_ids[skip : skip + limit]
+                    if page_ids:
+                        fetched = await SalesOrder.filter(
+                            tenant_id=tenant_id, id__in=page_ids
+                        ).order_by(order_clause)
+                        by_id = {int(o.id): o for o in fetched}
+                        orders = [by_id[oid] for oid in page_ids if oid in by_id]
+                    else:
+                        orders = []
             else:
-                matched_ids = await self._sales_order_ids_matching_lifecycle(
-                    tenant_id, query, lifecycle_filter, order_clause
-                )
+                matched_ids: List[int] = []
+                seen_ids = set()
+                for stage in lifecycle_values:
+                    target = normalize_sales_order_lifecycle_filter(stage)
+                    if target == "已取消":
+                        stage_ids = await query.filter(
+                            status__in=["CANCELLED", "已取消"]
+                        ).order_by(order_clause).values_list("id", flat=True)
+                    elif target == "已关闭":
+                        stage_ids = await query.filter(
+                            status__in=["CLOSED", "已关闭", "closed"]
+                        ).order_by(order_clause).values_list("id", flat=True)
+                    else:
+                        stage_ids = await self._sales_order_ids_matching_lifecycle(
+                            tenant_id, query, stage, order_clause
+                        )
+                    for oid in stage_ids:
+                        oid_int = int(oid)
+                        if oid_int not in seen_ids:
+                            seen_ids.add(oid_int)
+                            matched_ids.append(oid_int)
                 total = len(matched_ids)
                 page_ids = matched_ids[skip : skip + limit]
                 if page_ids:

@@ -1026,24 +1026,12 @@ export default function LoginPage() {
         return;
       }
 
-      // 如果选择了组织，使用选中的组织ID
-      let tenant_id: number | undefined = undefined;
-      if (selectedTenant && selectedTenant.tenant_id) {
-        tenant_id = selectedTenant.tenant_id;
-      } else if (values.tenant_domain && values.tenant_domain.trim().length > 0) {
-        // 如果没有选中组织但输入了组织代码，提示用户选择
-        message.warning(t('pages.login.selectTenantHint'));
-        return;
-      }
-      // 如果不填写组织代码，tenant_id 为 undefined，将注册到默认组织
-
-      // 提交个人注册（邮箱、邀请码、短信验证码不在表单中收集）
+      // 提交个人注册（邮箱、邀请码、短信验证码不在表单中收集；不再按组织编号加入）
       const registerResponse = await registerPersonal({
         username: values.username,
         phone: values.phone,
         password: values.password,
         full_name: values.full_name && values.full_name.trim() !== '' ? values.full_name : undefined,
-        tenant_id: tenant_id,
       });
 
       if (registerResponse) {
@@ -1054,13 +1042,12 @@ export default function LoginPage() {
           const loginResponse = await login({
             username: values.username,
             password: values.password,
-            tenant_id: tenant_id,
           });
 
           if (loginResponse && loginResponse.access_token) {
             setToken(loginResponse.access_token);
             // 优先使用登录响应中的 tenant_id（因为 Token 中包含的组织上下文）
-            const tenantId = loginResponse.user?.tenant_id || tenant_id || loginResponse.default_tenant_id;
+            const tenantId = loginResponse.user?.tenant_id || loginResponse.default_tenant_id;
             if (tenantId) {
               setTenantId(tenantId);
             }

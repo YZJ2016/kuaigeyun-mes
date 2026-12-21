@@ -80,6 +80,11 @@ import { UniLifecycle, UniLifecycleStepper } from '../../../../../components/uni
 import { storageAreaApi, storageLocationApi } from '../../../../master-data/services/warehouse';
 import dayjs from 'dayjs';
 import { resolveListLifecycleStageFromSearch } from '../../../../../utils/listLifecycleStage';
+import {
+  encodeSingleOrInQuery,
+  pickProTableFilterValues,
+  withColumnHeaderFilters,
+} from '../../../../../utils/proTableColumnFilters';
 import DocumentAttachmentsField from '../../../components/DocumentAttachmentsField';
 import {
   buildDocumentLineAuxQuantityDetailColumn,
@@ -1203,6 +1208,15 @@ const InventoryTransferPage: React.FC = () => {
    */
   const workflowStatusValueEnum = useMemo(() => buildWarehouseWorkflowStatusValueEnum(t), [t]);
   const transferModeValueEnum = useMemo(() => buildInventoryTransferModeValueEnum(t), [t]);
+  const inventoryTransferLifecycleFilterValueEnum = useMemo(
+    () => ({
+      draft: { text: t('app.kuaizhizao.warehouseCommon.statusDraft') },
+      in_progress: { text: t('app.kuaizhizao.inventoryTransfer.statusInProgress') },
+      completed: { text: t('app.kuaizhizao.warehouseCommon.statusCompleted') },
+      cancelled: { text: t('app.kuaizhizao.warehouseCommon.statusCancelled') },
+    }),
+    [t],
+  );
 
   const columns: ProColumns<InventoryTransfer>[] = useMemo(() => alignProColumns<InventoryTransfer>([
     {
@@ -1334,26 +1348,30 @@ const InventoryTransferPage: React.FC = () => {
     },
     ...buildDocumentAuditColumns<InventoryTransfer>(t),
     ...inventoryTransferCustomFieldColumns,
-    {
-      title: t('app.kuaizhizao.warehouseCommon.colLifecycle'),
-      dataIndex: 'lifecycle_stage',
-      fixed: 'right',
-      hideInSearch: true,
-      render: (_, record) => {
-        const lifecycle = getInventoryTransferLifecycle(record as Record<string, unknown>, t);
-        return (
-          <UniLifecycle
-            percent={lifecycle.percent}
-            stageName={lifecycle.stageName}
-            status={lifecycle.status}
-            subStages={lifecycle.subStages}
-            showLabel
-            size="small"
-            showCircleTooltip={false}
-          />
-        );
+    withColumnHeaderFilters(
+      {
+        title: t('app.kuaizhizao.warehouseCommon.colLifecycle'),
+        dataIndex: 'lifecycle_stage',
+        fixed: 'right',
+        hideInSearch: true,
+        render: (_, record) => {
+          const lifecycle = getInventoryTransferLifecycle(record as Record<string, unknown>, t);
+          return (
+            <UniLifecycle
+              percent={lifecycle.percent}
+              stageName={lifecycle.stageName}
+              status={lifecycle.status}
+              subStages={lifecycle.subStages}
+              showLabel
+              size="small"
+              showCircleTooltip={false}
+            />
+          );
+        },
       },
-    },
+      inventoryTransferLifecycleFilterValueEnum,
+      { filterMultiple: true },
+    ),
     {
       title: t('common.actions'),
       key: 'option',
@@ -1389,7 +1407,7 @@ const InventoryTransferPage: React.FC = () => {
         </Space>
       ),
     },
-  ], WAREHOUSE_DOC_LIST_FIELD_RANK), [t, workflowStatusValueEnum, transferModeValueEnum, canExecuteTransfer, inventoryTransferCustomFieldColumns]);
+  ], WAREHOUSE_DOC_LIST_FIELD_RANK), [t, workflowStatusValueEnum, transferModeValueEnum, inventoryTransferLifecycleFilterValueEnum, canExecuteTransfer, inventoryTransferCustomFieldColumns]);
 
   const getAreaOptions = (warehouseId?: number) =>
     storageAreaList
@@ -2084,15 +2102,21 @@ const InventoryTransferPage: React.FC = () => {
         showCreateButton={true}
         createButtonText={createButtonLabel}
         onCreate={handleCreate}
-        request={async (params, sort, _filter, searchFormValues, meta?: UniTableRequestMeta) => {
+        request={async (params, sort, filter, searchFormValues, meta?: UniTableRequestMeta) => {
           try {
-            const lifecycleStage = resolveListLifecycleStageFromSearch(searchFormValues, params);
-            const listParams = resolveInventoryTransferListParams(searchFormValues, sort);
+            const headerStatuses = pickProTableFilterValues(filter, 'lifecycle_stage');
+            const mergedSearch = {
+              ...(searchFormValues ?? {}),
+              ...(headerStatuses.length === 1 ? { status: headerStatuses[0] } : {}),
+            };
+            const lifecycleStage = resolveListLifecycleStageFromSearch(mergedSearch, params);
+            const listParams = resolveInventoryTransferListParams(mergedSearch, sort);
             const result = await inventoryTransferApi.list({
               skip: (params.current! - 1) * params.pageSize!,
               limit: params.pageSize,
               ...listParams,
               status: lifecycleStage ?? listParams.status,
+              ...encodeSingleOrInQuery('status', headerStatuses),
             });
             const { data, total } = normalizeWarehouseListResponse(result);
             const deepLink = deepLinkFilterRef.current;

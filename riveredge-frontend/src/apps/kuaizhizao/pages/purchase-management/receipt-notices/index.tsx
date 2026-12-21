@@ -150,6 +150,11 @@ import {
   LIST_LIFECYCLE_STAGE_FIELD,
   resolveReceiptNoticeListApiParams,
 } from '../../../utils/receiptNoticeLifecycle';
+import {
+  encodeSingleOrInQuery,
+  pickProTableFilterValues,
+  withColumnHeaderFilters,
+} from '../../../../../utils/proTableColumnFilters';
 import { ListUniLifecycleCell } from '../../sales-management/shared/ListUniLifecycleCell';
 import { alignProColumns, alignDescriptionColumns, SALES_DOC_LIST_FIELD_RANK } from '../../sales-management/shared/documentFieldAlignment';
 import { DocumentPushProgressBar, DOCUMENT_PROGRESS_COLUMN_DEFAULTS, DETAIL_TABLE_PROGRESS_COLUMN_DEFAULTS } from '../../sales-management/shared/DocumentPushProgressBar';
@@ -1087,17 +1092,21 @@ const ReceiptNoticesPage: React.FC = () => {
         },
         formItemProps: formDateRangeFormItemProps,
       },
-      {
-        title: t('app.kuaizhizao.salesOrder.lifecycle'),
-        key: 'lifecycle',
-        dataIndex: LIST_LIFECYCLE_STAGE_FIELD,
-        fixed: 'right',
-        valueType: 'select',
-        valueEnum: receiptNoticeLifecycleValueEnum,
-        render: (_, record) => (
-          <ListUniLifecycleCell lifecycle={getReceiptNoticeLifecycle(record as unknown as Record<string, unknown>, t)} />
-        ),
-      },
+      withColumnHeaderFilters(
+        {
+          title: t('app.kuaizhizao.salesOrder.lifecycle'),
+          key: 'lifecycle',
+          dataIndex: LIST_LIFECYCLE_STAGE_FIELD,
+          fixed: 'right',
+          valueType: 'select',
+          valueEnum: receiptNoticeLifecycleValueEnum,
+          render: (_, record) => (
+            <ListUniLifecycleCell lifecycle={getReceiptNoticeLifecycle(record as unknown as Record<string, unknown>, t)} />
+          ),
+        },
+        receiptNoticeLifecycleValueEnum,
+        { filterMultiple: true },
+      ),
       {
         title: t('common.actions'),
         key: 'option',
@@ -1292,18 +1301,22 @@ const ReceiptNoticesPage: React.FC = () => {
           );
         },
       },
-      {
-        title: t('app.kuaizhizao.salesOrder.lifecycle'),
-        dataIndex: LIST_LIFECYCLE_STAGE_FIELD,
-        fixed: 'right',
-        hideInSearch: false,
-        valueEnum: receiptNoticeLifecycleValueEnum,
-        render: (_, record) => (
-          <ListUniLifecycleCell
-            lifecycle={getReceiptNoticeLifecycle(record as unknown as Record<string, unknown>, t)}
-          />
-        ),
-      },
+      withColumnHeaderFilters(
+        {
+          title: t('app.kuaizhizao.salesOrder.lifecycle'),
+          dataIndex: LIST_LIFECYCLE_STAGE_FIELD,
+          fixed: 'right',
+          hideInSearch: false,
+          valueEnum: receiptNoticeLifecycleValueEnum,
+          render: (_, record) => (
+            <ListUniLifecycleCell
+              lifecycle={getReceiptNoticeLifecycle(record as unknown as Record<string, unknown>, t)}
+            />
+          ),
+        },
+        receiptNoticeLifecycleValueEnum,
+        { filterMultiple: true },
+      ),
     ],
     [receiptNoticeLifecycleValueEnum, t],
   );
@@ -1838,6 +1851,7 @@ const ReceiptNoticesPage: React.FC = () => {
     createCommitAfterSaveRef.current = false;
     try {
       const created = (await receiptNoticeApi.create({
+        ...(shouldCommit ? {} : { skipPostCreateLifecycle: true }),
         notice_code: noticeCode || undefined,
         purchase_order_id: values.purchase_order_id,
         purchase_order_code: values.purchase_order_code,
@@ -2583,13 +2597,23 @@ const ReceiptNoticesPage: React.FC = () => {
               tableRowsRef.current = rows as ReceiptNotice[];
             }
           }}
-          request={async (params, sort, _filter, searchFormValues) => {
+          request={async (params, sort, filter, searchFormValues) => {
             try {
-              const apiParams = resolveReceiptNoticeListApiParams(
-                params,
-                sort,
-                searchFormValues,
-              ) as ReceiptNoticeListParams;
+              const headerStages = pickProTableFilterValues(filter, LIST_LIFECYCLE_STAGE_FIELD);
+              const mergedSearch = {
+                ...(searchFormValues ?? {}),
+                ...(headerStages.length === 1
+                  ? { [LIST_LIFECYCLE_STAGE_FIELD]: headerStages[0] }
+                  : {}),
+              };
+              const apiParams = {
+                ...resolveReceiptNoticeListApiParams(
+                  params,
+                  sort,
+                  mergedSearch,
+                ),
+                ...encodeSingleOrInQuery('status', headerStages),
+              } as ReceiptNoticeListParams;
               const response = await receiptNoticeApi.list(apiParams);
               const notices = response?.data ?? [];
               const total = response?.total ?? notices.length;

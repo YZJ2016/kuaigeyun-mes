@@ -97,6 +97,7 @@ export async function listPurchaseRequisitions(params: {
   limit?: number;
   status?: string;
   lifecycle_stage?: string;
+  lifecycle_stage_in?: string;
   source_type?: string;
   keyword?: string;
   requisition_code?: string;

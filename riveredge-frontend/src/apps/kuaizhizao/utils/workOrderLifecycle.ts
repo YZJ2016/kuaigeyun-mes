@@ -227,11 +227,23 @@ export function buildWorkOrderLifecycleValueEnum(
   );
 }
 
-/** 列表筛选：lifecycle_stage（中文阶段名）→ API status */
+/** 列表筛选：lifecycle_stage（中文阶段名）→ API status；多值走 status_in */
 export function resolveWorkOrderListLifecycleParams(
   searchFormValues?: Record<string, unknown> | null,
   params?: Record<string, unknown> | null,
-): { status?: string } {
+): { status?: string; status_in?: string } {
+  const stageIn =
+    typeof searchFormValues?.lifecycle_stage_in === 'string'
+      ? searchFormValues.lifecycle_stage_in.trim()
+      : '';
+  if (stageIn) {
+    const statuses = stageIn
+      .split(',')
+      .map((stage) => WORK_ORDER_LIFECYCLE_STAGE_TO_STATUS[stage.trim()])
+      .filter((status): status is string => Boolean(status));
+    if (statuses.length === 1) return { status: statuses[0] };
+    if (statuses.length > 1) return { status_in: statuses.join(',') };
+  }
   const stage = resolveListLifecycleStageFromSearch(searchFormValues, params, {
     allowedStages: [...WORK_ORDER_LIFECYCLE_STAGE_KEYS, ...WORK_ORDER_STAGE_LABELS],
   });
@@ -246,6 +258,12 @@ export function resolveWorkOrderListStatusFilter(
   searchFormValues?: Record<string, unknown> | null,
 ): string | undefined {
   return resolveWorkOrderListLifecycleParams(searchFormValues, searchFormValues).status;
+}
+
+export function resolveWorkOrderListStatusInFilter(
+  searchFormValues?: Record<string, unknown> | null,
+): string | undefined {
+  return resolveWorkOrderListLifecycleParams(searchFormValues, searchFormValues).status_in;
 }
 
 /** 终态工单不参与计划交期逾期判定（与后端菜单徽章口径一致） */

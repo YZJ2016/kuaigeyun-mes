@@ -207,10 +207,9 @@ const ProductProcessPage: React.FC = () => {
   }, [loadProcessRoutes, loadProductProcessRouteAssignments, loadProductProcessGroupRouteAssignments]);
 
   useEffect(() => {
+    void loadMaterialGroups();
     if (listScope === 'material') {
       void loadMaterials();
-    } else {
-      void loadMaterialGroups();
     }
   }, [listScope, loadMaterials, loadMaterialGroups]);
 
@@ -308,26 +307,56 @@ const ProductProcessPage: React.FC = () => {
     t,
   ]);
 
+  const materialGroupRouteContext = useMemo(
+    () => ({
+      materialGroups,
+      productProcessGroupRouteByUuid,
+    }),
+    [materialGroups, productProcessGroupRouteByUuid],
+  );
+
   const displayedMaterials = useMemo(() => {
     let rows = materials;
     if (filterRoute) {
       rows = rows.filter(
         (m) =>
-          resolveEffectiveProcessRouteUuid(m, processRoutes, productProcessRouteByMaterialUuid)
-          === filterRoute.uuid,
+          resolveEffectiveProcessRouteUuid(
+            m,
+            processRoutes,
+            productProcessRouteByMaterialUuid,
+            materialGroupRouteContext,
+          ) === filterRoute.uuid,
       );
     }
     if (assignFilter === 'assigned') {
       rows = rows.filter((m) =>
-        materialHasEffectiveProcessRoute(m, processRoutes, productProcessRouteByMaterialUuid),
+        materialHasEffectiveProcessRoute(
+          m,
+          processRoutes,
+          productProcessRouteByMaterialUuid,
+          materialGroupRouteContext,
+        ),
       );
     } else if (assignFilter === 'unassigned') {
       rows = rows.filter(
-        (m) => !materialHasEffectiveProcessRoute(m, processRoutes, productProcessRouteByMaterialUuid),
+        (m) =>
+          !materialHasEffectiveProcessRoute(
+            m,
+            processRoutes,
+            productProcessRouteByMaterialUuid,
+            materialGroupRouteContext,
+          ),
       );
     }
     return rows;
-  }, [materials, assignFilter, filterRoute, processRoutes, productProcessRouteByMaterialUuid]);
+  }, [
+    materials,
+    assignFilter,
+    filterRoute,
+    processRoutes,
+    productProcessRouteByMaterialUuid,
+    materialGroupRouteContext,
+  ]);
 
   const displayedGroups = useMemo(() => {
     let rows = materialGroups;
@@ -389,12 +418,14 @@ const ProductProcessPage: React.FC = () => {
             m,
             processRoutes,
             productProcessRouteByMaterialUuid,
+            materialGroupRouteContext,
           );
           const routeLabel = effectiveProcessRouteLabel(
             m,
             processRoutes,
             notSetText,
             productProcessRouteByMaterialUuid,
+            materialGroupRouteContext,
           );
           const active = selectedMaterial?.uuid === m.uuid;
           return (

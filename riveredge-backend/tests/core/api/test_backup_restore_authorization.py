@@ -39,6 +39,29 @@ async def test_regular_user_cannot_upload_or_restore(monkeypatch, operation):
 
 
 @pytest.mark.asyncio
+async def test_regular_user_cannot_list_or_read_or_issue_backup_download(monkeypatch):
+    user = SimpleNamespace(
+        tenant_id=1,
+        is_infra_admin=False,
+        is_infra_admin_user=lambda: False,
+        is_organization_admin=lambda: False,
+    )
+    monkeypatch.setattr(api.DataBackupService, "get_backups", AsyncMock())
+    monkeypatch.setattr(api.DataBackupService, "get_backup_by_uuid", AsyncMock())
+    with pytest.raises(HTTPException) as list_exc:
+        await api.get_backups(current_user=user)
+    with pytest.raises(HTTPException) as detail_exc:
+        await api.get_backup("fixture", user)
+    with pytest.raises(HTTPException) as url_exc:
+        await api.get_backup_download_url("fixture", user)
+    assert list_exc.value.status_code == 403
+    assert detail_exc.value.status_code == 403
+    assert url_exc.value.status_code == 403
+    api.DataBackupService.get_backups.assert_not_awaited()
+    api.DataBackupService.get_backup_by_uuid.assert_not_awaited()
+
+
+@pytest.mark.asyncio
 async def test_regular_user_cannot_list_backup_storage_connections(monkeypatch):
     user = SimpleNamespace(
         tenant_id=1,

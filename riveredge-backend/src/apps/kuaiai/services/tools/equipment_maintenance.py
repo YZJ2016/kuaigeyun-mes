@@ -64,7 +64,7 @@ _PLAN_VIEWS = frozenset({"plans", "executions"})
 # 状态/枚举闭集（T1 从模型字段注释与 service 常量核实）
 # Equipment.status（models/equipment.py:138-141）
 _EQUIPMENT_STATUSES = frozenset(
-    {"正常", "运行中", "待机", "故障", "维修中", "停用", "校验中", "报废"}
+    {"正常", "运行中", "待机", "报修中", "故障", "维修中", "停用", "校验中", "报废"}
 )
 # EquipmentFault.status（models/equipment_fault.py:88 注释）
 _FAULT_STATUSES = frozenset({"待处理", "处理中", "已修复", "已关闭"})

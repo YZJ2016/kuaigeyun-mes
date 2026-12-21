@@ -13,6 +13,8 @@ from decimal import Decimal
 
 from pydantic import BaseModel, Field, ConfigDict, field_validator
 
+from core.utils.timezone_utils import to_api_isoformat
+
 
 class MaintenancePlanBase(BaseModel):
     """
@@ -201,9 +203,42 @@ class MaintenanceExecutionUpdate(BaseModel):
     source_uuid: Optional[str] = Field(None, max_length=36, description="来源单据 UUID")
 
 
+def _present_executed_items_for_api(
+    value: Optional[List[Dict[str, Any]]],
+) -> Optional[List[Dict[str, Any]]]:
+    """executed_items 内嵌 JSON 不经全局 datetime 序列化，这里统一转成站点墙钟。"""
+    if not value:
+        return value
+    presented: list[dict[str, Any]] = []
+    for row in value:
+        copy = dict(row)
+        raw = copy.get("executed_at")
+        if isinstance(raw, datetime):
+            copy["executed_at"] = to_api_isoformat(raw)
+        elif isinstance(raw, str) and raw.strip():
+            try:
+                parsed = datetime.fromisoformat(raw.strip().replace("Z", "+00:00"))
+            except ValueError:
+                parsed = None
+            if parsed is not None:
+                if parsed.tzinfo is not None:
+                    copy["executed_at"] = to_api_isoformat(parsed)
+                else:
+                    copy["executed_at"] = parsed.strftime("%Y-%m-%d %H:%M:%S")
+        presented.append(copy)
+    return presented
+
+
 class MaintenanceExecutionResponse(MaintenanceExecutionBase):
     """维护执行记录响应"""
     model_config = ConfigDict(from_attributes=True)
+
+    @field_validator("executed_items")
+    @classmethod
+    def present_executed_items(
+        cls, value: Optional[List[Dict[str, Any]]]
+    ) -> Optional[List[Dict[str, Any]]]:
+        return _present_executed_items_for_api(value)
 
     uuid: str = Field(..., description="维护执行记录UUID")
     id: int = Field(..., description="维护执行记录ID")

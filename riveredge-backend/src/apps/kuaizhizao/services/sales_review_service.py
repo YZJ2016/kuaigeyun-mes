@@ -434,6 +434,7 @@ class SalesReviewService(AppBaseService):
         skip: int = 0,
         limit: int = 50,
         status: Optional[str] = None,
+        status_in: Optional[str] = None,
         customer_id: Optional[int] = None,
         keyword: Optional[str] = None,
         order_by: Optional[str] = None,
@@ -448,8 +449,13 @@ class SalesReviewService(AppBaseService):
             current_user=current_user,
             resource=SALES_REVIEW_SCOPE_RESOURCE,
         )
-        if status:
-            qs = qs.filter(status=status)
+        from core.utils.list_query_csv import resolve_single_or_in
+
+        status_values = resolve_single_or_in(status, status_in)
+        if len(status_values) == 1:
+            qs = qs.filter(status=status_values[0])
+        elif len(status_values) > 1:
+            qs = qs.filter(status__in=status_values)
         if customer_id:
             qs = qs.filter(customer_id=customer_id)
         if pullable_only:

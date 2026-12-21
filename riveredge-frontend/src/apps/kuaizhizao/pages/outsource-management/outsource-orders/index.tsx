@@ -46,6 +46,8 @@ import {
 import { UniTable, type UniTableRequestMeta} from '../../../../../components/uni-table';
 import { useResourcePermissions } from '../../../../../hooks/useResourcePermissions';
 import { useKuaizhizaoPrintModal } from '../../../hooks/useKuaizhizaoPrintModal';
+import { fetchAllListItems } from '../../../../../utils/fetchAllListPages';
+import { capDocumentBatchPrintRows } from '../../../utils/documentBatchPrint';
 import { UniPullQueryModal, useUniPullQuery } from '../../../../../components/uni-pull-query';
 import { UniDropdown } from '../../../../../components/uni-dropdown';
 import {
@@ -70,6 +72,11 @@ import { SimpleSparkline } from '../../../../../components';
 import CodeField from '../../../../../components/code-field';
 import { outsourceOrderApi, workOrderApi } from '../../../services/production';
 import { getApiErrorMessage } from '../../../../../utils/errorHandler';
+import {
+  encodeSingleOrInQuery,
+  pickProTableFilterValues,
+  withColumnHeaderFilters,
+} from '../../../../../utils/proTableColumnFilters';
 import {
   getOutsourceOrderLifecycle,
   buildOutsourceOrderLifecycleValueEnum,
@@ -293,6 +300,64 @@ export const OutsourceOrdersTable: React.FC = () => {
   const handlePrint = (record: OutsourceOrder) => {
     if (record.id == null) return;
     openPrint({ documentType: 'outsource_order', documentId: record.id });
+  };
+
+  const lastListSearchRef = useRef<Record<string, unknown>>({});
+
+  const handleToolbarPrint = async (keys: React.Key[]) => {
+    let candidates: OutsourceOrder[] = [];
+    if (keys.length > 0) {
+      const fromPage = keys
+        .map((key) => tableRowsRef.current.find((row) => String(row.id) === String(key)))
+        .filter((row): row is OutsourceOrder => row != null);
+      if (fromPage.length === keys.length) {
+        candidates = fromPage;
+      } else {
+        const allRows = await fetchAllListItems((p) =>
+          outsourceOrderApi.list({
+            ...resolveOutsourceOrderListApiParams(
+              { current: 1, pageSize: p.limit },
+              undefined,
+              lastListSearchRef.current,
+            ),
+            skip: p.skip,
+            limit: p.limit,
+          }),
+        );
+        const keySet = new Set(keys.map((key) => String(key)));
+        candidates = allRows.filter((row) => row.id != null && keySet.has(String(row.id)));
+      }
+    } else {
+      candidates = await fetchAllListItems((p) =>
+        outsourceOrderApi.list({
+          ...resolveOutsourceOrderListApiParams(
+            { current: 1, pageSize: p.limit },
+            undefined,
+            lastListSearchRef.current,
+          ),
+          skip: p.skip,
+          limit: p.limit,
+        }),
+      );
+    }
+    const printable = candidates.filter((row) => row.id != null);
+    if (printable.length < candidates.length) {
+      messageApi.warning(t('app.kuaizhizao.warehouseOutbound.msg.printNotSupported'));
+    }
+    const capped = capDocumentBatchPrintRows(printable);
+    if (!capped.rows.length) {
+      messageApi.warning(t('common.noData'));
+      return;
+    }
+    if (capped.truncated) {
+      messageApi.warning(t('app.kuaizhizao.documentBatchPrint.truncated', { max: 100 }));
+    }
+    const ids = capped.rows.map((row) => Number(row.id)).filter((id) => id > 0);
+    openPrint({
+      documentType: 'outsource_order',
+      documentId: ids[0],
+      documentIds: ids,
+    });
   };
 
 
@@ -1445,30 +1510,34 @@ export const OutsourceOrdersTable: React.FC = () => {
         hideInSearch: true,
       },
       ...buildDocumentAuditColumns<OutsourceOrder>(t),
-      {
-        title: t('app.kuaizhizao.outsourceOrder.colLifecycle'),
-        // 搜索仍绑 status；key 声明列身份，UniTable 据此给出与审核状态列一致的宽度与对齐
-        key: 'lifecycle',
-        dataIndex: 'status',
-        fixed: 'right',
-        hideInSearch: false,
-        valueType: 'select',
-        valueEnum: outsourceOrderLifecycleValueEnum,
-        render: (_, record) => {
-          const lifecycle = getOutsourceOrderLifecycle(record as any);
-          return (
-            <UniLifecycle
-              percent={lifecycle.percent}
-              stageName={lifecycle.stageName}
-              status={lifecycle.status}
-              subStages={lifecycle.subStages}
-              showLabel
-              size="small"
-              showCircleTooltip={false}
-            />
-          );
+      withColumnHeaderFilters(
+        {
+          title: t('app.kuaizhizao.outsourceOrder.colLifecycle'),
+          // 搜索仍绑 status；key 声明列身份，UniTable 据此给出与审核状态列一致的宽度与对齐
+          key: 'lifecycle',
+          dataIndex: 'status',
+          fixed: 'right',
+          hideInSearch: false,
+          valueType: 'select',
+          valueEnum: outsourceOrderLifecycleValueEnum,
+          render: (_, record) => {
+            const lifecycle = getOutsourceOrderLifecycle(record as any);
+            return (
+              <UniLifecycle
+                percent={lifecycle.percent}
+                stageName={lifecycle.stageName}
+                status={lifecycle.status}
+                subStages={lifecycle.subStages}
+                showLabel
+                size="small"
+                showCircleTooltip={false}
+              />
+            );
+          },
         },
-      },
+        outsourceOrderLifecycleValueEnum,
+        { filterMultiple: true },
+      ),
       ...outsourceCustomFieldColumns,
       {
         title: t('common.actions'),
@@ -1488,16 +1557,25 @@ export const OutsourceOrdersTable: React.FC = () => {
   const handleRequest = async (
     params: any,
     sort: Record<string, 'ascend' | 'descend' | null>,
-    _filter: Record<string, React.ReactText[] | null>,
+    filter: Record<string, React.ReactText[] | null>,
     searchFormValues?: Record<string, unknown>,
     meta?: UniTableRequestMeta,
   ) => {
     try {
-      const apiParams = resolveOutsourceOrderListApiParams(params, sort, searchFormValues) as Parameters<
+      const headerStatuses = pickProTableFilterValues(filter, 'status');
+      const mergedSearch = {
+        ...(searchFormValues ?? {}),
+        ...(headerStatuses.length === 1 ? { status: headerStatuses[0] } : {}),
+      };
+      lastListSearchRef.current = mergedSearch as Record<string, unknown>;
+      const apiParams = resolveOutsourceOrderListApiParams(params, sort, mergedSearch) as Parameters<
         typeof outsourceOrderApi.list
       >[0];
 
-      const response = await outsourceOrderApi.list(apiParams);
+      const response = await outsourceOrderApi.list({
+        ...apiParams,
+        ...encodeSingleOrInQuery('status', headerStatuses),
+      });
       const list = response.data ?? [];
       const enriched = meta?.purpose === 'prefetch'
         ? list
@@ -1752,11 +1830,10 @@ export const OutsourceOrdersTable: React.FC = () => {
         deleteConfirmTitle={(count) => t('app.kuaizhizao.outsourceOrder.confirmBatchDelete', { count })}
 
         showPrintButton={outsourceOrderPerms.canPrint}
+        printAllowBatchSelection
         printButtonText={t('components.uniAction.print')}
-        onPrint={(keys, pageData) => {
-          const id = Number(keys[0]);
-          const row = (pageData || []).find((r) => Number(r.id) === id);
-          if (row) handlePrint(row);
+        onPrint={(keys) => {
+          void handleToolbarPrint(keys);
         }}
         showAdvancedSearch={true}
         skipFuzzyPinyinClientFilter

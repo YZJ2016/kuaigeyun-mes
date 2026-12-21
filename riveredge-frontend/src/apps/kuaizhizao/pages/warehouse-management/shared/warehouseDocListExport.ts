@@ -38,6 +38,8 @@ export type WarehouseDocExportContext = {
   sheetName: string;
   /** Hub 页展示单据类型列；独立单据页可 false */
   includeDocTypeColumn?: boolean;
+  /** 出库 Hub / 其他出库导出领用人、领用部门 */
+  includeRecipientColumns?: boolean;
 };
 
 function formatDateTimeCell(value: unknown): string {
@@ -208,6 +210,14 @@ export function flattenOutboundHubForExport(orders: OutboundHubOrder[]): Array<R
       warehouse_name: order.warehouse_name,
       doc_date: resolveOutboundHubDateRaw(order),
       operator: resolveOutboundHubOperator(order),
+      picker_name:
+        order.outbound_type === 'production_picking' || order.outbound_type === 'other_outbound'
+          ? String(order.picker_name ?? '').trim()
+          : '',
+      pick_department_name:
+        order.outbound_type === 'production_picking' || order.outbound_type === 'other_outbound'
+          ? String(order.pick_department_name ?? '').trim()
+          : '',
       header_total_quantity: order.total_quantity,
       header_total_amount: order.total_amount,
       header_notes: order.notes,
@@ -274,6 +284,8 @@ export function flattenStandaloneWarehouseDocsForExport(
       warehouse_name: order.warehouse_name,
       doc_date: dateRaw,
       operator,
+      picker_name: String(order.picker_name ?? '').trim(),
+      pick_department_name: String(order.pick_department_name ?? '').trim(),
       header_total_quantity: order.total_quantity,
       header_total_amount: order.total_amount,
       header_notes: order.notes,
@@ -373,6 +385,12 @@ export function buildWarehouseDocExportColumns(ctx: WarehouseDocExportContext): 
     { key: 'warehouse_name', title: t('app.kuaizhizao.warehouseCommon.colWarehouse') },
     { key: 'doc_date', title: t('app.kuaizhizao.warehouseInbound.field.documentDate') },
     { key: 'operator', title: t('app.kuaizhizao.warehouseCommon.colExecutor') },
+    ...(ctx.includeRecipientColumns
+      ? [
+          { key: 'picker_name', title: t('app.kuaizhizao.otherOutbound.field.picker') },
+          { key: 'pick_department_name', title: t('app.kuaizhizao.otherOutbound.field.pickDepartment') },
+        ]
+      : []),
     { key: 'header_total_quantity', title: t('app.kuaizhizao.warehouseCommon.colTotalQuantity') },
     { key: 'header_total_amount', title: t('app.kuaizhizao.warehouseCommon.colAmount') },
     { key: 'material_code', title: t('app.kuaizhizao.warehouseCommon.colMaterialCode'), text: true },
@@ -435,6 +453,8 @@ export function mapWarehouseDocExportRow(
     warehouse_name: String(row.warehouse_name ?? ''),
     doc_date: formatDateOnlyCell(row.doc_date),
     operator: String(row.operator ?? ''),
+    picker_name: String(row.picker_name ?? ''),
+    pick_department_name: String(row.pick_department_name ?? ''),
     header_total_quantity: formatQuantity(row.header_total_quantity),
     header_total_amount: formatAmount(row.header_total_amount),
     material_code: String(row.material_code ?? ''),

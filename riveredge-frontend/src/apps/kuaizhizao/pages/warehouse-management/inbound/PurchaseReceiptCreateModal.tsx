@@ -120,6 +120,10 @@ import {
   applyMaterialTrackingToFormRow,
   readMaterialTrackingFromPicker,
 } from './inboundItemTracking';
+import {
+  persistablePurchaseReceiptBatchNumber,
+  resolvePurchaseReceiptPreviewSupplierCode,
+} from './purchaseReceiptDraftBatch';
 import { useQuery } from '@tanstack/react-query';
 import { getBusinessConfig } from '../../../../../services/businessConfig';
 import {
@@ -581,6 +585,7 @@ export const PurchaseReceiptCreateModal: React.FC = () => {
       : null;
   const formRef = useRef<ProFormInstance>();
   const commitAfterSaveRef = useRef(false);
+  const previewBatchByIndexRef = useRef<Record<number, string>>({});
   const [documentStatus, setDocumentStatus] = useState('待入库');
   const [reviewStatus, setReviewStatus] = useState('草稿');
   const currentUser = useCurrentUser();
@@ -766,9 +771,20 @@ export const PurchaseReceiptCreateModal: React.FC = () => {
       }
       setGeneratingBatchIdx(index);
       try {
+        const previewOffset = items
+          .slice(0, index)
+          .filter((it) => it.material_uuid === row.material_uuid).length;
+        const supplierCode = await resolvePurchaseReceiptPreviewSupplierCode(
+          formRef.current?.getFieldValue('supplier_id'),
+          INBOUND_HOST_RESOURCE,
+        );
         const res = await materialBatchApi.generate(row.material_uuid, {
           ruleId: row.batch_rule_id ?? row.default_batch_rule_id,
+          preview: true,
+          previewOffset,
+          ...(supplierCode ? { supplierCode } : {}),
         });
+        previewBatchByIndexRef.current[index] = String(res.batch_no ?? '').trim();
         formRef.current?.setFieldValue(['items', index, 'batch_number'], res.batch_no);
         messageApi.success(t('app.kuaizhizao.warehouseOtherInbound.msg.batchGenerated'));
       } catch (error: unknown) {
@@ -1939,18 +1955,6 @@ export const PurchaseReceiptCreateModal: React.FC = () => {
           throw new Error(msg);
         }
       }
-      if (
-        !servicePurchase &&
-        isMaterialBatchEntryEnabled(trackingFlags, Boolean(it.batch_managed)) &&
-        !String(it.batch_number ?? '').trim()
-      ) {
-        const msg = t('app.kuaizhizao.warehouseOutbound.confirm.batchRequired', {
-          material: materialLabel,
-          batches: '—',
-        });
-        messageApi.error(msg);
-        throw new Error(msg);
-      }
       const material = await fetchMaterialForUnitSelectCache(Number(it.material_id));
       const serialManaged =
         it.serial_managed != null
@@ -2146,7 +2150,10 @@ export const PurchaseReceiptCreateModal: React.FC = () => {
               it.location_code != null && String(it.location_code).trim()
                 ? String(it.location_code).trim()
                 : undefined,
-            batch_number: String(it.batch_number ?? '').trim() || undefined,
+            batch_number: persistablePurchaseReceiptBatchNumber(
+              it.batch_number,
+              previewBatchByIndexRef.current[items.indexOf(it)],
+            ),
             // 批次日期（选填）：台账生产日期 / 有效期取行上的值
             manufacturing_date: toApiDateString(it.manufacturing_date),
             expiry_date: toApiDateString(it.expiry_date),
@@ -2163,13 +2170,20 @@ export const PurchaseReceiptCreateModal: React.FC = () => {
         await warehouseApi.purchaseReceipt.update(String(editingId), payload);
         if (!shouldCommit) messageApi.success(t('common.updateSuccess'));
       } else if (fromPoCompose && poCompose) {
-        const created = (await warehouseApi.purchaseReceipt.create({ ...payload, status: '草稿' })) as {
+        const created = (await warehouseApi.purchaseReceipt.create({
+          ...payload,
+          status: '草稿',
+          ...(shouldCommit ? {} : { skipPostCreateLifecycle: true }),
+        })) as {
           id?: number;
         };
         savedId = created?.id ?? null;
         if (!shouldCommit) messageApi.success(t('common.createSuccess'));
       } else {
-        const created = (await warehouseApi.purchaseReceipt.create(payload)) as { id?: number };
+        const created = (await warehouseApi.purchaseReceipt.create({
+          ...payload,
+          ...(shouldCommit ? {} : { skipPostCreateLifecycle: true }),
+        })) as { id?: number };
         savedId = created?.id ?? null;
         if (!shouldCommit) messageApi.success(t('common.createSuccess'));
       }

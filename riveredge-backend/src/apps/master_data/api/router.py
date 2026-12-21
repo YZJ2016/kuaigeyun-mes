@@ -12,6 +12,7 @@ from apps.master_data.api.warehouse import router as warehouse_router
 from apps.master_data.api.material import router as material_router
 from apps.master_data.api.batch_serial_rules import router as batch_serial_rules_router
 from apps.master_data.api.units import router as units_router
+from apps.master_data.api.textures import router as textures_router
 from apps.master_data.api.material_market_prices import router as material_market_prices_router
 from apps.master_data.api.process import router as process_router
 from apps.master_data.api.drawing_folders import router as drawing_folders_router
@@ -41,6 +42,7 @@ router.include_router(factory_router)
 router.include_router(warehouse_router)
 router.include_router(batch_serial_rules_router)
 router.include_router(units_router)
+router.include_router(textures_router)
 router.include_router(material_market_prices_router)
 router.include_router(material_router)
 router.include_router(process_router)

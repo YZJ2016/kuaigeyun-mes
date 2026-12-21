@@ -2,7 +2,7 @@ import React from 'react';
 import { ProFormDependency } from '@ant-design/pro-components';
 import { useTranslation } from 'react-i18next';
 import { PartnerSupplierPayeeFormFields } from './PartnerSupplierPayeeFormFields';
-import { hidesSupplierPayeeAccount } from '../../../utils/financeSharedOptions';
+import { hidesSupplierPayeeAccount, isBankTransferPaymentMethod } from '../../../utils/financeSharedOptions';
 
 const PAYMENT_I18N = 'app.kuaicaiwu.payment';
 
@@ -25,7 +25,7 @@ export function MiscVoucherCounterpartyPayeeSection({ required = false }: { requ
             : t(`${PAYMENT_I18N}.counterpartyAccountNeedSupplier`);
         return (
           <PartnerSupplierPayeeFormFields
-            required={required}
+            required={required && isBankTransferPaymentMethod(method)}
             supplierFieldName="counterparty_id"
             counterpartyKindFieldName="counterparty_kind"
             allowedCounterpartyKinds={['supplier', 'employee']}

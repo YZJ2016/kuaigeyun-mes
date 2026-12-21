@@ -79,11 +79,17 @@ export interface UserListParams {
   page_size?: number;
   keyword?: string;
   username?: string;
+  username_in?: string;
   email?: string;
+  email_in?: string;
   full_name?: string;
+  full_name_in?: string;
   phone?: string;
+  phone_in?: string;
   department_uuid?: string;
+  department_uuid_in?: string;
   position_uuid?: string;
+  position_uuid_in?: string;
   is_active?: boolean;
   is_tenant_admin?: boolean;
 }

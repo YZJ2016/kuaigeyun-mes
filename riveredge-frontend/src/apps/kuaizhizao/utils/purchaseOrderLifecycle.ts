@@ -537,11 +537,19 @@ export function resolvePurchaseOrderListApiParams(
     include_items: true,
   };
 
-  const lifecycleMapped = resolvePurchaseOrderListLifecycleParams(searchFormValues, params);
-  if (lifecycleMapped.lifecycle_stage) apiParams.lifecycle_stage = lifecycleMapped.lifecycle_stage;
-  if (lifecycleMapped.status) apiParams.status = lifecycleMapped.status;
-  if (lifecycleMapped.review_status) apiParams.review_status = lifecycleMapped.review_status;
-  if (lifecycleMapped.pending_my_review) apiParams.pending_my_review = true;
+  const lifecycleStageIn =
+    typeof searchFormValues?.lifecycle_stage_in === 'string'
+      ? searchFormValues.lifecycle_stage_in.trim()
+      : '';
+  if (lifecycleStageIn) {
+    apiParams.lifecycle_stage_in = lifecycleStageIn;
+  } else {
+    const lifecycleMapped = resolvePurchaseOrderListLifecycleParams(searchFormValues, params);
+    if (lifecycleMapped.lifecycle_stage) apiParams.lifecycle_stage = lifecycleMapped.lifecycle_stage;
+    if (lifecycleMapped.status) apiParams.status = lifecycleMapped.status;
+    if (lifecycleMapped.review_status) apiParams.review_status = lifecycleMapped.review_status;
+    if (lifecycleMapped.pending_my_review) apiParams.pending_my_review = true;
+  }
 
   if (fuzzyKeyword) {
     apiParams.keyword = fuzzyKeyword;

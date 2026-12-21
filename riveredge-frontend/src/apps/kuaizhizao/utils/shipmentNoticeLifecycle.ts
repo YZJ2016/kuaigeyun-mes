@@ -59,7 +59,12 @@ export function buildShipmentNoticeLifecycleValueEnum(
 export function resolveShipmentNoticeListLifecycleParams(
   searchFormValues?: Record<string, unknown> | null,
   params?: Record<string, unknown> | null,
-): { status?: string } {
+): { status?: string; status_in?: string } {
+  const stageIn =
+    typeof searchFormValues?.lifecycle_stage_in === 'string'
+      ? searchFormValues.lifecycle_stage_in.trim()
+      : '';
+  if (stageIn) return { status_in: stageIn };
   const stage = resolveListLifecycleStageFromSearch(searchFormValues, params, {
     allowedStages: [...SHIPMENT_NOTICE_LIFECYCLE_STAGE_LABELS],
   });

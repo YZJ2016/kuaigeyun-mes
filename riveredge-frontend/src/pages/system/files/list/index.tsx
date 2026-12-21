@@ -44,6 +44,7 @@ import {
   SnippetsOutlined,
   SettingOutlined,
   LockOutlined,
+  MoreOutlined,
 } from '@ant-design/icons';
 import type { DataNode, TreeProps } from 'antd/es/tree';
 import type { MenuProps } from 'antd';
@@ -1447,21 +1448,53 @@ const FileListPage: React.FC = () => {
             expandedKeys: expandedKeys,
             onSelect: handleTreeSelect,
             onExpand: setExpandedKeys,
-            titleRender: (node) => (
-              <span
-                style={{
-                  display: 'inline-block',
-                  maxWidth: '100%',
-                  whiteSpace: 'nowrap',
-                  overflow: 'hidden',
-                  textOverflow: 'ellipsis',
-                  verticalAlign: 'bottom',
-                }}
-                title={(node as FileFolderNode).displayTitle || (node.title as string)}
-              >
-                {(node as FileFolderNode).displayTitle || (node.title as string)}
-              </span>
-            ),
+            titleRender: (node) => {
+              const folderNode = node as FileFolderNode;
+              const key = String(node.key);
+              const isUserGroup = key === FILE_USER_FOLDERS_GROUP_KEY;
+              const isUserFolder = isUserFolderCategory(folderNode.rawCategory || key);
+              const canOpenMenu = isUserGroup || isUserFolder;
+              const label = folderNode.displayTitle || (node.title as string);
+              return (
+                <span
+                  style={{
+                    display: 'flex',
+                    alignItems: 'center',
+                    minWidth: 0,
+                    width: '100%',
+                    gap: 4,
+                  }}
+                >
+                  <span
+                    style={{
+                      flex: 1,
+                      minWidth: 0,
+                      whiteSpace: 'nowrap',
+                      overflow: 'hidden',
+                      textOverflow: 'ellipsis',
+                    }}
+                    title={label}
+                  >
+                    {label}
+                  </span>
+                  {canOpenMenu ? (
+                    <Button
+                      type="text"
+                      size="small"
+                      icon={<MoreOutlined />}
+                      aria-label={t('common.more')}
+                      onClick={(event) => {
+                        event.preventDefault();
+                        event.stopPropagation();
+                        setTreeContextMenuNode(folderNode);
+                        setTreeContextMenuPosition({ x: event.clientX, y: event.clientY });
+                        setTreeContextMenuVisible(true);
+                      }}
+                    />
+                  ) : null}
+                </span>
+              );
+            },
             showIcon: true,
             blockNode: true,
             switcherIcon: ({ isLeaf }) => (isLeaf ? false : undefined),
@@ -1840,14 +1873,15 @@ const FileListPage: React.FC = () => {
               zIndex: 1000,
               boxShadow: '0 6px 16px 0 rgba(0, 0, 0, 0.08), 0 3px 6px -4px rgba(0, 0, 0, 0.12), 0 9px 28px 8px rgba(0, 0, 0, 0.05)',
               borderRadius: '8px',
-              overflow: 'hidden',
+              overflow: 'visible',
+              maxWidth: 280,
             }}
           >
             <Menu
               items={treeContextMenuItems}
               onClick={() => setTreeContextMenuVisible(false)}
               selectable={false}
-              style={{ border: 'none', minWidth: '160px' }}
+              style={{ border: 'none', minWidth: '160px', maxWidth: 280 }}
             />
           </div>
         </>

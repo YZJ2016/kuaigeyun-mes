@@ -328,6 +328,13 @@ class SerialRuleService:
             List[str]: 生成的序列号列表
         """
         components = rule.get_rule_components()
+        if components:
+            # 资料型字段（图号/材质编码/供应商序列号标识码/工单原材料批次）在消耗
+            # 流水前先校验，缺失即拒绝发号，禁止把 [FIELD:x] 占位写入正式序列号。
+            from core.services.business.code_generation_service import (
+                validate_strict_rule_context,
+            )
+            validate_strict_rule_context(components, context)
         if not components:
             today = today_site_str()
             context.setdefault("material_code", "")

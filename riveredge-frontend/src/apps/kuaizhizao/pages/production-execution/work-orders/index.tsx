@@ -370,6 +370,7 @@ import { getMoldList } from '../../../../../services/mold'
 import { toolApi } from '../../../services/equipment'
 import { useKuaizhizaoPrintModal } from '../../../hooks/useKuaizhizaoPrintModal'
 import { fetchAllListItems } from '../../../../../utils/fetchAllListPages';
+import { capDocumentBatchPrintRows } from '../../../utils/documentBatchPrint';
 /** 指标卡趋势图：首屏不拉 @ant-design/charts，减少工单页 JS 解析与主线程占用 */
 const LazyStatTrendArea = lazy(() =>
   import('../../../../../components/common/StatCardTrendArea').then((m) => ({ default: m.StatCardTrendArea }))
@@ -440,6 +441,11 @@ import {
 const LazyUniMaterialSelect = lazy(() => import('../../../../../components/uni-material-select'))
 import { UniMaterialBatchPicker } from '../../../../../components/uni-material-batch-picker'
 import { getWorkOrderLifecycle, buildWorkOrderLifecycleValueEnum, translateWorkOrderLifecycleStatus, LIST_LIFECYCLE_STAGE_FIELD, isWorkOrderPlannedEndOverdue, isWorkOrderPlannedDatesLocked, isWorkOrderPendingReleaseDisplay } from '../../../utils/workOrderLifecycle'
+import {
+  encodeSingleOrInQuery,
+  pickProTableFilterValues,
+  withColumnHeaderFilters,
+} from '../../../../../utils/proTableColumnFilters'
 import { getReworkOrderLifecycle } from '../../../utils/reworkOrderLifecycle'
 import { getOutsourceOrderLifecycle } from '../../../utils/outsourceOrderLifecycle'
 import { commitListPageSearchParams } from '../../../../../utils/listLifecycleStage'
@@ -2260,6 +2266,8 @@ const WorkOrdersPage: React.FC = () => {
   const actionRef = useRef<ActionType>(null)
   const tableSearchFormRef = useRef<any>(null)
   const tableSearchParamsRef = useRef<Record<string, any> | undefined>(undefined)
+  const lastWorkOrderListSearchRef = useRef<Record<string, any> | undefined>(undefined)
+  const lastWorkOrderListSortRef = useRef<Record<string, 'ascend' | 'descend' | null>>({})
 
   const workOrderLifecycleValueEnum = useMemo(
     () => buildWorkOrderLifecycleValueEnum(t),
@@ -2663,18 +2671,25 @@ const WorkOrdersPage: React.FC = () => {
   } = useCustomFieldsForList<WorkOrder>({ tableName: WORK_ORDER_CUSTOM_FIELD_TABLE })
 
   const handleWorkOrderTableRequest = useCallback(
-    async (params: any, sort: any, _filter: any, searchFormValues: any, meta?: UniTableRequestMeta) => {
+    async (params: any, sort: any, filter: any, searchFormValues: any, meta?: UniTableRequestMeta) => {
       try {
         const isPrefetch = meta?.purpose === 'prefetch'
         const heavyMetrics = workOrderListHeavyMetricsRef.current
+        const headerStages = pickProTableFilterValues(filter, LIST_LIFECYCLE_STAGE_FIELD)
+        const mergedSearch = {
+          ...(searchFormValues ?? {}),
+          ...encodeSingleOrInQuery(LIST_LIFECYCLE_STAGE_FIELD, headerStages),
+        }
         if (!isPrefetch) {
           workOrderListHeavyMetricsRef.current = false
+          lastWorkOrderListSearchRef.current = mergedSearch
+          lastWorkOrderListSortRef.current = sort ?? {}
         }
         const result = await fetchWorkOrderListForTable(
           { current: params.current!, pageSize: params.pageSize! },
           sort,
-          _filter,
-          searchFormValues,
+          filter,
+          mergedSearch,
           {
             include_readiness: !isPrefetch && heavyMetrics,
             // 下推进度与工序列都是展示字段；prefetch 结果在 staleTime 内会直接当展示页，
@@ -4874,6 +4889,9 @@ const WorkOrdersPage: React.FC = () => {
           const equipmentIds = idList(op.assigned_equipment_ids, op.assignedEquipmentIds)
           const equipmentId = Number(op.assigned_equipment_id ?? op.assignedEquipmentId)
           const teamId = Number(op.assigned_team_id ?? op.assignedTeamId)
+          const outsourceKind = String(op.outsource_kind ?? op.outsourceKind ?? 'none')
+          const defaultOutsourceSupplierName =
+            op.default_outsource_supplier_name ?? op.defaultOutsourceSupplierName
           return {
             id: op.id,
             operation_id: op.operation_id,
@@ -4899,6 +4917,14 @@ const WorkOrdersPage: React.FC = () => {
             piece_rate: op.piece_rate ?? op.pieceRate,
             work_requirement: op.work_requirement ?? op.workRequirement,
             remarks: op.remarks,
+            is_outsourced: Boolean(op.is_outsourced ?? op.isOutsourced ?? outsourceKind !== 'none'),
+            outsource_kind: outsourceKind,
+            outsource_lead_time_days: op.outsource_lead_time_days ?? op.outsourceLeadTimeDays,
+            outsource_supplier_name:
+              op.outsource_supplier_name ?? op.outsourceSupplierName ?? defaultOutsourceSupplierName,
+            default_outsource_supplier_id:
+              op.default_outsource_supplier_id ?? op.defaultOutsourceSupplierId,
+            default_outsource_supplier_name: defaultOutsourceSupplierName,
             assigned_worker_ids: workerIds.length
               ? workerIds
               : (Number.isInteger(workerId) && workerId > 0 ? [workerId] : []),
@@ -5901,12 +5927,16 @@ const WorkOrdersPage: React.FC = () => {
         operation.outsource_supplier_name ||
         operation.outsource_order_code,
     )
-    const outsourceBadgeLabel =
+    const outsourceSupplierName = String(operation.outsource_supplier_name ?? '').trim()
+    const outsourceKindLabel =
       outsourceKind === 'planned'
-        ? '计划委外'
+        ? t('app.kuaizhizao.workOrder.opOutsourcePlannedTag', { defaultValue: '计划委外' })
         : outsourceKind === 'ad_hoc'
-          ? '临时委外'
-          : '委外'
+          ? t('app.kuaizhizao.workOrder.opOutsourceAdHocTag', { defaultValue: '临时委外' })
+          : t('app.kuaizhizao.workOrder.opOutsourcedTag')
+    const outsourceBadgeLabel = outsourceSupplierName
+      ? `${outsourceKindLabel}：${outsourceSupplierName}`
+      : outsourceKindLabel
     const outsourceTheme = getOutsourceOperationCardTheme(token)
     const progressColor =
       isOutsourced && !isCompleted
@@ -6020,9 +6050,22 @@ const WorkOrdersPage: React.FC = () => {
                 {operation.operation_name}
               </div>
               {isOutsourced ? (
-                <Tag color="purple" variant="solid" style={{ margin: 0, flexShrink: 0 }}>
-                  {outsourceBadgeLabel}
-                </Tag>
+                <Tooltip title={outsourceBadgeLabel}>
+                  <Tag
+                    color="purple"
+                    variant="solid"
+                    style={{
+                      margin: 0,
+                      flexShrink: 1,
+                      maxWidth: 118,
+                      overflow: 'hidden',
+                      textOverflow: 'ellipsis',
+                      whiteSpace: 'nowrap',
+                    }}
+                  >
+                    {outsourceBadgeLabel}
+                  </Tag>
+                </Tooltip>
               ) : null}
             </div>
             {isPaused ? (
@@ -7161,6 +7204,9 @@ const WorkOrdersPage: React.FC = () => {
           ...values,
           ...(productSourceData?.forecastRef?.sales_forecast_item_id
             ? productSourceData.forecastRef
+            : {}),
+          ...(!shouldSaveAndAudit && !shouldCommit
+            ? { skipPostCreateLifecycle: true }
             : {}),
         })
         const childHint =
@@ -9344,20 +9390,24 @@ const WorkOrdersPage: React.FC = () => {
         return original ? original(_, record, 0, undefined) : null
       },
     },
-    {
-      title: t('app.kuaizhizao.workOrder.colLifecycle'),
-      key: 'lifecycle',
-      dataIndex: LIST_LIFECYCLE_STAGE_FIELD,
-      fixed: 'right' as const,
-      hideInSearch: false,
-      valueType: 'select',
-      valueEnum: workOrderLifecycleValueEnum,
-      render: (_, record) => {
-        // 工单组无独立执行状态，避免展示误导的草稿
-        if (isWorkOrderGroupListRow(record)) return null
-        return renderWorkOrderListLifecycle(record)
+    withColumnHeaderFilters(
+      {
+        title: t('app.kuaizhizao.workOrder.colLifecycle'),
+        key: 'lifecycle',
+        dataIndex: LIST_LIFECYCLE_STAGE_FIELD,
+        fixed: 'right' as const,
+        hideInSearch: false,
+        valueType: 'select',
+        valueEnum: workOrderLifecycleValueEnum,
+        render: (_, record) => {
+          // 工单组无独立执行状态，避免展示误导的草稿
+          if (isWorkOrderGroupListRow(record)) return null
+          return renderWorkOrderListLifecycle(record)
+        },
       },
-    },
+      workOrderLifecycleValueEnum,
+      { filterMultiple: true },
+    ),
     ...workOrderCustomFieldColumns,
     {
       title: t('common.actions'),
@@ -10159,7 +10209,12 @@ const WorkOrdersPage: React.FC = () => {
         />
         <ProFormSelect
           name="product_bom_version"
-          label={t('app.kuaizhizao.workOrder.formProductBomVersion')}
+          label={formLabelWithHint(
+            t('app.kuaizhizao.workOrder.formProductBomVersion'),
+            t('app.kuaizhizao.workOrder.formProductBomVersionHint', {
+              defaultValue: '已手工填写有效子件时，可以不选成品 BOM 版本；选择版本后按所选 BOM 展开子件',
+            }),
+          )}
           placeholder={t('app.kuaizhizao.workOrder.formSelect')}
           options={productBomVersionOptions}
           fieldProps={{
@@ -10476,6 +10531,7 @@ const WorkOrdersPage: React.FC = () => {
                 formRef={formRef}
                 productId={product_id}
                 productList={productList}
+                bomLines={bomFormLines}
                 disabled={isEdit}
               />
             )}
@@ -11278,16 +11334,95 @@ const WorkOrdersPage: React.FC = () => {
                     selectedRecords={selectedWorkOrdersForPrint}
                     capabilityKey="print"
                     permAllowed={workOrderPerms.canPrint}
-                    batchAllowed={(records, perm) => workOrderBatchPrintAllowed(records, perm)}
-                    singleOnly
+                    allowEmptyRun
+                    batchAllowed={(records, perm) =>
+                      records.length === 0
+                        ? Boolean(perm)
+                        : workOrderBatchPrintAllowed(records, perm)
+                    }
                     resolveId={(key) =>
                       resolveWorkOrderIdsFromListRowKeys(
                         [key],
                         workOrderRowByKeyRef.current,
                       )[0] ?? null
                     }
-                    onRun={async (id) => {
-                      openPrint({ documentType: 'work_order', documentId: id })
+                    onRunSelected={async (ids) => {
+                      const flattenPrintRows = (rows: WorkOrder[]): WorkOrder[] => {
+                        const out: WorkOrder[] = []
+                        const walk = (list: WorkOrder[]) => {
+                          for (const row of list) {
+                            if (isWorkOrderListRowPrintTarget(row) && row.id != null) out.push(row)
+                            if (Array.isArray(row.children) && row.children.length) {
+                              walk(row.children as WorkOrder[])
+                            }
+                          }
+                        }
+                        walk(rows)
+                        return out
+                      }
+                      const loadFilteredRows = async () => {
+                        const all: WorkOrder[] = []
+                        let current = 1
+                        const pageSize = 100
+                        while (true) {
+                          const result = await fetchWorkOrderListForTable(
+                            { current, pageSize },
+                            lastWorkOrderListSortRef.current,
+                            {},
+                            lastWorkOrderListSearchRef.current,
+                            {
+                              include_readiness: false,
+                              persistSnapshot: false,
+                            },
+                          )
+                          const pageRows = flattenPrintRows((result.data ?? []) as WorkOrder[])
+                          all.push(...pageRows)
+                          if (!result.success) break
+                          if ((result.data ?? []).length < pageSize) break
+                          if (current * pageSize >= (result.total ?? 0)) break
+                          current += 1
+                        }
+                        return all
+                      }
+                      let candidates: WorkOrder[] = []
+                      if (ids.length > 0) {
+                        const fromPage = ids
+                          .map((id) =>
+                            [...workOrderRowByKeyRef.current.values()].find(
+                              (row) => Number(row.id) === Number(id) && isWorkOrderListRowPrintTarget(row),
+                            ),
+                          )
+                          .filter((row): row is WorkOrder => row != null)
+                        if (fromPage.length === ids.length) {
+                          candidates = fromPage
+                        } else {
+                          const allRows = await loadFilteredRows()
+                          const idSet = new Set(ids.map((id) => Number(id)))
+                          candidates = allRows.filter((row) => row.id != null && idSet.has(Number(row.id)))
+                        }
+                      } else {
+                        candidates = await loadFilteredRows()
+                      }
+                      const printable = candidates.filter(
+                        (row) => row.capabilities?.print?.allowed === true,
+                      )
+                      if (printable.length < candidates.length) {
+                        messageApi.warning(t('app.kuaizhizao.warehouseOutbound.msg.printNotSupported'))
+                      }
+                      const capped = capDocumentBatchPrintRows(printable)
+                      if (!capped.rows.length) {
+                        messageApi.warning(t('common.noData'))
+                        return
+                      }
+                      if (capped.truncated) {
+                        messageApi.warning(t('app.kuaizhizao.documentBatchPrint.truncated', { max: 100 }))
+                      }
+                      const printIds = capped.rows.map((row) => Number(row.id)).filter((id) => id > 0)
+                      openPrint({
+                        documentType: 'work_order',
+                        documentId: printIds[0],
+                        documentIds: printIds,
+                      })
                     }}
                     labels={{
                       single: t('components.uniAction.print'),

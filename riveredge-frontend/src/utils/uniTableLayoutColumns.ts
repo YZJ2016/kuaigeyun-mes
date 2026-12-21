@@ -45,6 +45,21 @@ export const UNI_TABLE_MARKER_BADGE_COLUMN_DEFAULTS = {
   align: 'center' as const,
 } as const;
 
+/**
+ * 出入库类型列：表头「入库类型 / 出库类型」+ 排序 + 筛选漏斗，宽于单枚 Marker 窄列。
+ * 声明宽度按标准字号 14px 标定。
+ */
+export const UNI_TABLE_TYPE_COLUMN_WIDTH = 128;
+
+export const UNI_TABLE_TYPE_COLUMN_DEFAULTS = {
+  width: UNI_TABLE_TYPE_COLUMN_WIDTH,
+  minWidth: UNI_TABLE_TYPE_COLUMN_WIDTH,
+  uniTableKeepWidth: true,
+  uniTableMarkerBadgeColumn: true,
+  resizable: false,
+  align: 'center' as const,
+} as const;
+
 /** 付款状态列：列身份 + SystemFixed 标记；宽度由 UniTable 注入 */
 export const UNI_TABLE_PAYMENT_SETTLEMENT_COLUMN_DEFAULTS = {
   uniTableKeepWidth: true,

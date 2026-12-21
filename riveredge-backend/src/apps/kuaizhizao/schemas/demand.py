@@ -16,6 +16,7 @@ from typing import Optional, List, Literal
 from decimal import Decimal
 from pydantic import Field, field_validator, model_validator
 from core.schemas.base import BaseSchema
+from apps.kuaizhizao.schemas.document_lifecycle import DocumentLifecycleIntentMixin
 from apps.kuaizhizao.constants import DemandStatus, ReviewStatus
 from apps.kuaizhizao.services.document_action_policy.types import DemandCapabilities
 
@@ -114,7 +115,7 @@ class DemandBase(BaseSchema):
         return self
 
 
-class DemandCreate(DemandBase):
+class DemandCreate(DocumentLifecycleIntentMixin, DemandBase):
     """统一需求创建schema"""
     # 覆盖基类：创建时由服务端生成编码，请求体无需传 demand_code
     demand_code: Optional[str] = Field(

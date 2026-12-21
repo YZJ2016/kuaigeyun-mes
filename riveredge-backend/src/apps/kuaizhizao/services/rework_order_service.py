@@ -1261,6 +1261,7 @@ class ReworkOrderService(AppBaseService[ReworkOrder]):
                 )
         from apps.kuaizhizao.services.manual_create_auto_lifecycle import (
             apply_manual_create_auto_submit,
+            explicit_save_draft_requested,
         )
 
         applied = await apply_manual_create_auto_submit(
@@ -1268,6 +1269,7 @@ class ReworkOrderService(AppBaseService[ReworkOrder]):
             node_key="rework_order",
             entity_id=int(rework_order.id),
             operator_id=created_by,
+            skip=explicit_save_draft_requested(rework_order_data),
         )
         if applied:
             return await self.get_rework_order_by_id(tenant_id, int(rework_order.id))

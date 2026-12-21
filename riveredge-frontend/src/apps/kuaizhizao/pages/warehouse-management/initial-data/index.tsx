@@ -56,12 +56,16 @@ import { importExcelMatrixInChunks } from '../../../../../utils/chunkedBulkImpor
 const INV_HEADER_KEYS = [
   'app.kuaizhizao.initialData.csvHeaders.material_code',
   'app.kuaizhizao.initialData.csvHeaders.warehouse_code',
+  'app.kuaizhizao.initialData.csvHeaders.warehouse_name',
   'app.kuaizhizao.initialData.csvHeaders.quantity',
   'app.kuaizhizao.initialData.csvHeaders.amount',
   'app.kuaizhizao.initialData.csvHeaders.batch_number',
   'app.kuaizhizao.initialData.csvHeaders.location_code',
+  'app.kuaizhizao.initialData.csvHeaders.serial_numbers',
+  'app.kuaizhizao.initialData.csvHeaders.inbound_date',
+  'app.kuaizhizao.initialData.csvHeaders.notes',
 ];
-const INV_EXAMPLE = ['MAT001', 'WH001', '100', '1000.00', 'BATCH001', 'LOC001'];
+const INV_EXAMPLE = ['MAT001', 'WH001', '原料仓', '100', '1000.00', 'BATCH001', 'LOC001', '', '2026-01-20', ''];
 
 const WIP_HEADER_KEYS = [
   'app.kuaizhizao.initialData.csvHeaders.work_order_code',

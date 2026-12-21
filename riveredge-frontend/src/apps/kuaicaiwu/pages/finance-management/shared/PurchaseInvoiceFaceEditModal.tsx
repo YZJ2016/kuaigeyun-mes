@@ -32,6 +32,7 @@ import type { PullReceiptFinanceDetailLine } from '../../../../kuaizhizao/utils/
 import { AdaptiveScrollDetailTable } from '../../../../../components/uni-table-detail/UniTableDetail';
 import { FormModalGridBlock } from '../../../../../components/layout-templates';
 import { financeColFifth } from '../../../utils/financeFormLayout';
+import { getCurrencySelectOptions } from '../../../utils/financeUiLabels';
 import {
   FINANCE_PULL_PREVIEW_DETAIL_BETWEEN_FORM_CLASS,
   FINANCE_PULL_PREVIEW_DETAIL_TABLE_CLASS,
@@ -78,6 +79,7 @@ export type PurchaseInvoiceFaceEditRecord = {
   invoice_number?: string | null;
   invoice_date?: string | null;
   invoice_type?: string | null;
+  currency?: string | null;
   status?: string | null;
   review_status?: string | null;
   tax_rate?: number | string | null;
@@ -97,6 +99,7 @@ export type InvoiceFaceEditSubmitPayload = {
   invoice_number?: string;
   invoice_date?: string;
   invoice_type?: string;
+  currency?: string;
   tax_rate?: number;
   invoice_amount?: number;
   total_amount?: number;
@@ -354,6 +357,7 @@ export const InvoiceFaceEditModal: React.FC<Props> = ({
       invoice_number: faceInvoiceNumberForEdit(record.invoice_number),
       invoice_date: record.invoice_date ? dayjs(record.invoice_date) : dayjs(),
       invoice_type: resolveNormalizedInvoiceType(kind, record.invoice_type),
+      currency: record.currency || 'CNY',
       tax_rate: rate,
       amount_input_mode: mode,
       invoice_amount: resolveInitialInclusiveAmount(record, rate),
@@ -462,6 +466,7 @@ export const InvoiceFaceEditModal: React.FC<Props> = ({
     const payload: InvoiceFaceEditSubmitPayload = {
       invoice_date: invoiceDateStr,
       invoice_type: values.invoice_type ? String(values.invoice_type) : undefined,
+      currency: values.currency ? String(values.currency) : undefined,
       notes: String(values.notes ?? '').trim(),
       attachments,
     };
@@ -668,6 +673,13 @@ export const InvoiceFaceEditModal: React.FC<Props> = ({
             }}
           />
           )}
+          <ProFormSelect
+            name="currency"
+            label={t('app.kuaizhizao.warehouseInbound.field.currency')}
+            colProps={fieldCol}
+            options={getCurrencySelectOptions(t)}
+            rules={[{ required: true, message: t('app.kuaicaiwu.gl.exchangeRate.currencyRequired') }]}
+          />
           <ProFormField
             name="tax_rate"
             label={t('app.kuaicaiwu.purchaseInvoice.col.taxRate')}

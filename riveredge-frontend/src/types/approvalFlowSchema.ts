@@ -78,7 +78,7 @@ export function normalizeConditionNodeData(
 export interface ApprovalNodeData {
   label?: string;
   approvalType?: 'AND' | 'OR';
-  approverType?: 'user' | 'role' | 'department' | 'manager' | 'multi_level_manager' | 'initiator_select';
+  approverType?: 'user' | 'role' | 'department' | 'manager' | 'multi_level_manager' | 'initiator_select' | 'initiator' | 'applicant';
   /** department 节点：submitter=发起人部门负责人，specified=指定部门负责人 */
   departmentScope?: 'submitter' | 'specified';
   approverIds?: string[];
@@ -141,6 +141,16 @@ export function normalizeNodeData(nodeType: string, data: ApprovalNodeData = {})
     delete out.approvers;
     delete out.roles;
     delete out.approver_ids;
+    if (nodeType === 'cc') {
+      const ccType = String(out.approverType || out.approver_type || 'user').trim().toLowerCase();
+      out.approverType = (ccType === 'role' || ccType === 'initiator' || ccType === 'applicant'
+        ? ccType
+        : 'user') as ApprovalNodeData['approverType'];
+      delete out.approver_type;
+      if (out.approverType === 'initiator' || out.approverType === 'applicant') {
+        out.approverIds = [];
+      }
+    }
     if (nodeType === 'approval') {
       out.approvalType = (out.approvalType || out.approval_type || 'OR') as 'AND' | 'OR';
       out.approverType = (out.approverType || out.approver_type || 'user') as ApprovalNodeData['approverType'];

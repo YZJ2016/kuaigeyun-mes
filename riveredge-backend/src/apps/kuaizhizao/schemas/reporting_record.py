@@ -10,6 +10,7 @@ from pydantic import BaseModel, Field, ConfigDict, model_validator
 from decimal import Decimal
 
 from core.schemas.base import BaseSchema
+from apps.kuaizhizao.schemas.document_lifecycle import DocumentLifecycleIntentMixin
 from apps.kuaizhizao.services.document_action_policy.types import ReportingRecordCapabilities
 from apps.kuaizhizao.schemas.defect_record import DefectRecordCreateFromReporting
 
@@ -64,7 +65,7 @@ class ReportingRecordBase(BaseSchema):
     attachments: Optional[Any] = Field(None, description="附件列表")
 
 
-class ReportingRecordCreate(ReportingRecordBase):
+class ReportingRecordCreate(DocumentLifecycleIntentMixin, ReportingRecordBase):
     """
     报工记录创建Schema
 

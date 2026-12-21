@@ -312,6 +312,11 @@ import {
 } from '../../../constants/documentStatus';
 import { getPurchaseOrderLifecycle, buildPurchaseOrderLifecycleValueEnum, resolvePurchaseOrderListApiParams, isPurchaseOrderDeliveryOverdue } from '../../../utils/purchaseOrderLifecycle';
 import { LIST_LIFECYCLE_STAGE_FIELD } from '../../../../../utils/listLifecycleStage';
+import {
+  encodeSingleOrInQuery,
+  pickProTableFilterValues,
+  withColumnHeaderFilters,
+} from '../../../../../utils/proTableColumnFilters';
 import { PurchaseOrderAiCreateTrigger } from './components/PurchaseOrderAiCreateDrawer';
 import {
   PurchaseOrderDetailDrawer,
@@ -367,6 +372,7 @@ import {
 import { normalizeFormListItems } from '../../../../../utils/formListItems';
 import { buildFutureDateShortcutFieldProps, FutureDatePicker } from '../../../../../utils/futureDatePickerShortcuts';
 import { fetchAllListItems } from '../../../../../utils/fetchAllListPages';
+import { capDocumentBatchPrintRows } from '../../../utils/documentBatchPrint';
 import { downloadRecordsAsXlsx } from '../../../../../utils/exportRecordsXlsx';
 import { getAntdModal } from '../../../../../utils/antdAppApis';
 /** 与后端 DocumentStatus / ReviewStatus 及中文存量值对齐，供 UniWorkflowActions 识别 */
@@ -696,6 +702,7 @@ const PurchaseOrdersPage: React.FC = () => {
   const actionRef = useRef<ActionType>(null);
   /** 列表当前页数据（唯一源：UniTable onTableDataChange，与表格展示一致） */
   const [tableOrders, setTableOrders] = useState<PurchaseOrder[]>([]);
+  const lastPurchaseOrderListQueryRef = useRef<Record<string, unknown>>({});
   const purchaseOrderListPersistenceId =
     'apps.kuaizhizao.pages.purchase-management.purchase-orders-width-v7';
   const [viewTypeState, setViewTypeState] = useState<'table' | 'help'>(() =>
@@ -1588,17 +1595,21 @@ const PurchaseOrdersPage: React.FC = () => {
       formItemProps: formDateRangeFormItemProps,
     },
     ...(purchaseOrderAuditColumn ? [purchaseOrderAuditColumn] : []),
-    {
-      title: t('app.kuaizhizao.purchaseOrder.col.lifecycle'),
-      key: 'lifecycle',
-      dataIndex: LIST_LIFECYCLE_STAGE_FIELD,
-      fixed: 'right',
-      valueType: 'select',
-      valueEnum: lifecycleValueEnum,
-      render: (_: any, record: PurchaseOrder) => (
-        <ListUniLifecycleCell lifecycle={getPurchaseOrderLifecycle(record, purchaseOrderAuditEnabled, t)} />
-      ),
-    },
+    withColumnHeaderFilters(
+      {
+        title: t('app.kuaizhizao.purchaseOrder.col.lifecycle'),
+        key: 'lifecycle',
+        dataIndex: LIST_LIFECYCLE_STAGE_FIELD,
+        fixed: 'right',
+        valueType: 'select',
+        valueEnum: lifecycleValueEnum,
+        render: (_: any, record: PurchaseOrder) => (
+          <ListUniLifecycleCell lifecycle={getPurchaseOrderLifecycle(record, purchaseOrderAuditEnabled, t)} />
+        ),
+      },
+      lifecycleValueEnum,
+      { filterMultiple: true },
+    ),
     {
       title: t('app.kuaizhizao.paymentApplication.col.paymentSettlement'),
       key: 'payment_settlement',
@@ -1802,28 +1813,32 @@ const PurchaseOrdersPage: React.FC = () => {
           );
         },
       },
-      {
-        title: t('app.kuaizhizao.purchaseOrder.col.lifecycle'),
-        dataIndex: LIST_LIFECYCLE_STAGE_FIELD,
-        fixed: 'right',
-        hideInSearch: false,
-        valueType: 'select',
-        valueEnum: lifecycleValueEnum,
-        render: (_: unknown, record: PurchaseOrderItemRow) => {
-          const orderRecord = {
-            id: record.purchase_order_id,
-            status: record.status,
-            review_status: record.review_status,
-            receipt_progress: record.receipt_progress,
-            downstream_push_progress: record.downstream_push_progress,
-          } as PurchaseOrder;
-          return (
-            <ListUniLifecycleCell
-              lifecycle={getPurchaseOrderLifecycle(orderRecord, purchaseOrderAuditEnabled, t)}
-            />
-          );
+      withColumnHeaderFilters(
+        {
+          title: t('app.kuaizhizao.purchaseOrder.col.lifecycle'),
+          dataIndex: LIST_LIFECYCLE_STAGE_FIELD,
+          fixed: 'right',
+          hideInSearch: false,
+          valueType: 'select',
+          valueEnum: lifecycleValueEnum,
+          render: (_: unknown, record: PurchaseOrderItemRow) => {
+            const orderRecord = {
+              id: record.purchase_order_id,
+              status: record.status,
+              review_status: record.review_status,
+              receipt_progress: record.receipt_progress,
+              downstream_push_progress: record.downstream_push_progress,
+            } as PurchaseOrder;
+            return (
+              <ListUniLifecycleCell
+                lifecycle={getPurchaseOrderLifecycle(orderRecord, purchaseOrderAuditEnabled, t)}
+              />
+            );
+          },
         },
-      },
+        lifecycleValueEnum,
+        { filterMultiple: true },
+      ),
         ],
         GLOBAL_DOC_DETAIL_TABLE_FIELD_RANK,
       ),
@@ -5869,12 +5884,53 @@ const PurchaseOrdersPage: React.FC = () => {
               selectedRecords={selectedOrdersForBatch}
               capabilityKey="print"
               permAllowed={purchaseOrderPerms.canPrint}
+              allowEmptyRun
               batchAllowed={(records, perm) =>
-                Boolean(perm) && records.some((record) => record.capabilities?.print?.allowed === true)
+                Boolean(perm) &&
+                (records.length === 0 ||
+                  records.some((record) => record.capabilities?.print?.allowed === true))
               }
-              singleOnly
-              onRun={async (id) => {
-                openPrint({ documentType: 'purchase_order', documentId: id });
+              onRunSelected={async (ids) => {
+                const loadFilteredRows = async () =>
+                  fetchAllListItems<PurchaseOrder>((p) =>
+                    listPurchaseOrders({
+                      ...lastPurchaseOrderListQueryRef.current,
+                      ...p,
+                    }),
+                  );
+                let candidates: PurchaseOrder[] = [];
+                if (ids.length > 0) {
+                  const fromPage = ids
+                    .map((id) => tableOrders.find((row) => Number(row.id) === Number(id)))
+                    .filter((row): row is PurchaseOrder => row != null);
+                  if (fromPage.length === ids.length) {
+                    candidates = fromPage;
+                  } else {
+                    const allRows = await loadFilteredRows();
+                    const idSet = new Set(ids.map((id) => Number(id)));
+                    candidates = allRows.filter((row) => row.id != null && idSet.has(Number(row.id)));
+                  }
+                } else {
+                  candidates = await loadFilteredRows();
+                }
+                const printable = candidates.filter((row) => row.capabilities?.print?.allowed === true);
+                if (printable.length < candidates.length) {
+                  messageApi.warning(t('app.kuaizhizao.warehouseOutbound.msg.printNotSupported'));
+                }
+                const capped = capDocumentBatchPrintRows(printable);
+                if (!capped.rows.length) {
+                  messageApi.warning(t('common.noData'));
+                  return;
+                }
+                if (capped.truncated) {
+                  messageApi.warning(t('app.kuaizhizao.documentBatchPrint.truncated', { max: 100 }));
+                }
+                const printIds = capped.rows.map((row) => Number(row.id)).filter((id) => id > 0);
+                openPrint({
+                  documentType: 'purchase_order',
+                  documentId: printIds[0],
+                  documentIds: printIds,
+                });
               }}
               labels={{
                 single: t('components.uniAction.print'),
@@ -6013,9 +6069,15 @@ const PurchaseOrdersPage: React.FC = () => {
                 )
               : undefined
           }
-          request={async (params, sort, _filter, searchFormValues, meta?: UniTableRequestMeta) => {
+          request={async (params, sort, filter, searchFormValues, meta?: UniTableRequestMeta) => {
             try {
-              const apiParams = resolvePurchaseOrderListApiParams(params, sort, searchFormValues);
+              const headerStages = pickProTableFilterValues(filter, LIST_LIFECYCLE_STAGE_FIELD);
+              const mergedSearch = {
+                ...(searchFormValues ?? {}),
+                ...encodeSingleOrInQuery(LIST_LIFECYCLE_STAGE_FIELD, headerStages),
+              };
+              const apiParams = resolvePurchaseOrderListApiParams(params, sort, mergedSearch);
+              lastPurchaseOrderListQueryRef.current = { ...(apiParams as Record<string, unknown>) };
 
               const toFlatRows = (orders: PurchaseOrder[]): PurchaseOrderItemRow[] => {
                 const flatRows: PurchaseOrderItemRow[] = [];

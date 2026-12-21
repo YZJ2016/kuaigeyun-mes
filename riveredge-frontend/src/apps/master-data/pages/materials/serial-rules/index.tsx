@@ -27,8 +27,10 @@ import { ListPageTemplate, FormModalTemplate, MODAL_CONFIG } from '../../../../.
 import CodeRuleComponentBuilder from '../../../../../components/code-rule-component-builder';
 import { serialRuleApi } from '../../../services/batchSerialRules';
 import { SERIAL_RULE_AVAILABLE_FIELDS, DEFAULT_SERIAL_RULE_COMPONENTS } from '../../../constants/serialRuleConstants';
+import { isReservedDemoRuleCode } from '../../../constants/ruleDemoPresets';
 import type { SerialRule, SerialRuleCreate, SerialRuleUpdate } from '../../../services/batchSerialRules';
 import type { CodeRuleComponent } from '../../../../../types/codeRuleComponent';
+import { SerialRuleDemoLibraryModal } from '../../../components/SerialRuleDemoLibraryModal';
 import { alignProColumns } from '../../../../kuaizhizao/pages/sales-management/shared/documentFieldAlignment';
 import { buildListPageHelpViewConfig } from '../../../../../components/page-help-wiki';
 import {
@@ -53,9 +55,11 @@ const SerialRulesPage: React.FC = () => {
   const [isEdit, setIsEdit] = useState(false);
   const [currentUuid, setCurrentUuid] = useState<string | null>(null);
   const [editingIsSystem, setEditingIsSystem] = useState(false);
+  const [editingCode, setEditingCode] = useState<string | null>(null);
   const [selectedRowKeys, setSelectedRowKeys] = useState<React.Key[]>([]);
   const lastListParamsRef = useRef<Record<string, string | number | boolean | undefined>>({});
   const [ruleComponents, setRuleComponents] = useState<CodeRuleComponent[]>([]);
+  const [demoLibraryOpen, setDemoLibraryOpen] = useState(false);
 
   const ruleActiveValueEnum = useMemo(
     () => buildMasterCrudActiveValueEnum(t, 'common.enabled', 'app.master-data.seqRules.disabled'),
@@ -66,6 +70,7 @@ const SerialRulesPage: React.FC = () => {
     setIsEdit(false);
     setCurrentUuid(null);
     setEditingIsSystem(false);
+    setEditingCode(null);
     setModalVisible(true);
     formRef.current?.resetFields();
     formRef.current?.setFieldsValue({ seqStart: 1, seqStep: 1, isActive: true });
@@ -78,6 +83,7 @@ const SerialRulesPage: React.FC = () => {
     setIsEdit(true);
     setCurrentUuid(record.uuid);
     setEditingIsSystem(record.isSystem);
+    setEditingCode(record.code);
     setModalVisible(true);
     try {
       const detail = await serialRuleApi.get(record.uuid);
@@ -345,6 +351,9 @@ const SerialRulesPage: React.FC = () => {
         deleteConfirmTitle={t('common.confirmBatchDelete')}
         deleteConfirmDescription={(count) => t('common.confirmBatchDeleteContent', { count })}
         toolBarActionsAfterDelete={[
+          <Button key="serial-rule-demo-library" onClick={() => setDemoLibraryOpen(true)}>
+            {t('app.master-data.seqRules.demoLibraryTitle')}
+          </Button>,
           <UniBatchMenuButton
             key="serial-rule-batch-actions"
             selectedRowKeys={selectedRowKeys}
@@ -398,6 +407,11 @@ const SerialRulesPage: React.FC = () => {
                     new Error(t('app.master-data.seqRules.serialDefaultCodeReserved')),
                   );
                 }
+                if (isReservedDemoRuleCode('serial', code) && !(isEdit && editingCode === code)) {
+                  return Promise.reject(
+                    new Error(t('app.master-data.seqRules.demoCodeReserved')),
+                  );
+                }
                 return Promise.resolve();
               },
             },
@@ -425,6 +439,12 @@ const SerialRulesPage: React.FC = () => {
         <ProFormTextArea name="description" label={t('common.remark')} colProps={{ span: 24 }} fieldProps={{ rows: 2 }} />
         <ProFormSwitch name="isActive" label={t('common.status')} colProps={{ span: 12 }} initialValue={true} />
       </FormModalTemplate>
+      <SerialRuleDemoLibraryModal
+        open={demoLibraryOpen}
+        kind="serial"
+        onClose={() => setDemoLibraryOpen(false)}
+        onPresetApplied={() => actionRef.current?.reload()}
+      />
     </ListPageTemplate>
   );
 };

@@ -1020,6 +1020,18 @@ def spot_check_action_capabilities(status: Optional[str]) -> dict:
     }
 
 
+def spot_check_status_after_save(*, manual_audit_enabled: bool) -> str:
+    """保存落点：开人工审核→待审核；关审核→已审核。"""
+    return "待审核" if manual_audit_enabled else "已审核"
+
+
+def spot_check_editable_statuses(*, manual_audit_enabled: bool) -> tuple[str, ...]:
+    """关审核后保存即已审核，编辑仍须能打开同一张单。"""
+    if manual_audit_enabled:
+        return ("待审核", "已驳回")
+    return ("待审核", "已驳回", "已审核")
+
+
 class EquipmentSpotCheckService:
     scheme_service = EquipmentInspectionSchemeService()
 
@@ -1069,6 +1081,45 @@ class EquipmentSpotCheckService:
         if len(equipment_bindings) > 1:
             raise ValidationError("设备绑定了多个点检方案，请指定 scheme_id")
         return equipment_bindings[0].scheme_id
+
+    async def _land_spot_check_after_save(
+        self,
+        tenant_id: int,
+        header: EquipmentSpotCheck,
+        *,
+        scheme: Optional[EquipmentInspectionScheme],
+        current_user: Optional[User],
+        remind_pending: bool,
+    ) -> None:
+        from apps.common.audit_actor import operator_name_from_user
+        from apps.kuaizhizao.services.spot_check_reminder_service import (
+            SpotCheckReminderService,
+        )
+        from core.services.approval.audit_record_enricher import audit_enabled_for
+
+        manual_audit_enabled = await audit_enabled_for(tenant_id, "equipment_spot_check")
+        header.status = spot_check_status_after_save(
+            manual_audit_enabled=manual_audit_enabled
+        )
+        header.reject_reason = None
+        if header.status == "已审核":
+            header.reviewed_by = getattr(current_user, "id", None) if current_user else None
+            header.reviewed_by_name = operator_name_from_user(current_user) or None
+            header.reviewed_at = resolve_business_datetime()
+            await _issue_spot_check_fault_after_approval(tenant_id, header)
+        else:
+            header.reviewed_by = None
+            header.reviewed_by_name = None
+            header.reviewed_at = None
+        await header.save()
+        if header.status == "待审核":
+            if remind_pending:
+                await SpotCheckReminderService.on_spot_check_created(
+                    tenant_id, header, scheme
+                )
+            return
+        await SpotCheckReminderService.on_spot_check_created(tenant_id, header, scheme)
+        await SpotCheckReminderService.on_spot_check_reviewed(tenant_id, header)
 
     async def preview_lines(
         self,
@@ -1322,14 +1373,13 @@ class EquipmentSpotCheckService:
             header.abnormality_description = (
                 "；".join(failed_descriptions) if has_abnormality else None
             )
-            header.status = "待审核"
-            await header.save()
-
-            from apps.kuaizhizao.services.spot_check_reminder_service import (
-                SpotCheckReminderService,
+            await self._land_spot_check_after_save(
+                tenant_id,
+                header,
+                scheme=scheme,
+                current_user=current_user,
+                remind_pending=True,
             )
-
-            await SpotCheckReminderService.on_spot_check_created(tenant_id, header, scheme)
             if getattr(equipment, "force_spot_check_required", False):
                 from apps.kuaizhizao.services.equipment_line_rebind_service import (
                     EquipmentLineRebindService,
@@ -1418,10 +1468,6 @@ class EquipmentSpotCheckService:
         *,
         current_user: Optional[User] = None,
     ) -> EquipmentSpotCheck:
-        from apps.kuaizhizao.services.spot_check_reminder_service import (
-            SpotCheckReminderService,
-        )
-
         async with in_transaction():
             header = await self._locked_header(tenant_id, row_id)
             if header.status not in ("待执行", "已驳回"):
@@ -1429,12 +1475,16 @@ class EquipmentSpotCheckService:
             await _release_spot_check_fault_before_approval(
                 tenant_id, header, current_user=current_user
             )
-            header.status = "待审核"
             header.reject_reason = None
             apply_update_audit(header, current_user)
-            await header.save()
             scheme = await self._scheme_for_header(tenant_id, header)
-            await SpotCheckReminderService.on_spot_check_created(tenant_id, header, scheme)
+            await self._land_spot_check_after_save(
+                tenant_id,
+                header,
+                scheme=scheme,
+                current_user=current_user,
+                remind_pending=True,
+            )
             return header
 
     async def withdraw_submit(
@@ -1587,13 +1637,26 @@ class EquipmentSpotCheckService:
         return rows, total
 
     async def update(self, tenant_id: int, row_id: int, data: SpotCheckUpdate, current_user: Optional[User] = None) -> EquipmentSpotCheck:
+        from core.services.approval.audit_record_enricher import audit_enabled_for
+
         async with in_transaction():
             header = await self._locked_header(tenant_id, row_id)
-            if header.status not in ("待审核", "已驳回"):
-                raise ValidationError("仅待审核或已驳回的点检单可编辑")
-            await _release_spot_check_fault_before_approval(
-                tenant_id, header, current_user=current_user
+            manual_audit_enabled = await audit_enabled_for(
+                tenant_id, "equipment_spot_check"
             )
+            allowed_statuses = spot_check_editable_statuses(
+                manual_audit_enabled=manual_audit_enabled
+            )
+            if header.status not in allowed_statuses:
+                raise ValidationError(
+                    "仅"
+                    + "、".join(allowed_statuses)
+                    + "的点检单可编辑"
+                )
+            if header.status != "已审核":
+                await _release_spot_check_fault_before_approval(
+                    tenant_id, header, current_user=current_user
+                )
             prev_status = header.status
             update_data = data.model_dump(exclude_unset=True, exclude={"lines"})
             if data.status is not None and data.status != "待审核":
@@ -1704,23 +1767,18 @@ class EquipmentSpotCheckService:
                 header.abnormality_description = (
                     "；".join(failed_descriptions) if has_abnormality else None
                 )
-            header.status = "待审核"
-            header.reject_reason = None
-            header.reviewed_by = None
-            header.reviewed_by_name = None
-            header.reviewed_at = None
-            await header.save()
-            if prev_status == "已驳回" and header.scheme_id:
-                from apps.kuaizhizao.services.spot_check_reminder_service import (
-                    SpotCheckReminderService,
-                )
-
+            scheme = None
+            if header.scheme_id:
                 scheme, _ = await self.scheme_service.get_with_lines(
                     tenant_id, header.scheme_id
                 )
-                await SpotCheckReminderService.on_spot_check_created(
-                    tenant_id, header, scheme
-                )
+            await self._land_spot_check_after_save(
+                tenant_id,
+                header,
+                scheme=scheme,
+                current_user=current_user,
+                remind_pending=prev_status == "已驳回",
+            )
             if getattr(header, "equipment_id", None):
                 equipment = await Equipment.filter(
                     tenant_id=tenant_id,

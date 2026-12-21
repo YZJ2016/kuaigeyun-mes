@@ -214,6 +214,7 @@ class OQCInspectionService(AppBaseService[OQCInspection]):
         skip: int = 0,
         limit: int = 100,
         status: Optional[str] = None,
+        status_in: Optional[str] = None,
         shipment_notice_id: Optional[int] = None,
         sales_delivery_id: Optional[int] = None,
         keyword: Optional[str] = None,
@@ -229,10 +230,14 @@ class OQCInspectionService(AppBaseService[OQCInspection]):
             _apply_quality_inspection_list_filters,
             _resolve_quality_list_order_by,
         )
+        from core.utils.list_query_csv import resolve_single_or_in
 
         query = OQCInspection.filter(tenant_id=tenant_id, deleted_at__isnull=True)
-        if status:
-            query = query.filter(status=status)
+        status_values = resolve_single_or_in(status, status_in)
+        if len(status_values) == 1:
+            query = query.filter(status=status_values[0])
+        elif len(status_values) > 1:
+            query = query.filter(status__in=status_values)
         if shipment_notice_id:
             query = query.filter(shipment_notice_id=shipment_notice_id)
         if sales_delivery_id:

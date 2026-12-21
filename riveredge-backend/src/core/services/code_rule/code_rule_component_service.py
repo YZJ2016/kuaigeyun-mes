@@ -313,6 +313,7 @@ class CodeRuleComponentService:
                         field_name,
                         group_code_field_index=group_code_field_index,
                         group_code_field_total=group_code_field_total,
+                        component=comp,
                     )
                     if render_ctx and field_name
                     else None

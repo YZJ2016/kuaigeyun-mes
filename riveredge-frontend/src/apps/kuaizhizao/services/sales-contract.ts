@@ -89,6 +89,9 @@ export interface SalesContract {
 
   id?: number;
 
+  /** 显式保存草稿：仅创建请求使用，跳过创建后自动提交 */
+  skipPostCreateLifecycle?: boolean;
+
   contract_code?: string;
 
   contract_type?: 'single' | 'framework' | string;

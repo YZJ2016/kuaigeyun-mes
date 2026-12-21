@@ -170,7 +170,14 @@ import {
 } from '../../../../../services/codeRule'
 import { isAutoGenerateEnabled, getPageRuleCode } from '../../../../../utils/codeRulePage'
 import { getSalesForecastLifecycle, resolveSalesForecastListApiParams } from '../../../utils/salesForecastLifecycle'
+import { fetchAllListItems } from '../../../../../utils/fetchAllListPages'
+import { capDocumentBatchPrintRows } from '../../../utils/documentBatchPrint'
 import { LIST_LIFECYCLE_STAGE_FIELD } from '../../../../../utils/listLifecycleStage'
+import {
+  encodeSingleOrInQuery,
+  pickProTableFilterValues,
+  withColumnHeaderFilters,
+} from '../../../../../utils/proTableColumnFilters'
 import { ListUniLifecycleCell } from '../shared/ListUniLifecycleCell'
 import { createListAuditPhaseColumn } from '../shared/listAuditPhaseColumn'
 import { UniWorkflowActions } from '../../../../../components/uni-workflow-actions'
@@ -258,6 +265,7 @@ export default function SalesForecastsPage() {
   const { token } = AntdTheme.useToken()
   const forecastDetailDrawerZIndex = token.zIndexPopupBase
   const tableRowsRef = useRef<SalesForecast[]>([]);
+  const lastForecastListQueryRef = useRef<Record<string, unknown>>({});
 
   const [viewTypeState, setViewTypeState] = useState<'table' | 'help'>(() =>
     readPersistedUniTableViewType(SALES_FORECAST_LIST_PERSISTENCE_ID, 'table', [
@@ -1102,6 +1110,7 @@ export default function SalesForecastsPage() {
       } else {
         const created = await createSalesForecast({
           ...basePayload,
+          ...(commit ? {} : { skipPostCreateLifecycle: true }),
           forecast_code: forecastCode,
           items: items as any[],
         } as SalesForecast)
@@ -1425,13 +1434,30 @@ export default function SalesForecastsPage() {
     ...buildDocumentAuditColumns<SalesForecast>(t),
     ...(salesForecastAuditColumn ? [salesForecastAuditColumn] : []),
     ...salesForecastCustomFieldColumns,
-    {
-      title: t('app.kuaizhizao.salesForecast.lifecycleColumn'),
-      dataIndex: LIST_LIFECYCLE_STAGE_FIELD,
-      valueType: 'select',
-      key: 'lifecycle',
-      fixed: 'right' as const,
-      valueEnum: {
+    withColumnHeaderFilters(
+      {
+        title: t('app.kuaizhizao.salesForecast.lifecycleColumn'),
+        dataIndex: LIST_LIFECYCLE_STAGE_FIELD,
+        valueType: 'select',
+        key: 'lifecycle',
+        fixed: 'right' as const,
+        valueEnum: {
+          草稿: { text: t('app.kuaizhizao.salesForecast.statusDraft') },
+          已下推: { text: t('app.kuaizhizao.salesForecast.statusPushed') },
+          已生效: { text: t('app.kuaizhizao.salesForecast.lifecycleEffective') },
+          执行中: { text: t('app.kuaizhizao.salesForecast.lifecycleExecuting') },
+          已完成: { text: t('app.kuaizhizao.salesForecast.lifecycleCompleted') },
+          已驳回: { text: t('app.kuaizhizao.salesForecast.statusRejected') },
+          已取消: { text: t('documentStatus.cancelled') },
+        },
+        render: (_text, record) => (
+          <ListUniLifecycleCell
+            lifecycle={getSalesForecastLifecycle(record, auditEnabled, t)}
+            withSubStages
+          />
+        ),
+      },
+      {
         草稿: { text: t('app.kuaizhizao.salesForecast.statusDraft') },
         已下推: { text: t('app.kuaizhizao.salesForecast.statusPushed') },
         已生效: { text: t('app.kuaizhizao.salesForecast.lifecycleEffective') },
@@ -1440,13 +1466,8 @@ export default function SalesForecastsPage() {
         已驳回: { text: t('app.kuaizhizao.salesForecast.statusRejected') },
         已取消: { text: t('documentStatus.cancelled') },
       },
-      render: (_text, record) => (
-        <ListUniLifecycleCell
-          lifecycle={getSalesForecastLifecycle(record, auditEnabled, t)}
-          withSubStages
-        />
-      ),
-    },
+      { filterMultiple: true },
+    ),
     {
       title: t('common.actions'),
       valueType: 'option',
@@ -1566,7 +1587,8 @@ export default function SalesForecastsPage() {
       ...(salesForecastAuditColumn
         ? [salesForecastAuditColumn as ProColumns<SalesForecastItemRow>]
         : []),
-      {
+      withColumnHeaderFilters(
+        {
         title: t('app.kuaizhizao.salesForecast.lifecycleColumn'),
         dataIndex: LIST_LIFECYCLE_STAGE_FIELD,
         fixed: 'right' as const,
@@ -1595,7 +1617,18 @@ export default function SalesForecastsPage() {
             withSubStages
           />
         ),
-      },
+        },
+        {
+          草稿: { text: t('app.kuaizhizao.salesForecast.statusDraft') },
+          已下推: { text: t('app.kuaizhizao.salesForecast.statusPushed') },
+          已生效: { text: t('app.kuaizhizao.salesForecast.lifecycleEffective') },
+          执行中: { text: t('app.kuaizhizao.salesForecast.lifecycleExecuting') },
+          已完成: { text: t('app.kuaizhizao.salesForecast.lifecycleCompleted') },
+          已驳回: { text: t('app.kuaizhizao.salesForecast.statusRejected') },
+          已取消: { text: t('documentStatus.cancelled') },
+        },
+        { filterMultiple: true },
+      ),
       {
         title: t('common.actions'),
         valueType: 'option',
@@ -2457,12 +2490,37 @@ export default function SalesForecastsPage() {
             setSelectedRowKeys([]);
             setTimeout(() => actionRef.current?.reload(), 0);
           }}
-          request={async (params, sort, _filter, searchFormValues) => {
-            const apiParams = resolveSalesForecastListApiParams(
-              params,
-              sort,
-              searchFormValues,
-            ) as SalesForecastListParams;
+          request={async (params, sort, filter, searchFormValues) => {
+            const headerStages = pickProTableFilterValues(filter, LIST_LIFECYCLE_STAGE_FIELD);
+            const mergedSearch = {
+              ...(searchFormValues ?? {}),
+              ...(headerStages.length === 1
+                ? { [LIST_LIFECYCLE_STAGE_FIELD]: headerStages[0] }
+                : {}),
+            };
+            const forecastStageToStatus: Record<string, string> = {
+              草稿: 'DRAFT',
+              待审核: 'PENDING_REVIEW',
+              已审核: 'AUDITED',
+              已下推: 'PUSHED',
+              已生效: 'EFFECTIVE',
+              执行中: 'IN_PROGRESS',
+              已完成: 'COMPLETED',
+              已驳回: 'REJECTED',
+              已取消: 'CANCELLED',
+            };
+            const apiParams = {
+              ...resolveSalesForecastListApiParams(
+                params,
+                sort,
+                mergedSearch,
+              ),
+              ...encodeSingleOrInQuery(
+                'status',
+                headerStages.map((stage) => forecastStageToStatus[stage] ?? stage),
+              ),
+            } as SalesForecastListParams;
+            lastForecastListQueryRef.current = { ...(apiParams as Record<string, unknown>) };
 
             const formatListResponse = (forecasts: SalesForecast[], total: number) => {
               // 行缓存唯一真源：onTableDataChange（prefetch 会走本 request，禁止在此覆盖）
@@ -2726,12 +2784,53 @@ export default function SalesForecastsPage() {
               selectedRecords={selectedForecastsForBatch}
               capabilityKey="print"
               permAllowed={forecastPerms.canPrint}
+              allowEmptyRun
               batchAllowed={(records, perm) =>
-                Boolean(perm) && records.some((record) => record.capabilities?.print?.allowed === true)
+                Boolean(perm) &&
+                (records.length === 0 ||
+                  records.some((record) => record.capabilities?.print?.allowed === true))
               }
-              singleOnly
-              onRun={async (id) => {
-                openPrint({ documentType: 'sales_forecast', documentId: id });
+              onRunSelected={async (ids) => {
+                const loadFilteredRows = async () =>
+                  fetchAllListItems<SalesForecast>((p) =>
+                    listSalesForecasts({
+                      ...lastForecastListQueryRef.current,
+                      ...p,
+                    }),
+                  );
+                let candidates: SalesForecast[] = [];
+                if (ids.length > 0) {
+                  const fromPage = ids
+                    .map((id) => tableRowsRef.current.find((row) => Number(row.id) === Number(id)))
+                    .filter((row): row is SalesForecast => row != null);
+                  if (fromPage.length === ids.length) {
+                    candidates = fromPage;
+                  } else {
+                    const allRows = await loadFilteredRows();
+                    const idSet = new Set(ids.map((id) => Number(id)));
+                    candidates = allRows.filter((row) => row.id != null && idSet.has(Number(row.id)));
+                  }
+                } else {
+                  candidates = await loadFilteredRows();
+                }
+                const printable = candidates.filter((row) => row.capabilities?.print?.allowed === true);
+                if (printable.length < candidates.length) {
+                  messageApi.warning(t('app.kuaizhizao.warehouseOutbound.msg.printNotSupported'));
+                }
+                const capped = capDocumentBatchPrintRows(printable);
+                if (!capped.rows.length) {
+                  messageApi.warning(t('common.noData'));
+                  return;
+                }
+                if (capped.truncated) {
+                  messageApi.warning(t('app.kuaizhizao.documentBatchPrint.truncated', { max: 100 }));
+                }
+                const printIds = capped.rows.map((row) => Number(row.id)).filter((id) => id > 0);
+                openPrint({
+                  documentType: 'sales_forecast',
+                  documentId: printIds[0],
+                  documentIds: printIds,
+                });
               }}
               resolveId={(key) => {
                 const id = Number(key);

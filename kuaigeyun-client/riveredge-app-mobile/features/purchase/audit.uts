@@ -87,3 +87,20 @@ export async function advanceRequisitionSubmit(row : any | null) : Promise<any |
 	}
 	throw new Error('这张采购申请当前不能提交审核')
 }
+
+/** 是否允许撤回并编辑（已提交或待审核的草稿单据）。 */
+export function requisitionCanWithdraw(row : any | null) : boolean {
+	return capAllowed(row, 'withdraw_submit') || auditAllows(row, 'withdraw')
+}
+
+/** 采购申请撤回由服务端一次完成：待审核会撤销审批流并直接回到草稿。 */
+export async function withdrawRequisitionForEdit(row : any | null) : Promise<any | null> {
+	const id = fieldNumber(row, 'id')
+	if (id <= 0) {
+		throw new Error('采购申请无效')
+	}
+	if (!requisitionCanWithdraw(row)) {
+		throw new Error('这张采购申请当前不能撤回编辑')
+	}
+	return await postAudit('purchase_request', id, 'withdraw')
+}

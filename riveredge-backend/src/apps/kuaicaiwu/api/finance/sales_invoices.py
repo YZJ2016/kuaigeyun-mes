@@ -41,6 +41,10 @@ from core.services.authorization.permission_policy_service import PermissionPoli
 from infra.api.deps.deps import get_current_user
 from infra.models.user import User
 from core.utils.timezone_utils import resolve_business_datetime, today_site_str
+from apps.kuaicaiwu.services.invoice_currency import (
+    normalize_invoice_currency,
+    resolve_sales_invoice_currency,
+)
 from apps.kuaicaiwu.utils.tax_period import tax_period_from_date
 
 router = APIRouter(prefix="/sales-invoices", tags=["App - Kuaicaiwu - Finance"])
@@ -140,6 +144,7 @@ def _sales_invoice_row_payload(obj: Invoice) -> dict:
         invoice_date=obj.invoice_date,
         invoice_type=obj.invoice_type or "增值税专用发票",
         settlement_mode=str(getattr(obj, "settlement_mode", None) or "summary"),
+        currency=str(getattr(obj, "currency", None) or "CNY"),
         tax_rate=float(obj.tax_rate or 0) * 100,  # model stores as decimal (0.13), UI shows as 13
         invoice_amount=float(obj.amount_excluding_tax or 0),
         tax_amount=float(obj.tax_amount or 0),
@@ -332,6 +337,16 @@ async def create_sales_invoice(
             "tax_period": tax_period_from_date(data.invoice_date),
             "invoice_color": "blue",
             "invoice_type": data.invoice_type or "增值税专用发票",
+            "currency": await resolve_sales_invoice_currency(
+                tenant_id,
+                request_currency=data.currency if "currency" in data.model_fields_set else None,
+                source_type=getattr(data, "source_type", None),
+                source_id=getattr(data, "source_id", None),
+                source_ids=(pull_preview or {}).get("source_ids"),
+                receivable_id=receivable_id,
+                sales_order_id=getattr(data, "sales_order_id", None),
+                detail_items=detail_items,
+            ),
             "partner_id": customer_id,
             "partner_name": customer_name,
             **partner_fields,
@@ -842,6 +857,10 @@ async def update_sales_invoice(
         update_data["tax_period"] = tax_period_from_date(data.invoice_date)
     if data.invoice_type is not None:
         update_data["invoice_type"] = data.invoice_type
+    if data.currency is not None:
+        normalized_currency = normalize_invoice_currency(data.currency)
+        if normalized_currency:
+            update_data["currency"] = normalized_currency
     amount_excl = data.invoice_amount if data.invoice_amount is not None else invoice.amount_excluding_tax
     tax_rate_percent = data.tax_rate if data.tax_rate is not None else Decimal(str(invoice.tax_rate or 0)) * Decimal("100")
     if data.tax_rate is not None:
@@ -1015,6 +1034,7 @@ async def create_red_letter_sales_invoice(
             "tax_period": tax_period_from_date(orig.invoice_date),
             "invoice_color": "red",
             "invoice_type": orig.invoice_type or "VAT_SPECIAL",
+            "currency": str(getattr(orig, "currency", None) or "CNY"),
             "partner_id": orig.partner_id,
             "partner_name": orig.partner_name,
             "partner_tax_no": getattr(orig, "partner_tax_no", None),

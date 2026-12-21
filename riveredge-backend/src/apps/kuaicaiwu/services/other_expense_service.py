@@ -37,6 +37,55 @@ class OtherExpenseService(AppBaseService[OtherExpense]):
         super().__init__(OtherExpense)
         self._categories = FinanceMiscCategoryService()
 
+    @staticmethod
+    async def _validate_expense_counterparty(
+        tenant_id: int,
+        *,
+        counterparty_kind: Optional[str],
+        counterparty_id: Optional[int],
+        counterparty_name: Optional[str],
+    ) -> str:
+        """支出单往来对象必须为有效供应商、客户、职员或其他；其他手工往来至少保留名称。"""
+        kind = str(counterparty_kind or "").strip().lower()
+        if kind not in {"supplier", "customer", "employee", "other"}:
+            raise ValidationError("请选择往来对象（供应商、客户、职员或其他）")
+        object_id = int(counterparty_id or 0)
+        if kind == "other":
+            if object_id <= 0 and not str(counterparty_name or "").strip():
+                raise ValidationError("请选择往来对象")
+            return kind
+        if object_id <= 0:
+            raise ValidationError("请选择往来对象")
+        if kind == "supplier":
+            from apps.master_data.models.supplier import Supplier
+
+            row = await Supplier.get_or_none(
+                tenant_id=tenant_id,
+                id=object_id,
+                deleted_at__isnull=True,
+            )
+            label = "供应商"
+        elif kind == "customer":
+            from apps.master_data.models.customer import Customer
+
+            row = await Customer.get_or_none(
+                tenant_id=tenant_id,
+                id=object_id,
+                deleted_at__isnull=True,
+            )
+            label = "客户"
+        else:
+            from infra.models.user import User
+
+            row = await User.get_or_none(
+                tenant_id=tenant_id,
+                id=object_id,
+            )
+            label = "职员"
+        if row is None:
+            raise ValidationError(f"所选{label}不存在")
+        return kind
+
     async def _sum_and_validate_lines(
         self,
         tenant_id: int,
@@ -418,9 +467,18 @@ class OtherExpenseService(AppBaseService[OtherExpense]):
     async def _create_expense_record(
         self, tenant_id: int, data: OtherExpenseCreate, created_by: int
     ) -> OtherExpenseResponse:
-        from apps.kuaicaiwu.constants.payment_method import assert_supplier_payee_account
+        from apps.kuaicaiwu.constants.payment_method import (
+            BANK_TRANSFER_PAYMENT_METHOD,
+            assert_supplier_payee_account,
+        )
 
-        if str(data.counterparty_kind or "").strip() in ("supplier", "employee"):
+        counterparty_kind = await self._validate_expense_counterparty(
+            tenant_id,
+            counterparty_kind=data.counterparty_kind,
+            counterparty_id=data.counterparty_id,
+            counterparty_name=data.counterparty_name,
+        )
+        if counterparty_kind in ("supplier", "employee") and str(data.payment_method or "").strip() == BANK_TRANSFER_PAYMENT_METHOD:
             assert_supplier_payee_account(
                 payment_method=data.payment_method,
                 account_name=data.counterparty_account_name,
@@ -639,11 +697,24 @@ class OtherExpenseService(AppBaseService[OtherExpense]):
         assert_other_expense_capability(head, "update")
         assert_other_expense_review_editable(head)
         dump = data.model_dump(exclude_unset=True)
-        from apps.kuaicaiwu.constants.payment_method import assert_supplier_payee_account
+        from apps.kuaicaiwu.constants.payment_method import (
+            BANK_TRANSFER_PAYMENT_METHOD,
+            assert_supplier_payee_account,
+        )
 
-        if str(dump.get("counterparty_kind", head.counterparty_kind) or "").strip() in ("supplier", "employee"):
+        merged_counterparty_kind = await self._validate_expense_counterparty(
+            tenant_id,
+            counterparty_kind=dump.get("counterparty_kind", head.counterparty_kind),
+            counterparty_id=dump.get("counterparty_id", head.counterparty_id),
+            counterparty_name=dump.get("counterparty_name", head.counterparty_name),
+        )
+        merged_payment_method = dump.get("payment_method", head.payment_method)
+        if (
+            merged_counterparty_kind in ("supplier", "employee")
+            and str(merged_payment_method or "").strip() == BANK_TRANSFER_PAYMENT_METHOD
+        ):
             assert_supplier_payee_account(
-                payment_method=dump.get("payment_method", head.payment_method),
+                payment_method=merged_payment_method,
                 account_name=dump.get("counterparty_account_name", head.counterparty_account_name),
                 bank_name=dump.get("counterparty_bank_name", head.counterparty_bank_name),
                 bank_account=dump.get("counterparty_bank_account", head.counterparty_bank_account),

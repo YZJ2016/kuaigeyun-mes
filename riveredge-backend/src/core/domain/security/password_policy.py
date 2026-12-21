@@ -150,6 +150,26 @@ def _personal_weak_tokens(user_context: Optional[Mapping[str, Any]]) -> list[str
     return tokens
 
 
+def is_default_sequential_password(password: str) -> bool:
+    """是否属于历版管理员重置默认连续数字口令（1234567890 循环前缀）。"""
+    pwd = str(password or "")
+    if len(pwd) < MIN_LENGTH_FLOOR or not pwd.isdigit():
+        return False
+    digits = "1234567890"
+    candidate = "".join(digits[i % len(digits)] for i in range(len(pwd)))
+    return secrets.compare_digest(pwd, candidate)
+
+
+def is_sequential_digit_password(password: str) -> bool:
+    """是否为由连续数字构成的口令（升序或降序，长度至少 6 位）。"""
+    pwd = str(password or "")
+    if len(pwd) < MIN_LENGTH_FLOOR or not pwd.isdigit():
+        return False
+    ascending = all((int(pwd[i + 1]) - int(pwd[i])) % 10 == 1 for i in range(len(pwd) - 1))
+    descending = all((int(pwd[i]) - int(pwd[i + 1])) % 10 == 1 for i in range(len(pwd) - 1))
+    return ascending or descending
+
+
 def validate_login_password(
     password: str,
     policy: PasswordPolicy,
@@ -161,6 +181,8 @@ def validate_login_password(
     pwd = str(password)
     if len(pwd) < policy.min_length:
         raise ValueError(f"密码长度不能少于 {policy.min_length} 位")
+    if is_sequential_digit_password(pwd):
+        raise ValueError("密码不得使用连续数字口令")
     if not policy.is_strengthened:
         return
     if count_password_char_classes(pwd) < policy.min_char_classes:
@@ -175,12 +197,10 @@ def validate_login_password(
 
 
 def default_simple_reset_password(policy: PasswordPolicy) -> str:
-    """按租户最短长度生成简易模式管理员重置用的默认口令。"""
+    """历版简易模式管理员重置默认口令（已停用；仅用于识别与回归，不得再写入）。"""
     digits = "1234567890"
     length = max(int(policy.min_length), MIN_LENGTH_FLOOR)
-    candidate = "".join(digits[i % len(digits)] for i in range(length))
-    validate_login_password(candidate, policy)
-    return candidate
+    return "".join(digits[i % len(digits)] for i in range(length))
 
 
 def generate_temporary_password(
@@ -232,16 +252,37 @@ def password_is_expired(changed_at: Optional[datetime], policy: PasswordPolicy) 
     return age > timedelta(days=policy.max_age_days)
 
 
+def login_password_disposition(
+    password: str,
+    policy: PasswordPolicy,
+    *,
+    user_context: Optional[Mapping[str, Any]] = None,
+) -> str:
+    """登录口令分流：refuse=默认禁用值拒登；force_change=可登录但须改密；ok=正常。
+
+    默认禁用值与其他旧连续数字/停用口令不得混判。
+    """
+    if is_default_sequential_password(password):
+        return "refuse"
+    if is_sequential_digit_password(password):
+        return "force_change"
+    try:
+        validate_login_password(password, policy, user_context=user_context)
+    except ValueError:
+        return "force_change"
+    return "ok"
+
+
 def user_requires_password_change(
     *,
     must_change_password: bool,
     password_changed_at: Optional[datetime],
     policy: PasswordPolicy,
 ) -> bool:
-    if not policy.is_strengthened:
-        return False
     if must_change_password:
         return True
+    if not policy.is_strengthened:
+        return False
     return password_is_expired(password_changed_at, policy)
 
 

@@ -46,6 +46,12 @@ class InvoiceService(AppBaseService[Invoice]):
             else:
                 code = str(uuid.uuid4())
             invoice_data = data.model_dump(exclude={'items'})
+            from apps.kuaicaiwu.services.invoice_currency import resolve_invoice_currency
+
+            invoice_data["currency"] = resolve_invoice_currency(
+                invoice_data.get("currency"),
+                [],
+            )
             user = await User.filter(id=created_by).first()
             apply_create_audit(invoice_data, user)
             invoice = await Invoice.create(

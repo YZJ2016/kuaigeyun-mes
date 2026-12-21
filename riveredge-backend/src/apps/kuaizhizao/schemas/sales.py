@@ -14,6 +14,7 @@ from decimal import Decimal
 from typing import Optional, List
 from pydantic import Field
 from core.schemas.base import BaseSchema
+from apps.kuaizhizao.schemas.document_lifecycle import DocumentLifecycleIntentMixin
 from apps.kuaizhizao.schemas.document_line_dual_quantity import (
     DocumentLineDualQuantitySchemaMixin,
 )
@@ -41,7 +42,7 @@ class SalesForecastBase(BaseSchema):
     attachments: Optional[list] = Field(None, description="附件列表")
 
 
-class SalesForecastCreate(SalesForecastBase):
+class SalesForecastCreate(DocumentLifecycleIntentMixin, SalesForecastBase):
     """销售预测创建schema"""
     items: Optional[List[SalesForecastItemCreate]] = Field(None, description="预测明细列表")
 
@@ -169,7 +170,7 @@ class SalesOrderBase(BaseSchema):
     notes: Optional[str] = Field(None, description="备注")
 
 
-class SalesOrderCreate(SalesOrderBase):
+class SalesOrderCreate(DocumentLifecycleIntentMixin, SalesOrderBase):
     """销售订单创建schema"""
     items: Optional[List["SalesOrderItemCreate"]] = Field(None, description="订单明细列表")
 

@@ -861,19 +861,11 @@ export default function App() {
      * 与 64px 侧栏不同宽时，inline-collapsed 用「百分比 padding」的居中在错误宽度上计算，整列会表现成贴左。 */
     const proLayoutSiderCollapsedWidth = 64;
 
-    const noFocusHalo = {
-      activeShadow: 'none',
-      errorActiveShadow: 'none',
-      warningActiveShadow: 'none',
-    } as const;
-
     return {
       algorithm,
       token: {
         ...token,
         ...(uiFontFamily ? { fontFamily: uiFontFamily } : {}),
-        controlOutlineWidth: 0,
-        controlOutline: 'transparent',
         paddingContentHorizontal: 16,
         paddingContentVertical: 16,
         padding: 16,
@@ -882,18 +874,6 @@ export default function App() {
       components: {
         Menu: {
           collapsedWidth: proLayoutSiderCollapsedWidth,
-        },
-        Input: noFocusHalo,
-        InputNumber: noFocusHalo,
-        Select: {
-          activeOutlineColor: 'transparent',
-        },
-        DatePicker: noFocusHalo,
-        Cascader: {
-          activeOutlineColor: 'transparent',
-        },
-        TreeSelect: {
-          activeOutlineColor: 'transparent',
         },
         Form: {
           itemMarginBottom: FORM_LAYOUT.ITEM_MARGIN_BOTTOM,

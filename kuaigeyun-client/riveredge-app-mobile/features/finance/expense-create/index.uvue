@@ -5,9 +5,17 @@
 		<load-feedback :active="loading" :mode="loadSettled ? 'refresh' : 'initial'" />
 		<text class="section">支出信息</text>
 		<date-field label="业务日期" :required="true" v-model="businessDate" :disabled="loading || submitting" />
-		<sheet-picker title="收付款方式" label="收付款方式" :options="methodOptions" :selected-id="methodId" :selection-text="methodName" :searchable="false" :disabled="loading || submitting" @choose="chooseMethod" />
-		<text class="label">往来对象</text>
-		<input class="field" v-model="counterpartyName" :disabled="loading || submitting" placeholder="往来对象名称（可选）" />
+		<sheet-picker title="收付款方式" label="收付款方式" :options="methodOptions" :selected-id="methodId" :selection-text="paymentMethod" :searchable="false" :disabled="loading || submitting" @choose="chooseMethod" />
+		<sheet-picker title="往来类型" label="往来类型" :options="kindOptions" :selected-id="kindId" :selection-text="kindName" :searchable="false" :disabled="loading || submitting" @choose="chooseCounterpartyKind" />
+		<sheet-picker v-if="counterpartyKind != 'other'" :title="counterpartyTitle" label="往来对象" :options="counterpartySheetOptions" :selected-id="counterpartyId" :selection-text="counterpartyName" :loading="counterpartyLoading" :appending="counterpartyAppending" :total="counterpartyTotal" :error="counterpartyError" :empty-title="counterpartyEmptyTitle" :disabled="loading || submitting || counterpartyKind == ''" @open="openCounterparties" @search="onCounterpartySearch" @more="loadMoreCounterparties" @choose="chooseCounterparty" />
+		<view v-if="counterpartyKind == 'other'">
+			<text class="label">往来对象</text>
+			<input class="field" v-model="counterpartyName" :disabled="loading || submitting" placeholder="往来对象名称" />
+		</view>
+		<sheet-picker v-if="departmentOptions.length > 1" title="部门" label="部门" :options="departmentSheetOptions" :selected-id="departmentId" :selection-text="departmentName" :searchable="false" :disabled="loading || submitting" @choose="chooseDepartment" />
+		<text v-if="departmentOptions.length <= 1 && departmentName != ''" class="label">部门：{{ departmentName }}</text>
+		<sheet-picker v-if="accountRequired" title="收款账户" label="收款账户" :options="accountSheetOptions" :selected-id="accountId" :selection-text="accountText" :loading="accountLoading" :error="accountError" :empty-title="accountEmptyTitle" :searchable="false" :disabled="loading || submitting || counterpartyId <= 0" @open="openPayeeAccounts" @choose="choosePayeeAccount" />
+		<sheet-picker v-if="isEmployeeAdvance" title="领款人" label="领款人" :options="payeeSheetOptions" :selected-id="payeeId" :selection-text="payeeName" :loading="payeeLoading" :appending="payeeAppending" :total="payeeTotal" :error="payeeError" empty-title="没有可选领款人" :disabled="loading || submitting" @open="openPayees" @search="onPayeeSearch" @more="loadMorePayees" @choose="choosePayee" />
 		<text class="label">备注</text>
 		<input class="field" v-model="notes" :disabled="loading || submitting" placeholder="备注（可选）" />
 		<text class="section">费用明细</text>
@@ -23,14 +31,17 @@
 		<action-button label="加入明细" tone="secondary" :disabled="loading || submitting" @press="addLine" />
 		<view v-for="(line, index) in lines" :key="index" class="card">
 			<text class="title">{{ line.label }}</text>
-			<text class="sub">{{ line.amountText }} 元{{ line.description != '' ? '  ' + line.description : '' }}</text>
+			<text class="label">金额</text>
+			<input class="field" v-model="line.amountText" type="digit" :disabled="loading || submitting" placeholder="金额" />
+			<text class="label">说明</text>
+			<input class="field" v-model="line.description" :disabled="loading || submitting" placeholder="说明（可选）" />
 			<action-button label="删除" tone="secondary" :compact="true" :disabled="loading || submitting" @press="removeLine(index)" />
 		</view>
 		<text v-if="hint != ''" class="error">{{ hint }}</text>
 	</scroll-view>
 	<view class="bottom-bar">
 		<view class="bottom-slot">
-			<action-button label="保存" tone="secondary" :busy="savingDraft" :disabled="loading || submitting" @press="saveDraft" />
+			<action-button :label="editId > 0 ? '保存' : '保存'" tone="secondary" :busy="savingDraft" :disabled="loading || submitting" @press="saveDraft" />
 		</view>
 		<view class="bottom-slot">
 			<action-button label="提交审核" tone="primary" :busy="savingSubmit" busy-label="提交中" :disabled="loading || submitting" @press="saveAndSubmit" />
@@ -45,17 +56,31 @@
 	import DateField from '../../../shared/ui/date-field.uvue'
 	import SheetPicker from '../../../shared/ui/sheet-picker.uvue'
 	import HomeLink from '../../../shared/ui/home-link.uvue'
-	import { errorText, fieldId, fieldText } from '../../../shared/api/fields.uts'
+	import { errorText, fieldId, fieldNumber, fieldText } from '../../../shared/api/fields.uts'
+	import { automaticMembershipDepartment, fetchMyMembershipDepartments, MembershipDepartment } from '../../../shared/api/membership.uts'
 	import { SheetOption, sheetOption } from '../../../shared/ui/sheet-option.uts'
 	import {
 		ExpenseCategoryOption,
+		PayeeAccount,
+		CUSTOMER_REFERENCE,
+		EMPLOYEE_REFERENCE,
 		EXPENSE_CATEGORIES,
 		OTHER_EXPENSES,
+		REFERENCE_HOST_OTHER_EXPENSE,
+		SUPPLIER_REFERENCE,
+		USER_REFERENCE,
+		apiGet,
 		apiGetRows,
 		apiPost,
+		apiPut,
+		fetchEmployeePayeeAccount,
+		fetchSupplierPayeeAccounts,
 		isDateText,
+		joinParts,
 		mapCategory,
 		putText,
+		referenceDisplayText,
+		referenceSearch,
 		todayDate,
 		withQuery
 	} from '../http.uts'
@@ -66,6 +91,7 @@
 		label : string
 		amountText : string
 		description : string
+		glAccountCode : string
 	}
 
 	type MethodOption = {
@@ -73,17 +99,41 @@
 		name : string
 	}
 
+	type CounterpartyKindOption = {
+		id : number
+		kind : string
+		name : string
+	}
+
 	const METHODS : MethodOption[] = [
 		{ id: 1, name: '银行转账' } as MethodOption,
-		{ id: 2, name: '现金' } as MethodOption,
-		{ id: 3, name: '票据' } as MethodOption,
-		{ id: 4, name: '在线支付' } as MethodOption,
-		{ id: 5, name: '其他' } as MethodOption,
+		{ id: 2, name: '银行承兑' } as MethodOption,
+		{ id: 3, name: '现金' } as MethodOption,
+		{ id: 4, name: '票据' } as MethodOption,
+		{ id: 5, name: '预付抵扣' } as MethodOption,
+		{ id: 6, name: '员工垫付' } as MethodOption,
+		{ id: 7, name: '在线支付' } as MethodOption,
+		{ id: 8, name: '其他' } as MethodOption,
 	]
 
+	const KINDS : CounterpartyKindOption[] = [
+		{ id: 1, kind: 'supplier', name: '供应商' } as CounterpartyKindOption,
+		{ id: 2, kind: 'customer', name: '客户' } as CounterpartyKindOption,
+		{ id: 3, kind: 'employee', name: '职员' } as CounterpartyKindOption,
+		{ id: 4, kind: 'other', name: '其他' } as CounterpartyKindOption,
+	]
+
+	const editId = ref(0)
+	const originalLoaded = ref(false)
 	const businessDate = ref('')
 	const methodId = ref(1)
+	const paymentMethod = ref('银行转账')
+	const kindId = ref(1)
+	const counterpartyId = ref(0)
 	const counterpartyName = ref('')
+	const counterpartyAccountName = ref('')
+	const counterpartyBankName = ref('')
+	const counterpartyBankAccount = ref('')
 	const notes = ref('')
 	const categories = ref<ExpenseCategoryOption[]>([])
 	const categoryKeyword = ref('')
@@ -93,6 +143,9 @@
 	const amount = ref('')
 	const description = ref('')
 	const lines = ref<DraftLine[]>([])
+	const departmentOptions = ref<MembershipDepartment[]>([])
+	const departmentId = ref(0)
+	const departmentName = ref('')
 	const hint = ref('')
 	const loading = ref(false)
 	const loadSettled = ref(false)
@@ -102,6 +155,34 @@
 	const savingSubmit = ref(false)
 	const submitting = computed((): boolean => savingDraft.value || savingSubmit.value)
 	let categoryTicket = 0
+	let departmentLoaded = false
+	let originalLoading = false
+
+	const counterpartyRows = ref<UTSJSONObject[]>([])
+	const counterpartyKeyword = ref('')
+	const counterpartyPage = ref(1)
+	const counterpartyTotal = ref(0)
+	const counterpartyLoading = ref(false)
+	const counterpartyAppending = ref(false)
+	const counterpartyError = ref('')
+	let counterpartyTicket = 0
+
+	const payeeAccounts = ref<PayeeAccount[]>([])
+	const accountId = ref(0)
+	const accountLoading = ref(false)
+	const accountError = ref('')
+	let accountTicket = 0
+
+	const payeeRows = ref<UTSJSONObject[]>([])
+	const payeeKeyword = ref('')
+	const payeePage = ref(1)
+	const payeeTotal = ref(0)
+	const payeeId = ref(0)
+	const payeeName = ref('')
+	const payeeLoading = ref(false)
+	const payeeAppending = ref(false)
+	const payeeError = ref('')
+	let payeeTicket = 0
 
 	const methodOptions = computed((): SheetOption[] => {
 		const rows : SheetOption[] = []
@@ -111,13 +192,52 @@
 		return rows
 	})
 
-	const methodName = computed((): string => {
-		for (let i = 0; i < METHODS.length; i++) {
-			if (METHODS[i].id == methodId.value) {
-				return METHODS[i].name
+	const kindOptions = computed((): SheetOption[] => {
+		const rows : SheetOption[] = []
+		for (let i = 0; i < KINDS.length; i++) {
+			rows.push(sheetOption(KINDS[i].id, KINDS[i].name))
+		}
+		return rows
+	})
+
+	const counterpartyKind = computed((): string => {
+		for (let i = 0; i < KINDS.length; i++) {
+			if (KINDS[i].id == kindId.value) {
+				return KINDS[i].kind
 			}
 		}
 		return ''
+	})
+
+	const kindName = computed((): string => {
+		for (let i = 0; i < KINDS.length; i++) {
+			if (KINDS[i].id == kindId.value) {
+				return KINDS[i].name
+			}
+		}
+		return ''
+	})
+
+	const counterpartyTitle = computed((): string => {
+		const kind = counterpartyKind.value
+		if (kind == 'supplier') { return '供应商' }
+		if (kind == 'customer') { return '客户' }
+		if (kind == 'employee') { return '职员' }
+		return '往来对象'
+	})
+
+	const counterpartyEmptyTitle = computed((): string => {
+		return '没有可选' + counterpartyTitle.value
+	})
+
+	const isEmployeeAdvance = computed((): boolean => paymentMethod.value.trim() == '员工垫付')
+	const hidesPayeeAccount = computed((): boolean => {
+		const method = paymentMethod.value.trim()
+		return method == '' || method == '员工垫付' || method == '预付抵扣'
+	})
+	const accountRequired = computed((): boolean => {
+		const kind = counterpartyKind.value
+		return (kind == 'supplier' || kind == 'employee') && !hidesPayeeAccount.value
 	})
 
 	const categorySheetOptions = computed((): SheetOption[] => {
@@ -129,10 +249,324 @@
 		return rows
 	})
 
+	const departmentSheetOptions = computed((): SheetOption[] => {
+		const rows : SheetOption[] = []
+		for (let i = 0; i < departmentOptions.value.length; i++) {
+			const item = departmentOptions.value[i]
+			rows.push(sheetOption(item.id, item.name, item.isPrimary ? '主部门' : ''))
+		}
+		return rows
+	})
+
+	const counterpartySheetOptions = computed((): SheetOption[] => {
+		const rows : SheetOption[] = []
+		for (let i = 0; i < counterpartyRows.value.length; i++) {
+			const item = counterpartyRows.value[i]
+			rows.push(sheetOption(fieldId(item), referenceDisplayText(item), fieldText(item, 'code')))
+		}
+		return rows
+	})
+
+	const payeeSheetOptions = computed((): SheetOption[] => {
+		const rows : SheetOption[] = []
+		for (let i = 0; i < payeeRows.value.length; i++) {
+			const item = payeeRows.value[i]
+			rows.push(sheetOption(fieldId(item), referenceDisplayText(item), fieldText(item, 'code')))
+		}
+		return rows
+	})
+
+	function payeeAccountLabel(item : PayeeAccount, index : number) : string {
+		const text = joinParts([item.accountName, item.bankName, item.bankAccount])
+		if (item.isDefault) {
+			return text + '（默认）'
+		}
+		return text != '' ? text : '账户 ' + (index + 1).toString()
+	}
+
+	const accountSheetOptions = computed((): SheetOption[] => {
+		const rows : SheetOption[] = []
+		for (let i = 0; i < payeeAccounts.value.length; i++) {
+			rows.push(sheetOption(i + 1, payeeAccountLabel(payeeAccounts.value[i], i)))
+		}
+		return rows
+	})
+
+	const accountText = computed((): string => {
+		return joinParts([counterpartyAccountName.value, counterpartyBankName.value, counterpartyBankAccount.value])
+	})
+
+	const accountEmptyTitle = computed((): string => {
+		if (counterpartyId.value <= 0) {
+			return '请先选择往来对象'
+		}
+		return '没有可选收款账户'
+	})
+
 	function chooseMethod(index : number) : void {
 		if (loading.value || submitting.value) { return }
 		if (index < 0 || index >= METHODS.length) { return }
 		methodId.value = METHODS[index].id
+		paymentMethod.value = METHODS[index].name
+		if (accountRequired.value) {
+			loadPayeeAccounts()
+		}
+	}
+
+	function counterpartyResource() : string {
+		const kind = counterpartyKind.value
+		if (kind == 'supplier') { return SUPPLIER_REFERENCE }
+		if (kind == 'customer') { return CUSTOMER_REFERENCE }
+		if (kind == 'employee') { return USER_REFERENCE }
+		return ''
+	}
+
+	function resetCounterpartySearch() : void {
+		counterpartyRows.value = []
+		counterpartyKeyword.value = ''
+		counterpartyPage.value = 1
+		counterpartyTotal.value = 0
+		counterpartyError.value = ''
+	}
+
+	function clearPayeeAccount() : void {
+		payeeAccounts.value = []
+		accountId.value = 0
+		counterpartyAccountName.value = ''
+		counterpartyBankName.value = ''
+		counterpartyBankAccount.value = ''
+		accountError.value = ''
+	}
+
+	function chooseCounterpartyKind(index : number) : void {
+		if (loading.value || submitting.value) { return }
+		if (index < 0 || index >= KINDS.length) { return }
+		if (KINDS[index].id == kindId.value) { return }
+		kindId.value = KINDS[index].id
+		counterpartyId.value = 0
+		counterpartyName.value = ''
+		resetCounterpartySearch()
+		clearPayeeAccount()
+		if (counterpartyKind.value != 'other' && counterpartyKind.value != '') {
+			loadCounterparties(true)
+		}
+	}
+
+	async function loadCounterparties(reset : boolean) : Promise<void> {
+		const resource = counterpartyResource()
+		if (resource == '') { return }
+		const mine = counterpartyTicket + 1
+		counterpartyTicket = mine
+		if (reset) {
+			counterpartyPage.value = 1
+			counterpartyLoading.value = true
+		} else {
+			counterpartyAppending.value = true
+		}
+		counterpartyError.value = ''
+		try {
+			const body = await referenceSearch(resource, REFERENCE_HOST_OTHER_EXPENSE, counterpartyKeyword.value, counterpartyPage.value, 50, true)
+			if (counterpartyTicket != mine) { return }
+			const rawRows = body == null ? null : (body as UTSJSONObject).getArray('items')
+			const next : UTSJSONObject[] = []
+			if (!reset) {
+				for (let i = 0; i < counterpartyRows.value.length; i++) {
+					next.push(counterpartyRows.value[i])
+				}
+			}
+			if (rawRows != null) {
+				for (let i = 0; i < rawRows.length; i++) {
+					const item = rawRows[i]
+					if (item instanceof UTSJSONObject) {
+						next.push(item as UTSJSONObject)
+					}
+				}
+			}
+			counterpartyRows.value = next
+			counterpartyTotal.value = body == null ? next.length : fieldNumber(body, 'total')
+		} catch (err) {
+			if (counterpartyTicket != mine) { return }
+			counterpartyError.value = errorText(err)
+		}
+		if (counterpartyTicket != mine) { return }
+		counterpartyLoading.value = false
+		counterpartyAppending.value = false
+	}
+
+	function openCounterparties() : void {
+		if (counterpartyRows.value.length == 0 && !counterpartyLoading.value) {
+			loadCounterparties(true)
+		}
+	}
+
+	function onCounterpartySearch(keyword : string) : void {
+		counterpartyKeyword.value = keyword
+		loadCounterparties(true)
+	}
+
+	function loadMoreCounterparties() : void {
+		if (counterpartyLoading.value || counterpartyAppending.value) { return }
+		if (counterpartyRows.value.length >= counterpartyTotal.value) { return }
+		counterpartyPage.value += 1
+		loadCounterparties(false)
+	}
+
+	function chooseCounterparty(index : number) : void {
+		if (loading.value || submitting.value) { return }
+		if (index < 0 || index >= counterpartyRows.value.length) { return }
+		const row = counterpartyRows.value[index]
+		counterpartyId.value = fieldId(row)
+		counterpartyName.value = referenceDisplayText(row)
+		clearPayeeAccount()
+		if (accountRequired.value) {
+			loadPayeeAccounts()
+		}
+	}
+
+	function sameAccount(item : PayeeAccount) : boolean {
+		return item.accountName == counterpartyAccountName.value.trim()
+			&& item.bankName == counterpartyBankName.value.trim()
+			&& item.bankAccount == counterpartyBankAccount.value.trim()
+	}
+
+	async function loadPayeeAccounts() : Promise<void> {
+		if (!accountRequired.value || counterpartyId.value <= 0) {
+			payeeAccounts.value = []
+			accountId.value = 0
+			return
+		}
+		const mine = accountTicket + 1
+		accountTicket = mine
+		accountLoading.value = true
+		accountError.value = ''
+		try {
+			const result = counterpartyKind.value == 'employee'
+				? await fetchEmployeePayeeAccount(counterpartyId.value)
+				: await fetchSupplierPayeeAccounts(counterpartyId.value)
+			if (accountTicket != mine) { return }
+			payeeAccounts.value = result.accounts
+			if (!result.found) {
+				accountError.value = counterpartyKind.value == 'employee' ? '未找到职员收款信息' : '未找到供应商收款账户'
+			}
+			let matched = -1
+			for (let i = 0; i < result.accounts.length; i++) {
+				if (sameAccount(result.accounts[i])) {
+					matched = i
+					break
+				}
+			}
+			if (matched >= 0) {
+				accountId.value = matched + 1
+				return
+			}
+			const hasCurrent = counterpartyAccountName.value.trim() != '' || counterpartyBankName.value.trim() != '' || counterpartyBankAccount.value.trim() != ''
+			if (!hasCurrent && result.accounts.length > 0) {
+				let picked = result.accounts[0]
+				for (let i = 0; i < result.accounts.length; i++) {
+					if (result.accounts[i].isDefault) {
+						picked = result.accounts[i]
+						break
+					}
+				}
+				counterpartyAccountName.value = picked.accountName
+				counterpartyBankName.value = picked.bankName
+				counterpartyBankAccount.value = picked.bankAccount
+				for (let i = 0; i < result.accounts.length; i++) {
+					if (result.accounts[i] == picked) {
+						accountId.value = i + 1
+						break
+					}
+				}
+			}
+		} catch (err) {
+			if (accountTicket != mine) { return }
+			payeeAccounts.value = []
+			accountId.value = 0
+			accountError.value = errorText(err)
+		}
+		if (accountTicket != mine) { return }
+		accountLoading.value = false
+	}
+
+	function openPayeeAccounts() : void {
+		if (payeeAccounts.value.length == 0 && !accountLoading.value) {
+			loadPayeeAccounts()
+		}
+	}
+
+	function choosePayeeAccount(index : number) : void {
+		if (loading.value || submitting.value) { return }
+		if (index < 0 || index >= payeeAccounts.value.length) { return }
+		const row = payeeAccounts.value[index]
+		accountId.value = index + 1
+		counterpartyAccountName.value = row.accountName
+		counterpartyBankName.value = row.bankName
+		counterpartyBankAccount.value = row.bankAccount
+	}
+
+	async function loadPayees(reset : boolean) : Promise<void> {
+		const mine = payeeTicket + 1
+		payeeTicket = mine
+		if (reset) {
+			payeePage.value = 1
+			payeeLoading.value = true
+		} else {
+			payeeAppending.value = true
+		}
+		payeeError.value = ''
+		try {
+			const body = await referenceSearch(USER_REFERENCE, REFERENCE_HOST_OTHER_EXPENSE, payeeKeyword.value, payeePage.value, 50, true)
+			if (payeeTicket != mine) { return }
+			const rawRows = body == null ? null : (body as UTSJSONObject).getArray('items')
+			const next : UTSJSONObject[] = []
+			if (!reset) {
+				for (let i = 0; i < payeeRows.value.length; i++) {
+					next.push(payeeRows.value[i])
+				}
+			}
+			if (rawRows != null) {
+				for (let i = 0; i < rawRows.length; i++) {
+					const item = rawRows[i]
+					if (item instanceof UTSJSONObject) {
+						next.push(item as UTSJSONObject)
+					}
+				}
+			}
+			payeeRows.value = next
+			payeeTotal.value = body == null ? next.length : fieldNumber(body, 'total')
+		} catch (err) {
+			if (payeeTicket != mine) { return }
+			payeeError.value = errorText(err)
+		}
+		if (payeeTicket != mine) { return }
+		payeeLoading.value = false
+		payeeAppending.value = false
+	}
+
+	function openPayees() : void {
+		if (payeeRows.value.length == 0 && !payeeLoading.value) {
+			loadPayees(true)
+		}
+	}
+
+	function onPayeeSearch(keyword : string) : void {
+		payeeKeyword.value = keyword
+		loadPayees(true)
+	}
+
+	function loadMorePayees() : void {
+		if (payeeLoading.value || payeeAppending.value) { return }
+		if (payeeRows.value.length >= payeeTotal.value) { return }
+		payeePage.value += 1
+		loadPayees(false)
+	}
+
+	function choosePayee(index : number) : void {
+		if (loading.value || submitting.value) { return }
+		if (index < 0 || index >= payeeRows.value.length) { return }
+		const row = payeeRows.value[index]
+		payeeId.value = fieldId(row)
+		payeeName.value = referenceDisplayText(row)
 	}
 
 	function onCategorySearch(keyword : string) : void {
@@ -144,9 +578,7 @@
 		const mine = categoryTicket + 1
 		categoryTicket = mine
 		categoryLoading.value = true
-		hint.value = ''
 		try {
-			// 与 PC 端同一字典接口：is_active + ensure_defaults
 			let query = 'is_active=true&ensure_defaults=true&limit=200'
 			const keyword = categoryKeyword.value.trim()
 			if (keyword != '') {
@@ -246,7 +678,8 @@
 			categoryCode: category.code,
 			label: category.name,
 			amountText: amountText,
-			description: description.value.trim()
+			description: description.value.trim(),
+			glAccountCode: ''
 		} as DraftLine)
 		categoryId.value = 0
 		chosenCategory.value = ''
@@ -260,22 +693,184 @@
 		lines.value.splice(index, 1)
 	}
 
+	async function loadDepartments() : Promise<void> {
+		if (departmentLoaded) { return }
+		departmentLoaded = true
+		try {
+			const list = await fetchMyMembershipDepartments()
+			departmentOptions.value = list
+			if (departmentId.value <= 0) {
+				const auto = automaticMembershipDepartment(list)
+				if (auto != null) {
+					departmentId.value = (auto as MembershipDepartment).id
+					departmentName.value = (auto as MembershipDepartment).name
+				}
+			}
+		} catch (err) {
+			hint.value = errorText(err)
+		}
+	}
+
+	function chooseDepartment(index : number) : void {
+		if (loading.value || submitting.value) { return }
+		if (index < 0 || index >= departmentOptions.value.length) { return }
+		const row = departmentOptions.value[index]
+		departmentId.value = row.id
+		departmentName.value = row.name
+	}
+
+	function setMethodByName(name : string) : void {
+		paymentMethod.value = name
+		methodId.value = 0
+		for (let i = 0; i < METHODS.length; i++) {
+			if (METHODS[i].name == name) {
+				methodId.value = METHODS[i].id
+				break
+			}
+		}
+	}
+
+	function setKindByValue(kind : string) : void {
+		kindId.value = 4
+		for (let i = 0; i < KINDS.length; i++) {
+			if (KINDS[i].kind == kind) {
+				kindId.value = KINDS[i].id
+				break
+			}
+		}
+	}
+
+	async function loadOriginal() : Promise<void> {
+		if (editId.value <= 0 || originalLoaded.value || originalLoading) { return }
+		originalLoading = true
+		loading.value = true
+		hint.value = ''
+		try {
+			const body = await apiGet(OTHER_EXPENSES + '/' + editId.value)
+			if (body == null) {
+				throw new Error('费用支出详情为空')
+			}
+			businessDate.value = fieldText(body, 'business_date')
+			setMethodByName(fieldText(body, 'payment_method'))
+			const kind = fieldText(body, 'counterparty_kind')
+			setKindByValue(kind == 'none' ? 'other' : kind)
+			counterpartyId.value = Math.floor(fieldNumber(body, 'counterparty_id'))
+			counterpartyName.value = fieldText(body, 'counterparty_name')
+			counterpartyAccountName.value = fieldText(body, 'counterparty_account_name')
+			counterpartyBankName.value = fieldText(body, 'counterparty_bank_name')
+			counterpartyBankAccount.value = fieldText(body, 'counterparty_bank_account')
+			departmentId.value = Math.floor(fieldNumber(body, 'department_id'))
+			departmentName.value = fieldText(body, 'department_name')
+			notes.value = fieldText(body, 'notes')
+			const rawLines = body.getArray('lines')
+			const nextLines : DraftLine[] = []
+			if (rawLines != null) {
+				for (let i = 0; i < rawLines.length; i++) {
+					const item = rawLines[i]
+					if (!(item instanceof UTSJSONObject)) { continue }
+					const row = item as UTSJSONObject
+					const categoryName = fieldText(row, 'category_name')
+					nextLines.push({
+						categoryCode: fieldText(row, 'category_code'),
+						label: categoryName != '' ? categoryName : fieldText(row, 'category_code'),
+						amountText: fieldText(row, 'amount'),
+						description: fieldText(row, 'description'),
+						glAccountCode: fieldText(row, 'gl_account_code')
+					} as DraftLine)
+					if (payeeId.value <= 0 && Math.floor(fieldNumber(row, 'payee_id')) > 0) {
+						payeeId.value = Math.floor(fieldNumber(row, 'payee_id'))
+						payeeName.value = fieldText(row, 'payee_name')
+					}
+				}
+			}
+			lines.value = nextLines
+			originalLoaded.value = true
+			if (accountRequired.value) {
+				loadPayeeAccounts()
+			}
+		} catch (err) {
+			hint.value = errorText(err)
+		} finally {
+			originalLoading = false
+			loading.value = false
+			loadSettled.value = true
+		}
+	}
+
 	function buildBody() : UTSJSONObject | null {
+		hint.value = ''
 		if (lines.value.length == 0) {
 			hint.value = '请至少加入一条费用明细'
 			return null
+		}
+		for (let i = 0; i < lines.value.length; i++) {
+			const lineAmount = parseFloat(lines.value[i].amountText.trim())
+			if (lines.value[i].amountText.trim() == '' || isNaN(lineAmount) || lineAmount <= 0) {
+				hint.value = '第 ' + (i + 1).toString() + ' 行金额要大于 0'
+				return null
+			}
 		}
 		const dateText = businessDate.value.trim()
 		if (dateText == '' || !isDateText(dateText)) {
 			hint.value = '业务日期格式为 YYYY-MM-DD'
 			return null
 		}
+		const kind = counterpartyKind.value
+		if (kind == '') {
+			hint.value = '请选择往来类型'
+			return null
+		}
+		const cpName = counterpartyName.value.trim()
+		if (kind == 'other') {
+			if (cpName == '') {
+				hint.value = '请输入往来对象名称'
+				return null
+			}
+		} else if (counterpartyId.value <= 0 || cpName == '') {
+			hint.value = '请选择' + counterpartyTitle.value
+			return null
+		}
+		if (paymentMethod.value.trim() == '') {
+			hint.value = '请选择收付款方式'
+			return null
+		}
+		if (accountRequired.value) {
+			if (counterpartyAccountName.value.trim() == '' || counterpartyBankName.value.trim() == '' || counterpartyBankAccount.value.trim() == '') {
+				hint.value = '请选择完整的收款账户（户名、开户行、账号）'
+				return null
+			}
+		}
+		if (isEmployeeAdvance.value && (payeeId.value <= 0 || payeeName.value.trim() == '')) {
+			hint.value = '员工垫付须选择领款人'
+			return null
+		}
 		const body = new UTSJSONObject()
 		body.set('business_date', dateText)
-		body.set('counterparty_kind', 'none')
-		putText(body, 'counterparty_name', counterpartyName.value)
-		body.set('payment_method', methodName.value)
-		putText(body, 'notes', notes.value)
+		body.set('counterparty_kind', kind)
+		if (kind == 'other') {
+			body.set('counterparty_id', null)
+		} else {
+			body.set('counterparty_id', counterpartyId.value)
+		}
+		body.set('counterparty_name', cpName)
+		if (accountRequired.value) {
+			body.set('counterparty_account_name', counterpartyAccountName.value.trim())
+			body.set('counterparty_bank_name', counterpartyBankName.value.trim())
+			body.set('counterparty_bank_account', counterpartyBankAccount.value.trim())
+		} else {
+			body.set('counterparty_account_name', null)
+			body.set('counterparty_bank_name', null)
+			body.set('counterparty_bank_account', null)
+		}
+		body.set('payment_method', paymentMethod.value.trim())
+		if (departmentId.value > 0) {
+			body.set('department_id', departmentId.value)
+			body.set('department_name', departmentName.value.trim())
+		} else {
+			body.set('department_id', null)
+			body.set('department_name', null)
+		}
+		body.set('notes', notes.value.trim())
 		const items : UTSJSONObject[] = []
 		for (let i = 0; i < lines.value.length; i++) {
 			const line = lines.value[i]
@@ -283,21 +878,32 @@
 			item.set('category_code', line.categoryCode)
 			item.set('amount', parseFloat(line.amountText))
 			putText(item, 'description', line.description)
+			putText(item, 'gl_account_code', line.glAccountCode)
+			if (isEmployeeAdvance.value) {
+				item.set('payee_id', payeeId.value)
+				item.set('payee_name', payeeName.value.trim())
+			}
 			items.push(item)
 		}
 		body.set('lines', items)
 		return body
 	}
 
+	async function saveExpense() : Promise<UTSJSONObject | null> {
+		const body = buildBody()
+		if (body == null) { return null }
+		if (editId.value > 0) {
+			return await apiPut(OTHER_EXPENSES + '/' + editId.value, body)
+		}
+		return await apiPost(OTHER_EXPENSES, body)
+	}
+
 	async function saveDraft() : Promise<void> {
 		if (loading.value || submitting.value) { return }
-		hint.value = ''
-		const body = buildBody()
-		if (body == null) { return }
 		savingDraft.value = true
 		try {
-			const created = await apiPost(OTHER_EXPENSES, body)
-			const id = fieldId(created)
+			const saved = await saveExpense()
+			const id = fieldId(saved)
 			uni.showToast({ title: '已保存', icon: 'none' })
 			if (id > 0) {
 				uni.redirectTo({ url: '/features/finance/other-expense-detail/index?id=' + id })
@@ -313,17 +919,14 @@
 
 	async function saveAndSubmit() : Promise<void> {
 		if (loading.value || submitting.value) { return }
-		hint.value = ''
-		const body = buildBody()
-		if (body == null) { return }
 		savingSubmit.value = true
 		try {
-			const created = await apiPost(OTHER_EXPENSES, body)
-			const id = fieldId(created)
+			const saved = await saveExpense()
+			const id = fieldId(saved)
 			if (id <= 0) {
-				throw new Error('创建结果缺少单据编号')
+				throw new Error('保存结果缺少单据编号')
 			}
-			await advanceExpenseSubmit(created)
+			await advanceExpenseSubmit(saved)
 			uni.showToast({ title: '已提交审核', icon: 'none' })
 			uni.redirectTo({ url: '/features/finance/other-expense-detail/index?id=' + id })
 		} catch (err) {
@@ -333,13 +936,30 @@
 		}
 	}
 
+	function readQueryId(options : OnLoadOptions) : number {
+		const raw = options['id']
+		if (raw == null) { return 0 }
+		const parsed = Math.floor(parseFloat('' + raw))
+		return isNaN(parsed) ? 0 : parsed
+	}
+
+	onLoad((options : OnLoadOptions) => {
+		editId.value = readQueryId(options)
+		if (editId.value > 0) {
+			uni.setNavigationBarTitle({ title: '编辑费用支出' })
+		}
+	})
+
 	onShow(() => {
-		if (businessDate.value == '') {
+		if (editId.value > 0) {
+			loadOriginal()
+		} else if (businessDate.value == '') {
 			businessDate.value = todayDate()
 		}
 		if (categories.value.length == 0) {
 			loadCategories()
 		}
+		loadDepartments()
 		loadSettled.value = true
 	})
 </script>

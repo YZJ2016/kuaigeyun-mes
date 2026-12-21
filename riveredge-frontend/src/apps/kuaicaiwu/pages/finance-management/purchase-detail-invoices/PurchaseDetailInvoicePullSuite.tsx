@@ -122,6 +122,7 @@ import {
   getChineseInvoiceTypeOptions,
   getPaymentMethodOptions,
 } from '../../../utils/financeSharedOptions';
+import { getCurrencySelectOptions } from '../../../utils/financeUiLabels';
 import {
   LedgerAccountFormFields,
   resolveLedgerAccountNote,
@@ -149,6 +150,13 @@ import { loadFinancePullCandidatePage } from '../shared/loadFinancePullCandidate
 const P = 'app.kuaicaiwu.purchaseInvoice';
 const PAGE = 'app.kuaicaiwu.purchaseDetailInvoice';
 const PURCHASE_DETAIL_INVOICE_ROUTE = 'purchase-detail-invoices';
+const OUTSOURCE_DETAIL_INVOICE_ROUTE = 'outsource-detail-invoices';
+
+function resolveDetailInvoiceRoute(pathname: string): string {
+  return pathname.includes(`/${OUTSOURCE_DETAIL_INVOICE_ROUTE}`)
+    ? OUTSOURCE_DETAIL_INVOICE_ROUTE
+    : PURCHASE_DETAIL_INVOICE_ROUTE;
+}
 
 const formatPullMoney = (value: number) => formatCurrencyAmount(value || 0);
 
@@ -242,18 +250,20 @@ function PurchaseDetailInvoicePullSuite({ listActionRef, pageMode }, ref) {
   );
   const navigate = useNavigate();
   const location = useLocation();
+  const detailInvoiceRoute = resolveDetailInvoiceRoute(location.pathname);
+  const isOutsourceDetailInvoice = detailInvoiceRoute === OUTSOURCE_DETAIL_INVOICE_ROUTE;
   const createTabTitle = t('app.kuaicaiwu.invoice.documentTitle.create');
   useEffect(() => {
     if (!pageMode) return;
     publishCustomPageTitle(location.pathname, location.search, createTabTitle);
   }, [pageMode, location.pathname, location.search, createTabTitle]);
   /** 页签表单形态：/new 即取单新建（预览结果由取单弹窗经 location.state 交过来），本套件没有空白登记 */
-  const pullDraft = pageMode && location.pathname === financeCreatePath(PURCHASE_DETAIL_INVOICE_ROUTE)
+  const pullDraft = pageMode && location.pathname === financeCreatePath(detailInvoiceRoute)
     ? readFinancePullDraft<PurchaseInvoicePullPreview>(location.state)
     : null;
   /** 取单填写表单在场：列表形态恒为 false（取单后跳新建页签），页签形态由是否拿到预览结果决定 */
   const pullPreviewOpen = Boolean(pullDraft);
-  const leaveInvoiceFormPage = useLeaveFormTab(financeListPath(PURCHASE_DETAIL_INVOICE_ROUTE));
+  const leaveInvoiceFormPage = useLeaveFormTab(financeListPath(detailInvoiceRoute));
   const formPageInitRef = useRef<string | null>(null);
   const invoiceTypeOptions = useMemo(
     () => getChineseInvoiceTypeOptions(t, { includeOther: true, includeReceipt: false }),
@@ -406,7 +416,7 @@ function PurchaseDetailInvoicePullSuite({ listActionRef, pageMode }, ref) {
       }
       options?.closeSourceModal?.();
       // 预览结果交给新建页签填写，列表上不再开填写弹窗
-      openFinancePullFormPage<PurchaseInvoicePullPreview>(navigate, PURCHASE_DETAIL_INVOICE_ROUTE, {
+      openFinancePullFormPage<PurchaseInvoicePullPreview>(navigate, detailInvoiceRoute, {
         kind,
         sourceIds,
         preview: data,
@@ -684,7 +694,7 @@ function PurchaseDetailInvoicePullSuite({ listActionRef, pageMode }, ref) {
           }
           openOpts.closeSourceModal?.();
           // 预览结果交给新建页签填写，列表上不再开填写弹窗
-          openFinancePullFormPage<PurchaseInvoicePullPreview>(navigate, PURCHASE_DETAIL_INVOICE_ROUTE, {
+          openFinancePullFormPage<PurchaseInvoicePullPreview>(navigate, detailInvoiceRoute, {
             kind: 'purchase_receipt',
             sourceIds: allIds,
             preview: data,
@@ -777,7 +787,7 @@ function PurchaseDetailInvoicePullSuite({ listActionRef, pageMode }, ref) {
     if (recordId != null) {
       replaceFinanceFormTabWith(
         navigate,
-        financeDetailPath(PURCHASE_DETAIL_INVOICE_ROUTE, recordId),
+        financeDetailPath(detailInvoiceRoute, recordId),
         uniTabKey(location.pathname, location.search),
       );
       return;
@@ -959,6 +969,10 @@ function PurchaseDetailInvoicePullSuite({ listActionRef, pageMode }, ref) {
     const invoiceGroups = detailItems?.length
       ? planPurchaseInvoicesByInvoiceNumber(detailItems, discountAmount)
       : null;
+    if (isOutsourceDetailInvoice && !invoiceGroups) {
+      messageApi.warning(t(`${PAGE}.pull.lineInvoiceNumberRequired`));
+      return false;
+    }
     if (invoiceGroups) {
       if (invoiceGroups.some((group) => !group.invoiceNumber)) {
         messageApi.warning(t(`${PAGE}.pull.lineInvoiceNumberRequired`));
@@ -1046,6 +1060,7 @@ function PurchaseDetailInvoicePullSuite({ listActionRef, pageMode }, ref) {
           invoice_number: group.invoiceNumber,
           invoice_date: formatDateTime(values.invoice_date || dayjs(), 'YYYY-MM-DD'),
           invoice_type: values.invoice_type || '增值税专用发票',
+          currency: String(values.currency || pullPreviewData.currency || 'CNY'),
           tax_rate: taxRate,
           invoice_amount: invoiceGroups ? group.totalIncl : invoiceAmount,
           // 始终传价税合计，与后端含税真源一致；不含税录入在分位钳制后也须走合计反算
@@ -1398,6 +1413,7 @@ function PurchaseDetailInvoicePullSuite({ listActionRef, pageMode }, ref) {
       }),
       ...deptDefaults,
       invoice_type: '增值税专用发票',
+      currency: pullPreviewData.currency || 'CNY',
       tax_rate: taxRate,
       amount_input_mode: 'tax_inclusive' as InvoiceAmountInputMode,
       invoice_amount: defaultIncl,
@@ -1961,7 +1977,7 @@ function PurchaseDetailInvoicePullSuite({ listActionRef, pageMode }, ref) {
             layout="vertical"
             {...financeFormGridProps}
           >
-                {pullReceiptLineSelectEnabled ? null : (
+                {pullReceiptLineSelectEnabled || isOutsourceDetailInvoice ? null : (
                 <ProFormText
                   name="invoice_number"
                   label={t(`${P}.col.invoiceNumber`)}
@@ -2021,6 +2037,13 @@ function PurchaseDetailInvoicePullSuite({ listActionRef, pageMode }, ref) {
                 <PurchaseDepartmentFormField
                   options={departmentOptions}
                   loading={departmentOptionsLoading}
+                  colProps={financeColFifth}
+                />
+                <ProFormSelect
+                  name="currency"
+                  label={t('app.kuaizhizao.warehouseInbound.field.currency')}
+                  options={getCurrencySelectOptions(t)}
+                  rules={[{ required: true, message: t('app.kuaicaiwu.gl.exchangeRate.currencyRequired') }]}
                   colProps={financeColFifth}
                 />
                 <ProFormSelect

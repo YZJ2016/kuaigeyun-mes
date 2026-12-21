@@ -320,6 +320,7 @@ class MaterialSerialService:
         count: int = 1,
         rule_id: Optional[int] = None,
         rule_uuid: Optional[str] = None,
+        extra_context: Optional[Dict[str, Any]] = None,
     ) -> List[str]:
         """
         生成序列号（批量生成）
@@ -348,10 +349,23 @@ class MaterialSerialService:
             raise NotFoundError("物料", material_uuid)
 
         material_code = material.main_code or material.code or ""
-        context = {
+        context: Dict[str, Any] = {
             "material_code": material_code,
             "group_code": getattr(material.group, "code", "") if material.group_id else "",
         }
+
+        # 刀片序列号规则资料型字段：图号、材质编码、供应商序列号标识码。
+        # 成品按默认 BOM 第一层唯一原材料取材质与默认供应商；取值缺失时
+        # 在规则严格校验阶段拒绝发号。
+        from apps.master_data.services.material_rule_context_service import (
+            MaterialRuleContextService,
+        )
+
+        context.update(
+            await MaterialRuleContextService.build_blade_serial_context(tenant_id, material)
+        )
+        if extra_context:
+            context.update(extra_context)
 
         serial_rule = None
         if rule_id:

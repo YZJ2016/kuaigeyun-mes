@@ -38,6 +38,7 @@ import { formatApiErrorDetail } from '../../../../../services/api';
 import { publishCustomPageTitle } from '../../../../../utils/customPageTitle';
 import { DetailDrawerInlineFullChain } from '../../../../../components/layout-templates/DetailDrawerInlineFullChain';
 import { renderDocumentAmountDisplay } from '../../../../kuaizhizao/utils/documentFieldDisplay';
+import { formatCurrency } from '../../../utils/financeUiLabels';
 import { KUAICAIWU_PURCHASE_INVOICE_FIELD_RESOURCE } from '../../../../../constants/fieldPermissionResources';
 
 const P = 'app.kuaicaiwu.purchaseInvoice';
@@ -69,9 +70,13 @@ const PurchaseInvoiceDetail: React.FC = () => {
   const { id } = useParams<{ id: string }>();
   const navigate = useNavigate();
   const location = useLocation();
-  const invoiceListBase = location.pathname.includes('/purchase-detail-invoices')
-    ? '/apps/kuaicaiwu/finance-management/purchase-detail-invoices'
-    : '/apps/kuaicaiwu/finance-management/purchase-invoices';
+  const invoiceListBase = location.pathname.includes('/outsource-detail-invoices')
+    ? '/apps/kuaicaiwu/finance-management/outsource-detail-invoices'
+    : location.pathname.includes('/purchase-detail-invoices')
+      ? '/apps/kuaicaiwu/finance-management/purchase-detail-invoices'
+      : location.pathname.includes('/outsource-invoices')
+        ? '/apps/kuaicaiwu/finance-management/outsource-invoices'
+        : '/apps/kuaicaiwu/finance-management/purchase-invoices';
   const [data, setData] = useState<PurchaseInvoice>();
   const [loading, setLoading] = useState(false);
   const [editVisible, setEditVisible] = useState(false);
@@ -371,6 +376,7 @@ const PurchaseInvoiceDetail: React.FC = () => {
             {data.payment_due_date ? formatBusinessDateOnly(data.payment_due_date) : '—'}
           </ProDescriptions.Item>
           <ProDescriptions.Item label={t(`${P}.col.invoiceType`)}>{formatChineseInvoiceType(data.invoice_type, t)}</ProDescriptions.Item>
+          <ProDescriptions.Item label={t('app.kuaizhizao.warehouseInbound.field.currency')}>{formatCurrency(data.currency, t)}</ProDescriptions.Item>
           <ProDescriptions.Item label={t(`${P}.col.invoiceAmount`)}>
             {renderDocumentAmountDisplay(data.invoice_amount, KUAICAIWU_PURCHASE_INVOICE_FIELD_RESOURCE, 'invoice_amount')}
           </ProDescriptions.Item>
@@ -441,7 +447,10 @@ const PurchaseInvoiceDetail: React.FC = () => {
       />
       <InvoiceFaceEditModal
         kind="purchase"
-        purchaseDetailLines={location.pathname.includes('/purchase-detail-invoices')}
+        purchaseDetailLines={
+          location.pathname.includes('/purchase-detail-invoices')
+          || location.pathname.includes('/outsource-detail-invoices')
+        }
         record={data}
         open={editVisible}
         submitting={editSubmitting}

@@ -1111,8 +1111,13 @@ export interface UniTableProps<T extends Record<string, any> = Record<string, an
    * 打印按钮文案（不传则用 i18n `components.uniTable.print`）
    */
   printButtonText?: string
-  /** 额外禁用打印（如选中行不可打印时），与「非单行选中」条件叠加 */
+  /** 额外禁用打印（如选中行不可打印时），与选中条件叠加 */
   printButtonDisabled?: boolean
+  /**
+   * 批量打印：未勾选或勾选多张时仍可点打印。
+   * 默认 false，保持仅单行选中可打印。
+   */
+  printAllowBatchSelection?: boolean
   /**
    * 功能资源前缀（app:module），用于按权限隐藏工具栏/行内按钮。
    * 不传时从当前路由在导航菜单上的 permission_code 自动解析。
@@ -1515,6 +1520,7 @@ function UniTableCore<T extends Record<string, any> = Record<string, any>>({
   onPrint,
   printButtonText,
   printButtonDisabled = false,
+  printAllowBatchSelection = false,
   permissionResource: permissionResourceProp,
   completeCreateSourceResource,
   showCreateButton = false,
@@ -3483,7 +3489,10 @@ function UniTableCore<T extends Record<string, any> = Record<string, any>>({
         <Button
           size={toolBarButtonSize}
           icon={<PrinterOutlined />}
-          disabled={selectedRowKeys.length !== 1 || printButtonDisabled}
+          disabled={
+            printButtonDisabled ||
+            (!printAllowBatchSelection && selectedRowKeys.length !== 1)
+          }
           onClick={() => onPrint(selectedRowKeys, tableData)}
           aria-label={printLabel}
         >
@@ -3995,6 +4004,7 @@ function UniTableCore<T extends Record<string, any> = Record<string, any>>({
         includeExpandable: tableHasExpandable,
         scrollYEnabled: proTableBodyScrollYEnabled,
         layoutWidthIsScrollHost: true,
+        fontSize: token.fontSize,
       }),
     [
       columnsForLayoutPlan,
@@ -4002,6 +4012,7 @@ function UniTableCore<T extends Record<string, any> = Record<string, any>>({
       tableHasRowSelection,
       tableHasExpandable,
       proTableBodyScrollYEnabled,
+      token.fontSize,
     ],
   )
 

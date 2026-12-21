@@ -85,6 +85,7 @@ async def list_outsource_material_receipts(
     limit: int = Query(100, ge=1, le=1000, description="限制数量"),
     outsource_work_order_id: Optional[int] = Query(None, description="工单委外ID筛选"),
     status: Optional[str] = Query(None, description="状态筛选"),
+    status_in: Optional[str] = Query(None, description="逗号分隔状态，与 status 二选一"),
     keyword: Optional[str] = Query(None, description="关键词搜索"),
     current_user: User = Depends(get_current_user),
     tenant_id: int = Depends(get_current_tenant),
@@ -96,6 +97,7 @@ async def list_outsource_material_receipts(
             limit=limit,
             outsource_work_order_id=outsource_work_order_id,
             status=status,
+            status_in=status_in,
             keyword=keyword,
         )
     except Exception as e:

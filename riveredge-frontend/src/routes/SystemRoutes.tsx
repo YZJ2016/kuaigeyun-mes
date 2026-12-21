@@ -122,6 +122,7 @@ const RoutePermissionGuard: React.FC<{ permissionCodes: string[]; children: Reac
 // 系统级页面（按需加载）
 const DashboardPage = React.lazy(() => import('../pages/system/dashboard'));
 const DashboardAnalysisPage = React.lazy(() => import('../pages/system/dashboard/analysis'));
+const DashboardFunctionNavigationPage = React.lazy(() => import('../pages/system/dashboard/function-navigation'));
 const RolesPermissionsPage = React.lazy(() => import('../pages/system/roles-permissions'));
 const PermissionsPage = React.lazy(() => import('../pages/system/permissions/list'));
 const DepartmentsPage = React.lazy(() => import('../pages/system/departments/list'));
@@ -222,6 +223,10 @@ const SystemRoutes: React.FC = () => (
     <Route
       path="/system/dashboard/analysis"
       element={<SystemDashboardRouteGate>{withDashboardSuspense(DashboardAnalysisPage)}</SystemDashboardRouteGate>}
+    />
+    <Route
+      path="/system/dashboard/function-navigation"
+      element={<SystemDashboardRouteGate>{withDashboardSuspense(DashboardFunctionNavigationPage)}</SystemDashboardRouteGate>}
     />
     <Route path="/system/roles" element={withPermission(withSuspense(RolesPermissionsPage), ['system:role:read', 'system:role:update'])} />
     <Route path="/system/permissions" element={withPermission(withSuspense(PermissionsPage), ['system:permission:read', 'system:permission:update'])} />

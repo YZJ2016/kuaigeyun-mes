@@ -7,8 +7,8 @@ Author: Luigi Lu
 Date: 2026-01-15
 """
 
-from typing import List, Optional, Dict, Any
-from datetime import datetime
+from typing import List, Optional, Dict, Any, Sequence
+from datetime import datetime, date
 from decimal import Decimal
 import uuid
 from tortoise.transactions import in_transaction
@@ -41,6 +41,72 @@ from core.utils.timezone_utils import (
     to_api_isoformat,
     to_site_date,
 )
+
+_OPENING_DATE_FORMATS = ("%Y-%m-%d", "%Y/%m/%d", "%Y.%m.%d", "%Y-%m-%d %H:%M:%S")
+
+
+def parse_opening_inventory_serials(raw: Any) -> List[str]:
+    """期初导入序列号：逗号/中文逗号/分号分隔，去掉空白。"""
+    text = str(raw or "").strip()
+    if not text:
+        return []
+    for sep in ("，", ";", "；", "\n"):
+        text = text.replace(sep, ",")
+    serials = [part.strip() for part in text.split(",") if part.strip()]
+    return serials
+
+
+def parse_opening_inventory_date(raw: Any) -> Optional[date]:
+    """解析期初入库日期。空值返回 None；无法识别则抛 ValueError。"""
+    text = str(raw or "").strip()
+    if not text:
+        return None
+    for fmt in _OPENING_DATE_FORMATS:
+        try:
+            return datetime.strptime(text, fmt).date()
+        except ValueError:
+            continue
+    raise ValueError(f"入库日期格式错误: {text}")
+
+
+async def resolve_opening_inventory_warehouse(
+    tenant_id: int,
+    *,
+    warehouse_code: Optional[str],
+    warehouse_name: Optional[str],
+) -> Warehouse:
+    """仓库可填编码或名称。同名多仓直接失败，禁止猜一个。"""
+    code = str(warehouse_code or "").strip()
+    name = str(warehouse_name or "").strip()
+    if not code and not name:
+        raise ValidationError("仓库编码或仓库名称为空")
+
+    by_code = None
+    if code:
+        by_code = await Warehouse.filter(
+            tenant_id=tenant_id,
+            code=code,
+            deleted_at__isnull=True,
+        ).first()
+
+    name_matches: Sequence[Warehouse] = []
+    lookup_name = name or (code if not by_code else "")
+    if lookup_name:
+        name_matches = await Warehouse.filter(
+            tenant_id=tenant_id,
+            name=lookup_name,
+            deleted_at__isnull=True,
+        ).all()
+        if len(name_matches) > 1:
+            raise ValidationError(f"仓库名称重复，无法确定仓库: {lookup_name}")
+
+    by_name = name_matches[0] if len(name_matches) == 1 else None
+    if by_code and by_name and int(by_code.id) != int(by_name.id):
+        raise ValidationError(f"仓库编码与仓库名称不一致: {code} / {name or lookup_name}")
+    warehouse = by_code or by_name
+    if not warehouse:
+        raise ValidationError(f"仓库不存在: {code or name}")
+    return warehouse
 
 
 class InitialDataService:
@@ -102,6 +168,8 @@ class InitialDataService:
             'quantity': 'quantity',
             '*quantity': 'quantity',
             'qty': 'quantity',
+            '库存数': 'quantity',
+            '*库存数': 'quantity',
             '期初金额': 'amount',
             'amount': 'amount',
             '批次号': 'batch_number',
@@ -112,6 +180,17 @@ class InitialDataService:
             '*库位编号': 'location_code',
             'location_code': 'location_code',
             'bin_code': 'location_code',
+            '仓库名称': 'warehouse_name',
+            'warehouse_name': 'warehouse_name',
+            '序列号': 'serial_numbers',
+            'serial_numbers': 'serial_numbers',
+            'serial_no': 'serial_numbers',
+            '入库日期': 'inbound_date',
+            'inbound_date': 'inbound_date',
+            '备注': 'notes',
+            '特殊事项': 'notes',
+            'notes': 'notes',
+            'remark': 'notes',
         }
         
         # 找到表头索引
@@ -120,9 +199,11 @@ class InitialDataService:
             if header and header in header_map:
                 header_index_map[header_map[header]] = idx
         
-        # 验证必填字段
-        required_fields = ['material_code', 'warehouse_code', 'quantity']
+        # 验证必填字段：仓库编码与仓库名称至少一列
+        required_fields = ['material_code', 'quantity']
         missing_fields = [f for f in required_fields if f not in header_index_map]
+        if 'warehouse_code' not in header_index_map and 'warehouse_name' not in header_index_map:
+            missing_fields.append('warehouse_code')
         if missing_fields:
             raise ValidationError(f"缺少必填字段：{', '.join(missing_fields)}")
         
@@ -144,6 +225,7 @@ class InitialDataService:
         
         # 用于批量创建入库单（按仓库分组）
         receipts_by_warehouse: Dict[str, Dict[str, Any]] = {}
+        seen_serials: set[str] = set()
         
         for row, row_idx in non_empty_rows:
             try:
@@ -164,10 +246,10 @@ class InitialDataService:
                     failure_count += 1
                     continue
                     
-                if not row_data.get('warehouse_code'):
+                if not row_data.get('warehouse_code') and not row_data.get('warehouse_name'):
                     errors.append({
                         "row": row_idx,
-                        "error": "仓库编码为空"
+                        "error": "仓库编码或仓库名称为空"
                     })
                     failure_count += 1
                     continue
@@ -213,26 +295,63 @@ class InitialDataService:
                     failure_count += 1
                     continue
 
-                # 启用序列号管理的物料不在导入范围内（序列号在入库单里录入）
-                if getattr(material, "serial_managed", False):
+                serials = parse_opening_inventory_serials(row_data.get('serial_numbers'))
+                serial_managed = bool(getattr(material, "serial_managed", False))
+                if serial_managed:
+                    if not serials:
+                        errors.append({
+                            "row": row_idx,
+                            "error": f"物料 {material_code} 启用了序列号管理，必须填写序列号"
+                        })
+                        failure_count += 1
+                        continue
+                    if len(serials) != len(set(serials)):
+                        errors.append({
+                            "row": row_idx,
+                            "error": f"物料 {material_code} 本行序列号重复"
+                        })
+                        failure_count += 1
+                        continue
+                    duplicated = [sn for sn in serials if sn in seen_serials]
+                    if duplicated:
+                        errors.append({
+                            "row": row_idx,
+                            "error": f"序列号重复: {duplicated[0]}"
+                        })
+                        failure_count += 1
+                        continue
+                    from apps.master_data.models.material_serial import MaterialSerial
+
+                    existing_serial = await MaterialSerial.filter(
+                        tenant_id=tenant_id,
+                        serial_no__in=serials,
+                        deleted_at__isnull=True,
+                    ).first()
+                    if existing_serial:
+                        errors.append({
+                            "row": row_idx,
+                            "error": f"序列号已存在: {existing_serial.serial_no}"
+                        })
+                        failure_count += 1
+                        continue
+                elif serials:
                     errors.append({
                         "row": row_idx,
-                        "error": f"物料 {material_code} 启用了序列号管理，不在期初导入范围内，请在入库单中录入序列号"
+                        "error": f"物料 {material_code} 未启用序列号管理，不能填写序列号"
                     })
                     failure_count += 1
                     continue
 
-                # 查找仓库
-                warehouse = await Warehouse.filter(
-                    tenant_id=tenant_id,
-                    code=row_data['warehouse_code'],
-                    deleted_at__isnull=True
-                ).first()
-                    
-                if not warehouse:
+                try:
+                    warehouse = await resolve_opening_inventory_warehouse(
+                        tenant_id,
+                        warehouse_code=row_data.get('warehouse_code'),
+                        warehouse_name=row_data.get('warehouse_name'),
+                    )
+                except ValidationError as exc:
                     errors.append({
                         "row": row_idx,
-                        "error": f"仓库不存在: {row_data['warehouse_code']}"
+                        "error": str(exc),
                     })
                     failure_count += 1
                     continue
@@ -249,6 +368,26 @@ class InitialDataService:
                     })
                     failure_count += 1
                     continue
+
+                if serial_managed and quantity != Decimal(len(serials)):
+                    errors.append({
+                        "row": row_idx,
+                        "error": f"物料 {material_code} 序列号数量（{len(serials)}）与期初数量（{quantity}）不一致"
+                    })
+                    failure_count += 1
+                    continue
+
+                inbound_date = None
+                if row_data.get('inbound_date'):
+                    try:
+                        inbound_date = parse_opening_inventory_date(row_data.get('inbound_date'))
+                    except ValueError:
+                        errors.append({
+                            "row": row_idx,
+                            "error": f"入库日期格式错误: {row_data['inbound_date']}"
+                        })
+                        failure_count += 1
+                        continue
                     
                 # 解析金额（可选）
                 amount = Decimal('0')
@@ -259,11 +398,13 @@ class InitialDataService:
                         # 金额格式错误，使用0
                         pass
                     
-                # 按仓库分组，准备批量创建入库单
-                warehouse_key = f"{warehouse.id}_{warehouse.code}"
+                # 按仓库+入库日期分组，同一仓不同入库日期分别建单
+                inbound_key = inbound_date.isoformat() if inbound_date else ""
+                warehouse_key = f"{warehouse.id}_{warehouse.code}_{inbound_key}"
                 if warehouse_key not in receipts_by_warehouse:
                     receipts_by_warehouse[warehouse_key] = {
                         'warehouse': warehouse,
+                        'inbound_date': inbound_date,
                         'items': []
                     }
                     
@@ -273,8 +414,11 @@ class InitialDataService:
                     'amount': amount,
                     'batch_number': row_data.get('batch_number'),
                     'location_code': row_data.get('location_code'),
+                    'serial_numbers': serials,
+                    'notes': row_data.get('notes') or None,
                     'row_idx': row_idx,
                 })
+                seen_serials.update(serials)
                     
             except Exception as e:
                 logger.error(f"处理第 {row_idx} 行数据时出错: {e}")
@@ -289,6 +433,7 @@ class InitialDataService:
         for warehouse_key, receipt_data in receipts_by_warehouse.items():
             warehouse = receipt_data['warehouse']
             items = receipt_data['items']
+            inbound_date = receipt_data.get('inbound_date')
 
             try:
                 async with in_transaction():
@@ -297,16 +442,30 @@ class InitialDataService:
                         if snapshot_time
                         else "未指定"
                     )
-                    # 期初幂等：同租户+仓库+快照时间+期初来源 已存在则沿用原单补记，
+                    inbound_label = inbound_date.isoformat() if inbound_date else "未指定"
+                    receipt_notes = (
+                        f"期初库存导入（快照时间点：{snapshot_label}；入库日期：{inbound_label}）"
+                    )
+                    receipt_time = (
+                        resolve_business_datetime(datetime.combine(inbound_date, datetime.min.time()))
+                        if inbound_date
+                        else resolve_business_datetime(snapshot_time)
+                    )
+                    # 期初幂等：同租户+仓库+快照时间+入库日期+期初来源 已存在则沿用原单补记，
                     # 不重复建单；即时库存按行幂等键查重补记（防重跑翻倍）
-                    existing = await PurchaseReceipt.filter(
+                    existing_query = PurchaseReceipt.filter(
                         tenant_id=tenant_id,
                         warehouse_id=warehouse.id,
                         purchase_order_code="期初库存",
                         supplier_name="期初库存导入",
                         notes__contains=f"快照时间点：{snapshot_label}",
                         deleted_at__isnull=True,
-                    ).first()
+                    )
+                    if inbound_date:
+                        existing_query = existing_query.filter(
+                            notes__contains=f"入库日期：{inbound_label}",
+                        )
+                    existing = await existing_query.first()
                     if existing:
                         receipt = existing
                         receipt_items = await PurchaseReceiptItem.filter(
@@ -349,12 +508,12 @@ class InitialDataService:
                             supplier_name="期初库存导入",
                             warehouse_id=warehouse.id,
                             warehouse_name=warehouse.name,
-                            receipt_time=resolve_business_datetime(snapshot_time),
+                            receipt_time=receipt_time,
                             status="已入库",  # 期初库存直接标记为已入库
                             review_status="已审核",  # 期初库存直接标记为已审核
                             total_quantity=total_quantity,
                             total_amount=total_amount,
-                            notes=f"期初库存导入（快照时间点：{snapshot_label}）",
+                            notes=receipt_notes,
                             created_by=created_by,
                             updated_by=created_by,
                         )
@@ -379,6 +538,8 @@ class InitialDataService:
                                 quality_status="合格",
                                 batch_number=item.get('batch_number'),
                                 location_code=item.get('location_code'),
+                                serial_numbers=item.get('serial_numbers') or None,
+                                notes=item.get('notes'),
                                 status="已入库",
                             ))
 
@@ -389,9 +550,7 @@ class InitialDataService:
                     )
 
                     ledger_date = to_site_date(
-                        resolve_business_datetime(snapshot_time)
-                        if snapshot_time
-                        else (receipt.receipt_time or resolve_business_datetime())
+                        receipt.receipt_time or receipt_time
                     )
                     newly_posted = 0
                     for receipt_item in receipt_items:
@@ -410,6 +569,17 @@ class InitialDataService:
                             quantity=receipt_item.receipt_quantity,
                             warehouse_id=warehouse.id,
                             batch_no=receipt_item.batch_number or None,
+                            serial_nos=(
+                                [
+                                    str(serial).strip()
+                                    for serial in (receipt_item.serial_numbers or [])
+                                    if str(serial).strip()
+                                ]
+                                if isinstance(getattr(receipt_item, "serial_numbers", None), list)
+                                else parse_opening_inventory_serials(
+                                    getattr(receipt_item, "serial_numbers", None)
+                                )
+                            ) or None,
                             source_type="initial_inventory",
                             source_doc_id=receipt.id,
                             source_doc_code=receipt.receipt_code,
@@ -417,7 +587,7 @@ class InitialDataService:
                             movement_type="purchase_receipt",
                             to_warehouse_id=warehouse.id,
                             to_warehouse_name=warehouse.name,
-                            remark="期初库存导入",
+                            remark=str(getattr(receipt_item, "notes", None) or "").strip() or "期初库存导入",
                             idempotency_key=idem_key,
                             location_id=getattr(receipt_item, "location_id", None),
                             location_code=getattr(receipt_item, "location_code", None),

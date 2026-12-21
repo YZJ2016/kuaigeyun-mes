@@ -31,12 +31,14 @@ class BackupDownloadService:
         tenant_id: Optional[int],
         *,
         is_infra_admin: bool = False,
+        backup_admin: bool = False,
     ) -> str:
         now = now_utc()
         payload = {
             "backup_uuid": backup_uuid,
             "tenant_id": tenant_id,
             "is_infra_admin": bool(is_infra_admin),
+            "backup_admin": bool(backup_admin),
             "exp": now + timedelta(seconds=BackupDownloadService.TOKEN_EXPIRES_IN),
             "iat": now,
         }
@@ -63,9 +65,10 @@ class BackupDownloadService:
         tenant_id: Optional[int],
         *,
         is_infra_admin: bool = False,
+        backup_admin: bool = False,
     ) -> str:
         download_token = BackupDownloadService.generate_download_token(
-            backup_uuid, tenant_id, is_infra_admin=is_infra_admin
+            backup_uuid, tenant_id, is_infra_admin=is_infra_admin, backup_admin=backup_admin
         )
         # 相对路径走当前页面 origin（与文件预览一致）。拼 BASE_URL 会在局域网 IP /
         # Vite 开发端口与 .env 不一致时变成 ERR_CONNECTION_REFUSED。

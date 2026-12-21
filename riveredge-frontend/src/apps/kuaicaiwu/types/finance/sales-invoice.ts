@@ -12,6 +12,7 @@ export interface SalesInvoice {
   department_name?: string | null;
   ledger_posting_mode?: 'immediate' | 'by_invoice' | string | null;
   invoice_type: string;
+  currency?: string | null;
   tax_rate: number;
   invoice_amount: number;
   tax_amount: number;

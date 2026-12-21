@@ -449,21 +449,25 @@ class ReceiptNoticeService(AppBaseService[ReceiptNotice]):
         # 事务提交后再走自动化，避免通知仓库嵌套写单被回滚
         from apps.kuaizhizao.services.manual_create_auto_lifecycle import (
             apply_manual_create_auto_submit,
+            explicit_save_draft_requested,
         )
         from apps.kuaizhizao.services.purchase_service import PurchaseService
 
+        save_draft_only = explicit_save_draft_requested(notice_data)
         await apply_manual_create_auto_submit(
             tenant_id=tenant_id,
             node_key="receipt_notice",
             entity_id=notice_id,
             operator_id=created_by,
+            skip=save_draft_only,
         )
-        await PurchaseService().try_auto_notify_warehouse_and_confirm_receipt(
-            tenant_id=tenant_id,
-            notice_id=notice_id,
-            operator_id=created_by,
-            order_id=order_id,
-        )
+        if not save_draft_only:
+            await PurchaseService().try_auto_notify_warehouse_and_confirm_receipt(
+                tenant_id=tenant_id,
+                notice_id=notice_id,
+                operator_id=created_by,
+                order_id=order_id,
+            )
         refreshed = await ReceiptNotice.get_or_none(
             tenant_id=tenant_id, id=notice_id, deleted_at__isnull=True
         )
@@ -522,8 +526,13 @@ class ReceiptNoticeService(AppBaseService[ReceiptNotice]):
         """获取收货通知单列表（含 capabilities 与分页 total）。"""
         await repair_stale_receipt_notice_received_statuses(tenant_id)
         query = ReceiptNotice.filter(tenant_id=tenant_id, deleted_at__isnull=True)
-        if filters.get("status"):
-            query = query.filter(status=filters["status"])
+        from core.utils.list_query_csv import resolve_single_or_in
+
+        status_values = resolve_single_or_in(filters.get("status"), filters.get("status_in"))
+        if len(status_values) == 1:
+            query = query.filter(status=status_values[0])
+        elif len(status_values) > 1:
+            query = query.filter(status__in=status_values)
         if filters.get("purchase_order_id"):
             query = query.filter(purchase_order_id=filters["purchase_order_id"])
         if filters.get("supplier_id"):

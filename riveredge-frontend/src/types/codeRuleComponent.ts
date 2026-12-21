@@ -53,6 +53,8 @@ export interface FormFieldComponent {
   type: 'form_field';
   order: number;
   field_name: string; // 表单字段名称
+  /** 多原料时指定取哪一个物料的原材料批次 */
+  material_code?: string;
 }
 
 /**

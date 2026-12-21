@@ -1676,6 +1676,7 @@ class DemandComputationService(AppBaseService):
         computation_code: Optional[str] = None,
         computation_type: Optional[str] = None,
         computation_status: Optional[str] = None,
+        computation_status_in: Optional[str] = None,
         business_mode: Optional[str] = None,
         demand_type: Optional[str] = None,
         start_date: Optional[str] = None,
@@ -1727,8 +1728,13 @@ class DemandComputationService(AppBaseService):
                 query = query.filter(business_mode="MTS")
             else:
                 query = query.filter(computation_type=computation_type)
-        if computation_status:
-            query = query.filter(computation_status=computation_status)
+        from core.utils.list_query_csv import resolve_single_or_in
+
+        computation_status_values = resolve_single_or_in(computation_status, computation_status_in)
+        if len(computation_status_values) == 1:
+            query = query.filter(computation_status=computation_status_values[0])
+        elif len(computation_status_values) > 1:
+            query = query.filter(computation_status__in=computation_status_values)
         if business_mode:
             query = query.filter(business_mode=business_mode)
         if demand_type:
@@ -7856,6 +7862,15 @@ class DemandComputationService(AppBaseService):
                 order_data["department_id"] = _dept_id
                 order_data["department_name"] = _dept_name
             apply_create_audit(order_data, user)
+            from apps.kuaizhizao.services.document_material_sync_consistency import (
+                validate_saved_document_material_sync,
+            )
+
+            await validate_saved_document_material_sync(
+                tenant_id=tenant_id,
+                material_ids=[item.material_id],
+                document_label="采购订单",
+            )
             purchase_order = await PurchaseOrder.create(**order_data)
             
             quantity = item.suggested_purchase_order_quantity or Decimal("0")
@@ -8322,6 +8337,15 @@ class DemandComputationService(AppBaseService):
             if attachments:
                 order_data["attachments"] = attachments
             apply_create_audit(order_data, user)
+            from apps.kuaizhizao.services.document_material_sync_consistency import (
+                validate_saved_document_material_sync,
+            )
+
+            await validate_saved_document_material_sync(
+                tenant_id=tenant_id,
+                material_ids=[item.material_id for item in items],
+                document_label="采购订单",
+            )
             purchase_order = await PurchaseOrder.create(**order_data)
             
             # 创建采购订单明细并计算总金额；行号按明细顺序落行

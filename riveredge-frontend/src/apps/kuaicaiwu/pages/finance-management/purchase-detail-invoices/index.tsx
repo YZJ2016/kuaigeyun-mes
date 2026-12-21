@@ -53,6 +53,7 @@ import {
 import { formDateRangeFormItemProps } from '../../../../../utils/formDate';
 import type { PurchaseInvoiceListParams } from '../../../types/finance/purchase-invoice';
 import { alignProColumns, SALES_DOC_LIST_FIELD_RANK } from '../../../../kuaizhizao/pages/sales-management/shared/documentFieldAlignment';
+import { formatCurrency } from '../../../utils/financeUiLabels';
 import { createListAuditPhaseColumn } from '../../../../kuaizhizao/pages/sales-management/shared/listAuditPhaseColumn';
 import { UniTableStackedPrimaryCell } from '../../../../../components/uni-table/stackedPrimaryColumn';
 import { buildDocumentListHelpViewConfig, DOCUMENT_LIST_HELP_KEYS } from '../../../../../components/page-help-wiki';
@@ -60,7 +61,8 @@ import { buildDocumentListHelpViewConfig, DOCUMENT_LIST_HELP_KEYS } from '../../
 const P = 'app.kuaicaiwu.purchaseInvoice';
 const PAGE = 'app.kuaicaiwu.purchaseDetailInvoice';
 const DETAIL_LIST_BASE = '/apps/kuaicaiwu/finance-management/purchase-detail-invoices';
-const PURCHASE_DETAIL_INVOICE_LIST_PERSISTENCE_ID = 'apps.kuaicaiwu.pages.finance-management.purchase-detail-invoices.list-v1';
+const OUTSOURCE_DETAIL_LIST_BASE = '/apps/kuaicaiwu/finance-management/outsource-detail-invoices';
+const PURCHASE_DETAIL_INVOICE_LIST_PERSISTENCE_ID = 'apps.kuaicaiwu.pages.finance-management.purchase-detail-invoices.list-v2-currency';
 const PURCHASE_INVOICE_RESOURCE = 'kuaicaiwu:purchase-invoice';
 
 function resolveApiErrorMessage(error: unknown, fallback: string): string {
@@ -106,6 +108,9 @@ const PurchaseInvoiceList: React.FC = () => {
   const { t } = useTranslation();
   const navigate = useNavigate();
   const location = useLocation();
+  const detailListBase = location.pathname.includes('/outsource-detail-invoices')
+    ? OUTSOURCE_DETAIL_LIST_BASE
+    : DETAIL_LIST_BASE;
   const listReturnState = useUniTableListReturnState({
     pageKey: PURCHASE_DETAIL_INVOICE_LIST_PERSISTENCE_ID,
   });
@@ -363,7 +368,7 @@ const PurchaseInvoiceList: React.FC = () => {
             primary={String(entity.supplier_name ?? '')}
             secondary={String(entity.invoice_code ?? '')}
             onSecondaryClick={() =>
-              navigate(`${DETAIL_LIST_BASE}/${entity.id}`)
+              navigate(`${detailListBase}/${entity.id}`)
             }
           />
         ),
@@ -394,6 +399,18 @@ const PurchaseInvoiceList: React.FC = () => {
         sorter: true,
       },
       {
+        title: t('app.kuaizhizao.warehouseInbound.field.currency'),
+        dataIndex: 'currency',
+        key: 'invoice_currency',
+        width: 88,
+        minWidth: 88,
+        uniTableKeepWidth: true,
+        resizable: false,
+        hideInSearch: true,
+        sorter: true,
+        render: (_, r) => formatCurrency(r.currency, t),
+      },
+      {
         title: t(`${P}.col.taxRate`),
         dataIndex: 'tax_rate',
         width: 88,
@@ -403,6 +420,19 @@ const PurchaseInvoiceList: React.FC = () => {
         hideInSearch: true,
         sorter: true,
         render: (_, r) => `${r.tax_rate}%`,
+      },
+      {
+        title: t(`${P}.col.totalAmount`),
+        key: 'invoice_total_amount',
+        dataIndex: 'total_amount',
+        valueType: 'money',
+        align: 'right',
+        width: 130,
+        minWidth: 130,
+        uniTableKeepWidth: true,
+        resizable: false,
+        hideInSearch: true,
+        sorter: true,
       },
       {
         title: t(`${P}.col.exclTax`),
@@ -435,18 +465,6 @@ const PurchaseInvoiceList: React.FC = () => {
         align: 'right',
         width: 110,
         minWidth: 110,
-        uniTableKeepWidth: true,
-        resizable: false,
-        hideInSearch: true,
-        sorter: true,
-      },
-      {
-        title: t(`${P}.form.billingAmount`),
-        dataIndex: 'total_amount',
-        valueType: 'money',
-        align: 'right',
-        width: 130,
-        minWidth: 130,
         uniTableKeepWidth: true,
         resizable: false,
         hideInSearch: true,
@@ -546,7 +564,7 @@ const PurchaseInvoiceList: React.FC = () => {
             <Button
               key="det"
               {...rowActionKind('read')}
-              onClick={() => navigate(`${DETAIL_LIST_BASE}/${record.id}`)}
+              onClick={() => navigate(`${detailListBase}/${record.id}`)}
             />,
           );
           return acts;
@@ -560,11 +578,12 @@ const PurchaseInvoiceList: React.FC = () => {
       reviewStatusEnum,
       purchaseInvoicePerms.canUpdate,
       purchaseInvoiceAuditColumn,
+      detailListBase,
     ],
   );
 
   const listColumns = useMemo(
-    () => alignProColumns(columns, SALES_DOC_LIST_FIELD_RANK),
+    () => alignProColumns(columns, { ...SALES_DOC_LIST_FIELD_RANK, invoice_total_amount: 33.45 }),
     [columns],
   );
 

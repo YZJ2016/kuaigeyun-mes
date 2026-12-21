@@ -1773,37 +1773,61 @@ code {
   border-bottom-color: color-mix(in srgb, var(--ant-color-border) 72%, var(--ant-color-text) 28%) !important;
 }
 
-/* 物料分组树：深层级时允许横向滚动查看完整分组名（配合左栏拖拽加宽） */
-.two-column-layout-left-tree.scrollbar-like-modal {
-  overflow: auto !important;
+.material-group-tree-title-row {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  width: 100%;
+  gap: 4px;
 }
 
-.two-column-layout-left-tree .material-group-tree.ant-tree {
-  width: max-content;
-  min-width: 100%;
+.material-group-tree-more {
+  flex-shrink: 0;
+  width: 22px;
+  height: 22px;
+  padding: 0;
 }
 
+.two-column-layout-left-tree .material-group-tree.ant-tree,
 .two-column-layout-left-tree .material-group-tree.ant-tree .ant-tree-list,
 .two-column-layout-left-tree .material-group-tree.ant-tree .ant-tree-list-holder,
-.two-column-layout-left-tree .material-group-tree.ant-tree .ant-tree-list-holder-inner {
-  width: max-content;
-  min-width: 100%;
-}
-
+.two-column-layout-left-tree .material-group-tree.ant-tree .ant-tree-list-holder-inner,
 .two-column-layout-left-tree .material-group-tree.ant-tree .ant-tree-treenode {
-  width: max-content;
-  min-width: 100%;
+  width: 100%;
+  min-width: 0;
 }
 
 .two-column-layout-left-tree .material-group-tree.ant-tree .ant-tree-node-content-wrapper {
-  overflow: visible !important;
-  max-width: none !important;
+  overflow: hidden !important;
+  max-width: 100% !important;
+  min-width: 0 !important;
 }
 
 .two-column-layout-left-tree .material-group-tree.ant-tree .ant-tree-title,
 .two-column-layout-left-tree .material-group-tree-title-text {
-  overflow: visible !important;
-  text-overflow: clip !important;
+  overflow: hidden !important;
+  text-overflow: ellipsis !important;
+  white-space: nowrap !important;
+}
+
+.partner-form-five-col.ant-row > .ant-col-12,
+.partner-form-five-col .ant-col-12 {
+  flex: 0 0 20% !important;
+  max-width: 20% !important;
+}
+
+.partner-form-five-col.ant-row > .ant-col-24,
+.partner-form-five-col .ant-col-24 {
+  flex: 0 0 100% !important;
+  max-width: 100% !important;
+}
+
+.partner-form-extended-group-title {
+  flex: 0 0 100%;
+  max-width: 100%;
+  width: 100%;
+  margin: 8px 0 4px;
+  font-weight: 600;
 }
 
 .two-column-layout-resizer {
@@ -2638,7 +2662,7 @@ code {
   }
 }
 
-/* 全局：输入类控件聚焦时去掉外圈光晕（保留边框/主题色描边，与 ConfigProvider controlOutlineWidth=0 配套） */
+/* 输入类控件聚焦外圈跟随主题色；点击光晕仍由 Wave 单独绘制 */
 .ant-input:focus,
 .ant-input-focused,
 .ant-input-outlined:focus,
@@ -2658,15 +2682,20 @@ code {
 .ant-picker-outlined:focus-within,
 .ant-mentions-focused,
 .ant-mentions-outlined:focus-within,
-.ant-select:not(.ant-select-disabled).ant-select-focused,
-.ant-select:not(.ant-select-disabled).ant-select-open,
 .ant-select:not(.ant-select-disabled).ant-select-focused .ant-select-selector,
-.ant-select:not(.ant-select-disabled).ant-select-open .ant-select-selector,
 .ant-cascader-focused .ant-select-selector,
 .ant-tree-select-focused .ant-select-selector,
 .ant-input-number-group-wrapper-outlined:focus-within {
-  box-shadow: none !important;
-  outline: none !important;
+  box-shadow: 0 0 0 2px var(--ant-color-primary-bg, rgba(22, 119, 255, 0.2));
+}
+
+/* 按钮、开关、单选、多选点击光晕画在页面上层，避免被工具栏裁切 */
+.ant-wave,
+.ant-btn,
+.ant-switch,
+.ant-radio-wrapper,
+.ant-checkbox-wrapper {
+  overflow: visible;
 }
 
 /* 全局：Select 下拉优先完整展示选项（配合 ConfigProvider popupMatchSelectWidth=false） */
@@ -3568,6 +3597,7 @@ code {
   align-items: center;
   gap: 4px;
   padding-left: 16px;
+  padding-right: 0;
 }
 .dashboard-cwc-date-meta {
   min-width: 0;
@@ -3592,7 +3622,7 @@ code {
   justify-content: flex-end;
   align-self: stretch;
   padding-left: 10px;
-  padding-right: 12px;
+  padding-right: 16px;
   margin-left: 2px;
   min-width: 0;
   border-left: 1px solid rgba(255, 255, 255, 0.55);

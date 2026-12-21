@@ -59,6 +59,8 @@ export type PurchaseInvoicePullPreview = DocumentPushPreview & {
   ledger_posting_mode?: 'immediate' | 'by_invoice' | string;
   /** 源单建议税率（%），含 0 */
   tax_rate?: number;
+  /** 源单唯一币种；冲突或无法追溯时后端回 CNY */
+  currency?: string;
   /** 来源或供应商带出的付款账期（天），不一致或无来源时为空 */
   payment_terms_days?: number | null;
 };

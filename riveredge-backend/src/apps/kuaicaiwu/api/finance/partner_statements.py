@@ -25,6 +25,11 @@ from apps.kuaicaiwu.schemas.finance import (
     PartnerStatementUpdateHeaderRequest,
     PartnerStatementUpdateLinesRequest,
 )
+from apps.kuaicaiwu.services.partner_statement_access import (
+    allowed_statement_types,
+    assert_statement_permission,
+    statement_action_codes,
+)
 from apps.kuaicaiwu.services.partner_statement_service import PartnerStatementService
 from apps.kuaicaiwu.services.finance_settlement_hierarchy import order_lines_by_settlement_hierarchy  # noqa: F401
 from core.api.deps.access import require_permission_codes
@@ -36,6 +41,18 @@ from infra.models.user import User
 
 router = APIRouter(prefix="/partner-statements", tags=["App - Kuaicaiwu - Partner Statements"])
 service = PartnerStatementService()
+_READ_CODES = statement_action_codes("read")
+_CREATE_CODES = statement_action_codes("create")
+_UPDATE_CODES = statement_action_codes("update")
+_DELETE_CODES = statement_action_codes("delete")
+_PRINT_CODES = statement_action_codes("print")
+_EXPORT_CODES = statement_action_codes("export")
+
+
+async def _load_statement_for_action(tenant_id: int, statement_id: int, user: User, action: str):
+    obj = await service.get_statement(tenant_id, statement_id)
+    await assert_statement_permission(user, tenant_id, action, obj.partner_type)
+    return obj
 
 
 def _http_exception_with_trace(
@@ -89,9 +106,11 @@ async def list_preview_eligible_partners(
     start_date: date = Query(...),
     end_date: date = Query(...),
     amount_basis: str = Query("tax_inclusive", description="tax_inclusive 或 tax_exclusive"),
-    _auth: object = Depends(require_permission_codes("kuaicaiwu:partner-statement:read")),
+    _auth: object = Depends(require_permission_codes(*_READ_CODES)),
+    current_user: User = Depends(get_current_user),
     tenant_id: int = Depends(get_current_tenant),
 ):
+    await assert_statement_permission(current_user, tenant_id, "read", partner_type)
     try:
         rows = await service.list_preview_eligible_partners(
             tenant_id, partner_type, start_date, end_date, amount_basis
@@ -110,9 +129,11 @@ async def preview_partner_statement(
     start_date: date = Query(...),
     end_date: date = Query(...),
     amount_basis: str = Query("tax_inclusive", description="tax_inclusive 或 tax_exclusive"),
-    _auth: object = Depends(require_permission_codes("kuaicaiwu:partner-statement:read")),
+    _auth: object = Depends(require_permission_codes(*_READ_CODES)),
+    current_user: User = Depends(get_current_user),
     tenant_id: int = Depends(get_current_tenant),
 ):
+    await assert_statement_permission(current_user, tenant_id, "read", partner_type)
     try:
         data = await service.preview_statement(
             tenant_id, partner_id, partner_type, start_date, end_date, amount_basis
@@ -126,9 +147,24 @@ async def preview_partner_statement(
 async def get_partner_statement_line_detail(
     doc_type: str = Query(..., description="purchase_receipt/采购入库 或 outsource_material_receipt/委外收货"),
     doc_id: int = Query(..., ge=1),
-    _auth: object = Depends(require_permission_codes("kuaicaiwu:partner-statement:read")),
+    _auth: object = Depends(require_permission_codes(*_READ_CODES)),
+    current_user: User = Depends(get_current_user),
     tenant_id: int = Depends(get_current_tenant),
 ):
+    normalized = str(doc_type or "").strip()
+    if normalized in {"sales_delivery", "销售出库", "sales_deliveries"}:
+        line_partner_type = "Customer"
+    elif normalized in {
+        "outsource_material_receipt",
+        "outsource_order_receipt",
+        "委外收货",
+        "工序委外收货",
+        "outsource_receipt",
+    }:
+        line_partner_type = "Outsource"
+    else:
+        line_partner_type = "Supplier"
+    await assert_statement_permission(current_user, tenant_id, "read", line_partner_type)
     try:
         data = await service.get_statement_line_detail(tenant_id, doc_type, doc_id)
         return PartnerStatementLineDetailResponse.model_validate(data)
@@ -140,10 +176,11 @@ async def get_partner_statement_line_detail(
 @router.post("", response_model=PartnerStatementResponse, status_code=status.HTTP_201_CREATED)
 async def create_partner_statement(
     data: PartnerStatementCreate,
-    _auth: object = Depends(require_permission_codes("kuaicaiwu:partner-statement:create")),
+    _auth: object = Depends(require_permission_codes(*_CREATE_CODES)),
     current_user: User = Depends(get_current_user),
     tenant_id: int = Depends(get_current_tenant),
 ):
+    await assert_statement_permission(current_user, tenant_id, "create", data.partner_type)
     try:
         obj = await service.create_statement(
             tenant_id=tenant_id,
@@ -181,14 +218,27 @@ async def list_partner_statements(
     updated_end_date: Optional[str] = Query(None),
     sort_field: Optional[str] = Query(None),
     sort_order: Optional[str] = Query(None),
-    _auth: object = Depends(require_permission_codes("kuaicaiwu:partner-statement:read")),
+    _auth: object = Depends(require_permission_codes(*_READ_CODES)),
+    current_user: User = Depends(get_current_user),
     tenant_id: int = Depends(get_current_tenant),
 ):
+    allowed_types = await allowed_statement_types(current_user, tenant_id, "read")
+    if partner_type:
+        await assert_statement_permission(current_user, tenant_id, "read", partner_type)
+        list_partner_types = None
+    else:
+        if not allowed_types:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail={"message": "无权访问该类对账单", "code": "PERMISSION_DENIED"},
+            )
+        list_partner_types = allowed_types
     items, total = await service.list_statements(
         tenant_id,
         skip=skip,
         limit=limit,
         partner_type=partner_type,
+        partner_types=list_partner_types,
         partner_id=partner_id,
         statement_period=statement_period,
         status=status,
@@ -214,11 +264,12 @@ async def list_partner_statements(
 @router.get("/{id}", response_model=PartnerStatementResponse)
 async def get_partner_statement(
     id: int,
-    _auth: object = Depends(require_permission_codes("kuaicaiwu:partner-statement:read")),
+    _auth: object = Depends(require_permission_codes(*_READ_CODES)),
+    current_user: User = Depends(get_current_user),
     tenant_id: int = Depends(get_current_tenant),
 ):
     try:
-        obj = await service.get_statement(tenant_id, id)
+        obj = await _load_statement_for_action(tenant_id, id, current_user, "read")
         return await _to_response(obj)
     except NotFoundError as e:
         raise _http_exception_with_trace(404, str(e), "/partner-statements/{id}", tenant_id)
@@ -231,10 +282,12 @@ async def print_partner_statement(
     template_uuid: Optional[str] = Query(None, description="打印模板UUID"),
     output_format: str = Query("html", description="输出格式"),
     response_format: str = Query("json", description="响应格式"),
-    _auth: object = Depends(require_permission_codes("kuaicaiwu:partner-statement:print")),
+    _auth: object = Depends(require_permission_codes(*_PRINT_CODES)),
+    current_user: User = Depends(get_current_user),
     tenant_id: int = Depends(get_current_tenant),
 ):
     """打印往来对账单（统一打印模板渲染）"""
+    await _load_statement_for_action(tenant_id, id, current_user, "print")
     import base64
 
     from apps.kuaizhizao.services.print_service import DocumentPrintService
@@ -273,14 +326,15 @@ async def print_partner_statement(
 @router.get("/{id}/material-lines")
 async def list_partner_statement_material_lines(
     id: int,
-    _auth: object = Depends(require_permission_codes("kuaicaiwu:partner-statement:read")),
+    _auth: object = Depends(require_permission_codes(*_READ_CODES)),
+    current_user: User = Depends(get_current_user),
     tenant_id: int = Depends(get_current_tenant),
 ):
     from apps.kuaicaiwu.services.partner_statement_line_service import (
         PartnerStatementLineService,
     )
 
-    await service.get_statement(tenant_id, id)
+    await _load_statement_for_action(tenant_id, id, current_user, "read")
     rows = await PartnerStatementLineService().list_line_dicts(tenant_id, id)
     return {"items": rows, "total": len(rows)}
 
@@ -289,11 +343,12 @@ async def list_partner_statement_material_lines(
 async def update_partner_statement_header(
     id: int,
     body: PartnerStatementUpdateHeaderRequest,
-    _auth: object = Depends(require_permission_codes("kuaicaiwu:partner-statement:update")),
+    _auth: object = Depends(require_permission_codes(*_UPDATE_CODES)),
     current_user: User = Depends(get_current_user),
     tenant_id: int = Depends(get_current_tenant),
 ):
     try:
+        await _load_statement_for_action(tenant_id, id, current_user, "update")
         obj = await service.update_statement_header(
             tenant_id,
             id,
@@ -310,11 +365,12 @@ async def update_partner_statement_header(
 async def update_partner_statement_attachments(
     id: int,
     body: PartnerStatementUpdateAttachmentsRequest,
-    _auth: object = Depends(require_permission_codes("kuaicaiwu:partner-statement:update")),
+    _auth: object = Depends(require_permission_codes(*_UPDATE_CODES)),
     current_user: User = Depends(get_current_user),
     tenant_id: int = Depends(get_current_tenant),
 ):
     try:
+        await _load_statement_for_action(tenant_id, id, current_user, "update")
         obj = await service.update_statement_attachments(
             tenant_id,
             id,
@@ -331,11 +387,12 @@ async def update_partner_statement_attachments(
 async def refresh_partner_statement_preview(
     id: int,
     body: PartnerStatementRefreshPreviewRequest,
-    _auth: object = Depends(require_permission_codes("kuaicaiwu:partner-statement:update")),
+    _auth: object = Depends(require_permission_codes(*_UPDATE_CODES)),
     current_user: User = Depends(get_current_user),
     tenant_id: int = Depends(get_current_tenant),
 ):
     try:
+        await _load_statement_for_action(tenant_id, id, current_user, "update")
         obj, warnings = await service.refresh_statement_preview(
             tenant_id, id, body.amount_basis, current_user.id
         )
@@ -354,11 +411,12 @@ async def refresh_partner_statement_preview(
 @router.post("/{id}/realign-lines", response_model=PartnerStatementResponse)
 async def realign_partner_statement_lines(
     id: int,
-    _auth: object = Depends(require_permission_codes("kuaicaiwu:partner-statement:update")),
+    _auth: object = Depends(require_permission_codes(*_UPDATE_CODES)),
     current_user: User = Depends(get_current_user),
     tenant_id: int = Depends(get_current_tenant),
 ):
     try:
+        await _load_statement_for_action(tenant_id, id, current_user, "update")
         obj = await service.realign_statement_lines_from_preview(
             tenant_id, id, current_user.id
         )
@@ -374,11 +432,12 @@ async def realign_partner_statement_lines(
 async def update_partner_statement_lines(
     id: int,
     body: PartnerStatementUpdateLinesRequest,
-    _auth: object = Depends(require_permission_codes("kuaicaiwu:partner-statement:update")),
+    _auth: object = Depends(require_permission_codes(*_UPDATE_CODES)),
     current_user: User = Depends(get_current_user),
     tenant_id: int = Depends(get_current_tenant),
 ):
     try:
+        await _load_statement_for_action(tenant_id, id, current_user, "update")
         obj = await service.update_statement_lines(
             tenant_id,
             id,
@@ -394,12 +453,13 @@ async def update_partner_statement_lines(
 @router.post("/{id}/confirm", response_model=PartnerStatementResponse)
 async def confirm_partner_statement(
     id: int,
-    _auth: object = Depends(require_permission_codes("kuaicaiwu:partner-statement:update")),
+    _auth: object = Depends(require_permission_codes(*_UPDATE_CODES)),
     current_user: User = Depends(get_current_user),
     tenant_id: int = Depends(get_current_tenant),
 ):
     """业务确认对账：status=Confirmed，未送审前 review 为草稿。"""
     try:
+        await _load_statement_for_action(tenant_id, id, current_user, "update")
         obj = await service.confirm_statement(tenant_id, id, current_user.id)
         return await _to_response(obj)
     except (NotFoundError, BusinessLogicError) as e:
@@ -411,11 +471,12 @@ async def confirm_partner_statement(
 async def mark_partner_statement_sent(
     id: int,
     body: PartnerStatementMarkSentRequest,
-    _auth: object = Depends(require_permission_codes("kuaicaiwu:partner-statement:update")),
+    _auth: object = Depends(require_permission_codes(*_UPDATE_CODES)),
     current_user: User = Depends(get_current_user),
     tenant_id: int = Depends(get_current_tenant),
 ):
     try:
+        await _load_statement_for_action(tenant_id, id, current_user, "update")
         obj = await service.mark_sent(
             tenant_id, id, current_user.id, body.channel, body.notes
         )
@@ -429,11 +490,12 @@ async def mark_partner_statement_sent(
 async def dispute_partner_statement(
     id: int,
     body: PartnerStatementDisputeRequest,
-    _auth: object = Depends(require_permission_codes("kuaicaiwu:partner-statement:update")),
+    _auth: object = Depends(require_permission_codes(*_UPDATE_CODES)),
     current_user: User = Depends(get_current_user),
     tenant_id: int = Depends(get_current_tenant),
 ):
     try:
+        await _load_statement_for_action(tenant_id, id, current_user, "update")
         obj = await service.dispute_statement(tenant_id, id, body.reason, user_id=current_user.id)
         return await _to_response(obj)
     except (NotFoundError, BusinessLogicError) as e:
@@ -444,11 +506,12 @@ async def dispute_partner_statement(
 @router.post("/{id}/post-ledger", response_model=PartnerStatementResponse)
 async def post_partner_statement_ledger(
     id: int,
-    _auth: object = Depends(require_permission_codes("kuaicaiwu:partner-statement:update")),
+    _auth: object = Depends(require_permission_codes(*_UPDATE_CODES)),
     current_user: User = Depends(get_current_user),
     tenant_id: int = Depends(get_current_tenant),
 ):
     try:
+        await _load_statement_for_action(tenant_id, id, current_user, "update")
         obj = await service.post_ledger(tenant_id, id, current_user.id)
         return await _to_response(obj)
     except (NotFoundError, BusinessLogicError, ValidationError) as e:
@@ -459,10 +522,12 @@ async def post_partner_statement_ledger(
 @router.delete("/{id}", status_code=status.HTTP_204_NO_CONTENT)
 async def delete_partner_statement(
     id: int,
-    _auth: object = Depends(require_permission_codes("kuaicaiwu:partner-statement:delete")),
+    _auth: object = Depends(require_permission_codes(*_DELETE_CODES)),
+    current_user: User = Depends(get_current_user),
     tenant_id: int = Depends(get_current_tenant),
 ):
     try:
+        await _load_statement_for_action(tenant_id, id, current_user, "delete")
         await service.delete_statement(tenant_id, id)
     except (NotFoundError, BusinessLogicError) as e:
         code = 404 if isinstance(e, NotFoundError) else 400
@@ -473,11 +538,12 @@ async def delete_partner_statement(
 async def export_partner_statement(
     id: int,
     format: str = Query("xlsx", description="xlsx 或 pdf"),
-    _auth: object = Depends(require_permission_codes("kuaicaiwu:partner-statement:export")),
+    _auth: object = Depends(require_permission_codes(*_EXPORT_CODES)),
+    current_user: User = Depends(get_current_user),
     tenant_id: int = Depends(get_current_tenant),
 ):
     try:
-        obj = await service.get_statement(tenant_id, id)
+        obj = await _load_statement_for_action(tenant_id, id, current_user, "export")
     except NotFoundError as e:
         raise _http_exception_with_trace(404, str(e), "/partner-statements/{id}/export", tenant_id)
 

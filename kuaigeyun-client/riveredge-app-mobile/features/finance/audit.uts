@@ -1,6 +1,6 @@
 import { request } from '../../shared/api/index.uts'
 import { fieldBool, fieldNumber, fieldText } from '../../shared/api/fields.uts'
-import { EXPENSE_AUDIT_ENTITY } from './http.uts'
+import { apiGet, EXPENSE_AUDIT_ENTITY, OTHER_EXPENSES } from './http.uts'
 
 function childObject(row : any | null, key : string) : any | null {
 	if (row == null) {
@@ -84,4 +84,43 @@ export async function advanceExpenseSubmit(row : any | null) : Promise<any | nul
 		return await postAudit(EXPENSE_AUDIT_ENTITY, id, 'submit_review')
 	}
 	throw new Error('这张费用支出当前不能提交审核')
+}
+
+/** 是否允许撤回并编辑（草稿单据的已提交或待审核状态）。 */
+export function expenseCanWithdraw(row : any | null) : boolean {
+	return capAllowed(row, 'withdraw_submit') || auditAllows(row, 'withdraw')
+}
+
+function expenseReviewStatus(row : any | null) : string {
+	return fieldText(row, 'review_status')
+}
+
+function expenseIsEditableDraft(status : string) : boolean {
+	return status == '草稿' || status == 'draft' || status == '' || status == '已驳回' || status == '驳回' || status == 'rejected'
+}
+
+/**
+ * 一次「撤回并编辑」：待审核先撤审批流回到 SUBMITTED，再撤回到可编辑草稿。
+ * 以撤回后重新读取的单据状态为准，不依赖撤回接口回包字段。
+ */
+export async function withdrawExpenseForEdit(row : any | null) : Promise<any | null> {
+	const id = fieldNumber(row, 'id')
+	if (id <= 0) {
+		throw new Error('费用支出无效')
+	}
+	if (!expenseCanWithdraw(row)) {
+		throw new Error('这张费用支出当前不能撤回编辑')
+	}
+	await postAudit(EXPENSE_AUDIT_ENTITY, id, 'withdraw')
+	let current = await apiGet(OTHER_EXPENSES + '/' + id.toString())
+	let status = expenseReviewStatus(current)
+	if (status == 'SUBMITTED') {
+		await postAudit(EXPENSE_AUDIT_ENTITY, id, 'withdraw')
+		current = await apiGet(OTHER_EXPENSES + '/' + id.toString())
+		status = expenseReviewStatus(current)
+	}
+	if (!expenseIsEditableDraft(status)) {
+		throw new Error('撤回后仍不能编辑，请重试')
+	}
+	return current
 }

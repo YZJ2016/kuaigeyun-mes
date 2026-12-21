@@ -56,6 +56,10 @@ async def change(monkeypatch, tenant):
         monkeypatch.setattr(DocumentRelationService, "apply_upstream_change_impact", AsyncMock())
         monkeypatch.setattr(DocumentRelationNewService, "create_relation", AsyncMock())
         monkeypatch.setattr(DemandChangeEventService, "create_event", AsyncMock())
+        monkeypatch.setattr(
+            "apps.kuaizhizao.services.document_material_sync_consistency.validate_saved_document_material_sync",
+            AsyncMock(),
+        )
         yield svc, doc, order
     finally:
         await Tortoise.close_connections()

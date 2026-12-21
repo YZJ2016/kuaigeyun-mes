@@ -1019,6 +1019,24 @@ class PurchaseInvoiceService(AppBaseService[PurchaseInvoice]):
             )
             payload.update(tax_fields)
 
+            from apps.kuaicaiwu.services.invoice_currency import (
+                resolve_purchase_invoice_currency,
+            )
+
+            payload["currency"] = await resolve_purchase_invoice_currency(
+                tenant_id,
+                request_currency=payload.get("currency")
+                if "currency" in invoice_data.model_fields_set
+                else None,
+                source_type=getattr(invoice_data, "source_type", None),
+                source_id=getattr(invoice_data, "source_id", None),
+                source_ids=getattr(invoice_data, "source_ids", None),
+                purchase_order_id=payload.get("purchase_order_id")
+                or getattr(invoice_data, "purchase_order_id", None),
+                payable_id=payload.get("payable_id") or getattr(invoice_data, "payable_id", None),
+                detail_items=getattr(invoice_data, "detail_items", None),
+            )
+
             from apps.kuaicaiwu.services.invoice_settlement_guard import (
                 assert_settlement_mode_items_consistency,
             )
@@ -1103,7 +1121,7 @@ class PurchaseInvoiceService(AppBaseService[PurchaseInvoice]):
                 target_doc_id=invoice.id,
                 target_doc_code=invoice.invoice_code,
                 amount=invoice.total_amount,
-                currency="CNY",
+                currency=str(getattr(invoice, "currency", None) or "CNY"),
                 operator_id=created_by,
                 source_doc_type=event_source_type,
                 source_doc_id=event_source_id,

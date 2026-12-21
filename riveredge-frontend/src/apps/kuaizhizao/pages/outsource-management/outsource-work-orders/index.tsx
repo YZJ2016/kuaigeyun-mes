@@ -67,6 +67,8 @@ import {
 import { UniTable, type UniTableRequestMeta} from '../../../../../components/uni-table';
 import { useResourcePermissions } from '../../../../../hooks/useResourcePermissions';
 import { useKuaizhizaoPrintModal } from '../../../hooks/useKuaizhizaoPrintModal';
+import { fetchAllListItems } from '../../../../../utils/fetchAllListPages';
+import { capDocumentBatchPrintRows } from '../../../utils/documentBatchPrint';
 import CodeField from '../../../../../components/code-field';
 import { buildFutureDateShortcutFieldProps } from '../../../../../utils/futureDatePickerShortcuts';
 import {
@@ -145,6 +147,11 @@ import { buildUniPushMenuItems, buildUniPushToolbarDisabledReason, UniPushToolba
 import { buildDocumentCreateDraftKey, setDocumentFormDraft } from '../../../../../utils/documentFormDraftCache';
 import { outsourceWorkOrderCapabilityReasonMessage } from '../../../../../hooks/useDocumentCapabilities';
 import { getApiErrorMessage } from '../../../../../utils/errorHandler';
+import {
+  encodeSingleOrInQuery,
+  pickProTableFilterValues,
+  withColumnHeaderFilters,
+} from '../../../../../utils/proTableColumnFilters';
 import type { PushPreviewResponse } from '../../../services/sales-order';
 import { formatDateTime, formatDateTimeBySiteSetting, formatQuantity } from '../../../../../utils/format';
 import { extractProTableSort } from '../../../../../utils/tableQueryKey';
@@ -375,6 +382,64 @@ export const OutsourceWorkOrdersTable: React.FC = () => {
     Boolean(outsourceWorkOrderPerms.canPrint) &&
     record.id != null &&
     record.capabilities?.print?.allowed !== false;
+
+  const lastListSearchRef = useRef<Record<string, unknown>>({});
+
+  const handleToolbarPrint = async (keys: React.Key[]) => {
+    let candidates: OutsourceWorkOrder[] = [];
+    if (keys.length > 0) {
+      const fromPage = keys
+        .map((key) => tableRowsRef.current.find((row) => String(row.id) === String(key)))
+        .filter((row): row is OutsourceWorkOrder => row != null);
+      if (fromPage.length === keys.length) {
+        candidates = fromPage;
+      } else {
+        const allRows = await fetchAllListItems((p) =>
+          outsourceWorkOrderApi.list({
+            ...resolveOutsourceWorkOrderListApiParams(
+              { current: 1, pageSize: p.limit },
+              undefined,
+              lastListSearchRef.current,
+            ),
+            skip: p.skip,
+            limit: p.limit,
+          }),
+        );
+        const keySet = new Set(keys.map((key) => String(key)));
+        candidates = allRows.filter((row) => row.id != null && keySet.has(String(row.id)));
+      }
+    } else {
+      candidates = await fetchAllListItems((p) =>
+        outsourceWorkOrderApi.list({
+          ...resolveOutsourceWorkOrderListApiParams(
+            { current: 1, pageSize: p.limit },
+            undefined,
+            lastListSearchRef.current,
+          ),
+          skip: p.skip,
+          limit: p.limit,
+        }),
+      );
+    }
+    const printable = candidates.filter((row) => canPrintRecord(row));
+    if (printable.length < candidates.length) {
+      messageApi.warning(t('app.kuaizhizao.warehouseOutbound.msg.printNotSupported'));
+    }
+    const capped = capDocumentBatchPrintRows(printable);
+    if (!capped.rows.length) {
+      messageApi.warning(t('common.noData'));
+      return;
+    }
+    if (capped.truncated) {
+      messageApi.warning(t('app.kuaizhizao.documentBatchPrint.truncated', { max: 100 }));
+    }
+    const ids = capped.rows.map((row) => Number(row.id)).filter((id) => id > 0);
+    openPrint({
+      documentType: 'outsource_work_order',
+      documentId: ids[0],
+      documentIds: ids,
+    });
+  };
 
 
   // 产品/供应商列表：仅供新建/编辑弹窗与高级搜索供应商下拉；按需加载，无 master-data 权限时不阻断列表
@@ -2181,30 +2246,34 @@ export const OutsourceWorkOrdersTable: React.FC = () => {
         },
       },
       ...buildDocumentAuditColumns<OutsourceWorkOrder>(t),
-      {
-        title: t('app.kuaizhizao.outsourceWorkOrder.colLifecycle'),
-        // 搜索仍绑 status；key 声明列身份，UniTable 据此给出与审核状态列一致的宽度与对齐
-        key: 'lifecycle',
-        dataIndex: 'status',
-        fixed: 'right',
-        hideInSearch: false,
-        valueType: 'select',
-        valueEnum: outsourceWorkOrderLifecycleValueEnum,
-        render: (_, record) => {
-          const lifecycle = getOutsourceWorkOrderLifecycle(record as Record<string, unknown>);
-          return (
-            <UniLifecycle
-              percent={lifecycle.percent}
-              stageName={lifecycle.stageName}
-              status={lifecycle.status}
-              subStages={lifecycle.subStages}
-              showLabel
-              size="small"
-              showCircleTooltip={false}
-            />
-          );
+      withColumnHeaderFilters(
+        {
+          title: t('app.kuaizhizao.outsourceWorkOrder.colLifecycle'),
+          // 搜索仍绑 status；key 声明列身份，UniTable 据此给出与审核状态列一致的宽度与对齐
+          key: 'lifecycle',
+          dataIndex: 'status',
+          fixed: 'right',
+          hideInSearch: false,
+          valueType: 'select',
+          valueEnum: outsourceWorkOrderLifecycleValueEnum,
+          render: (_, record) => {
+            const lifecycle = getOutsourceWorkOrderLifecycle(record as Record<string, unknown>);
+            return (
+              <UniLifecycle
+                percent={lifecycle.percent}
+                stageName={lifecycle.stageName}
+                status={lifecycle.status}
+                subStages={lifecycle.subStages}
+                showLabel
+                size="small"
+                showCircleTooltip={false}
+              />
+            );
+          },
         },
-      },
+        outsourceWorkOrderLifecycleValueEnum,
+        { filterMultiple: true },
+      ),
       ...owoCustomFieldColumns,
       {
         title: t('common.actions'),
@@ -2220,16 +2289,25 @@ export const OutsourceWorkOrdersTable: React.FC = () => {
   const handleWorkOrderListRequest = async (
     params: any,
     sort: Record<string, 'ascend' | 'descend' | null>,
-    _filter: Record<string, React.ReactText[] | null>,
+    filter: Record<string, React.ReactText[] | null>,
     searchFormValues?: Record<string, unknown>,
     meta?: UniTableRequestMeta,
   ) => {
     try {
-      const apiParams = resolveOutsourceWorkOrderListApiParams(params, sort, searchFormValues) as Parameters<
+      const headerStatuses = pickProTableFilterValues(filter, 'status');
+      const mergedSearch = {
+        ...(searchFormValues ?? {}),
+        ...(headerStatuses.length === 1 ? { status: headerStatuses[0] } : {}),
+      };
+      lastListSearchRef.current = mergedSearch as Record<string, unknown>;
+      const apiParams = resolveOutsourceWorkOrderListApiParams(params, sort, mergedSearch) as Parameters<
         typeof outsourceWorkOrderApi.list
       >[0];
 
-      const response = await outsourceWorkOrderApi.list(apiParams);
+      const response = await outsourceWorkOrderApi.list({
+        ...apiParams,
+        ...encodeSingleOrInQuery('status', headerStatuses),
+      });
       const list = response.data ?? [];
       const enriched = meta?.purpose === 'prefetch'
         ? list
@@ -2610,10 +2688,10 @@ export const OutsourceWorkOrdersTable: React.FC = () => {
           deleteConfirmTitle={(count) => t('app.kuaizhizao.outsourceWorkOrder.confirmBatchDelete', { count })}
 
           showPrintButton={outsourceWorkOrderPerms.canPrint}
+          printAllowBatchSelection
           printButtonText={t('components.uniAction.print')}
-          printButtonDisabled={selectedOwoForToolbar?.capabilities?.print?.allowed === false}
-          onPrint={() => {
-            if (selectedOwoForToolbar) handlePrint(selectedOwoForToolbar);
+          onPrint={(keys) => {
+            void handleToolbarPrint(keys);
           }}
         />
       </ListPageTemplate>

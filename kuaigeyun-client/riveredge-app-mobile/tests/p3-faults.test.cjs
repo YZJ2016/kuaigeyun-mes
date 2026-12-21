@@ -112,3 +112,34 @@ test('equipment fault field errors clear as the user retypes into them',()=>{
   assert.equal(page.run('faultDescriptionText.value'),'异响');
   assert.equal(page.run('descriptionError.value'),'');
 });
+test('equipment fault arrive posts the bound equipment and reopens the same fault',async()=>{
+  const calls=[];
+  const page=script({
+    request:o=>{
+      calls.push(o);
+      if(String(o.url).indexOf('/arrive')>=0){return Promise.resolve({uuid:'r1',arrival_at:'2026-12-18 10:00:00'});}
+      if(String(o.url).indexOf('/repairs')>=0){
+        const arrived=calls.some(c=>String(c.url).indexOf('/arrive')>=0);
+        return Promise.resolve({items:arrived?[{uuid:'r1',status:'进行中',arrival_at:'2026-12-18 10:00:00'}]:[]});
+      }
+      return Promise.resolve({uuid:'f1',equipment_uuid:'eq-1',status:'待处理',fault_no:'F1',equipment_name:'机床',equipment_code:'EQ1',fault_type:'机械故障',fault_level:'一般',fault_description:'异响'});
+    },
+    readRows:raw=>raw.items==null?[]:raw.items,
+    fieldText:(o,k)=>o==null?'':o[k]==null?'':''+o[k],
+    asJsonObject:o=>o==null||typeof o!='object'?null:o,
+    fieldInt:(o,k)=>o==null?0:Math.floor(o[k]||0),
+    joinParts:a=>a.filter(s=>s.length>0).join(' '),
+    readError:e=>e.message,
+  });
+  await page.run("openFault('f1')");
+  assert.equal(page.run('canArrive.value'),true);
+  assert.equal(page.run('completeUuid.value'),'');
+  await page.run('submitArrive()');
+  const arrive=calls.find(c=>String(c.url).indexOf('/arrive')>=0);
+  assert.ok(arrive);
+  assert.match(arrive.url,/equipment-faults\/f1\/arrive$/);
+  assert.equal(arrive.method,'POST');
+  assert.equal(arrive.data.equipment_uuid,'eq-1');
+  assert.equal(page.run('canArrive.value'),false);
+  assert.equal(page.run('completeUuid.value'),'r1');
+});

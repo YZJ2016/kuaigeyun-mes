@@ -122,13 +122,15 @@ export function resolvePackingBindingListApiParams(
     const productName = pickSearchString(searchFormValues, 'product_name');
     const productSerialNo = pickSearchString(searchFormValues, 'product_serial_no');
     const packingMaterialName = pickSearchString(searchFormValues, 'packing_material_name');
+    const sealStatusIn = pickSearchString(searchFormValues, 'seal_status_in');
     const sealStatus = pickSearchString(searchFormValues, 'seal_status');
     if (boxNo) apiParams.box_no = boxNo;
     if (productCode) apiParams.product_code = productCode;
     if (productName) apiParams.product_name = productName;
     if (productSerialNo) apiParams.product_serial_no = productSerialNo;
     if (packingMaterialName) apiParams.packing_material_name = packingMaterialName;
-    if (sealStatus) apiParams.seal_status = sealStatus;
+    if (sealStatusIn) apiParams.seal_status_in = sealStatusIn;
+    else if (sealStatus) apiParams.seal_status = sealStatus;
   }
 
   const bound = parseSalesReportDateRange(searchFormValues ?? {}, ['bound_at_range']);

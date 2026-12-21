@@ -127,7 +127,7 @@ class SpotCheckReminderService:
         header: EquipmentSpotCheck,
         scheme: Optional[EquipmentInspectionScheme],
     ) -> None:
-        if header.status != "待审核":
+        if header.status not in ("待审核", "已审核"):
             return
         period_key, _ = _period_key_and_start(
             scheme.cycle_type if scheme else None, header.check_date
@@ -146,6 +146,9 @@ class SpotCheckReminderService:
                 period_key=period_key,
                 reason="本周期已提交点检",
             )
+
+        if header.status != "待审核":
+            return
 
         hours = int(getattr(scheme, "review_overdue_hours", None) or 4)
         planned = resolve_business_datetime() + timedelta(hours=hours)
