@@ -16,6 +16,8 @@ import helpPagesRichZhReportCommon from './help-pages/rich/zh-CN/report-common';
 import helpPagesRichZhModuleCenters from './help-pages/rich/zh-CN/module-centers';
 
 export default {
+  "pages.dashboard.updateLog.entries.outbound-entry-draft-handoff.title": "销售订单出库录入页改为生成草稿再保存",
+  "pages.dashboard.updateLog.entries.outbound-entry-draft-handoff.description": "出库 Hub 从销售订单取单的录入页不再直接建单，提交后打开销售出库新建页并带入行数量、仓库、库位、批次、序列号与表头出库人、日期、备注、附件，确认无误后保存生成出库单；通知规则配置停用供应商环保资料选项；委外结算清理提交、审核、驳回、撤销权限码。",
   "pages.dashboard.updateLog.entries.payment-merge-applications.title": "付款申请可多张合并付款并带出来源物料",
   "pages.dashboard.updateLog.entries.payment-merge-applications.description": "付款单从付款申请取单支持同一供应商多张申请合并付款，确认后逐张回写已付；对账单、采购收票、采购入库立账的应付生成付款申请时带出品名、数量、税率与申请部门；付款申请列表与打印明细列显示物品名称；采购订单打印增加付款方式与立账策略，组合付款显示电汇和承兑比例；资金调拨审批抬头显示调出/调入账户，审核通过后未确认显示为待确认。",
   "pages.dashboard.updateLog.entries.outsource-invoice-pages.title": "新增委外汇总发票与委外明细发票",
