@@ -1,0 +1,68 @@
+import { isDateText as validDateText, todayDate as currentDateText } from '../../shared/ui/date.uts'
+import { request } from '../../shared/api/index.uts'
+import { asJsonObject, fieldNumber, fieldText, readRows } from '../../shared/api/fields.uts'
+
+/** 其他费用支出与「其他支出类别」字典，路径与 PC 端 kuaicaiwu 完全一致。 */
+export const OTHER_EXPENSES = '/api/v1/apps/kuaicaiwu/other-expenses'
+export const EXPENSE_CATEGORIES = '/api/v1/apps/kuaicaiwu/finance-misc-categories/expense'
+export const EXPENSE_AUDIT_ENTITY = 'other_expense'
+
+export function withQuery(url: string, query: string): string {
+	if (query == '') {
+		return url
+	}
+	return url + '?' + query
+}
+
+/** 列表响应收口：兼容裸数组与 {items}/{data} 包装，失败或不可读时返回空列表。 */
+export async function apiGetRows(url: string): Promise<UTSJSONObject[]> {
+	const raw = await request({
+		url: url,
+		method: 'GET'
+	})
+	return readRows(raw)
+}
+
+export async function apiPost(url: string, data: UTSJSONObject): Promise<UTSJSONObject | null> {
+	const raw = await request({
+		url: url,
+		method: 'POST',
+		data: data
+	})
+	return asJsonObject(raw)
+}
+
+export function putText(body: UTSJSONObject, key: string, value: string): void {
+	const trimmed = value.trim()
+	if (trimmed != '') {
+		body.set(key, trimmed)
+	}
+}
+
+export function isDateText(value: string): boolean { return validDateText(value) }
+export function todayDate(): string { return currentDateText() }
+
+export function joinParts(parts: string[]): string {
+	const kept: string[] = []
+	for (let i = 0; i < parts.length; i++) {
+		const piece = parts[i].trim()
+		if (piece != '') {
+			kept.push(piece)
+		}
+	}
+	return kept.join('  ')
+}
+
+export class ExpenseCategoryOption {
+	id: number = 0
+	code: string = ''
+	name: string = ''
+}
+
+export function mapCategory(item: UTSJSONObject): ExpenseCategoryOption {
+	const row = new ExpenseCategoryOption()
+	row.id = fieldNumber(item, 'id')
+	row.code = fieldText(item, 'code')
+	row.name = fieldText(item, 'name')
+	return row
+}

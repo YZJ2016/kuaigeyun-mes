@@ -1,0 +1,176 @@
+<template>
+	<view class="page-shell">
+		<home-link />
+	<scroll-view class="page" direction="vertical">
+		<load-feedback :active="loading" :mode="loadSettled ? 'refresh' : 'initial'" />
+		<text v-if="errorTextValue.length > 0" class="error">{{ errorTextValue }}</text>
+		<view v-if="doc != null" class="card">
+			<text class="title">{{ docTitle }}</text>
+			<text class="sub">{{ docSub }}</text>
+			<text v-if="docMeta != ''" class="sub">{{ docMeta }}</text>
+			<text v-if="notesText != ''" class="sub">备注 {{ notesText }}</text>
+		</view>
+		<text v-if="items.length > 0" class="section">费用明细</text>
+		<view v-for="(item, index) in items" :key="index" class="card">
+			<text class="title">{{ itemTitle(item) }}</text>
+			<text class="sub">{{ itemSub(item) }}</text>
+		</view>
+		<empty-state v-if="!loading && doc == null && errorTextValue.length == 0" title="未打开费用支出" />
+	</scroll-view>
+	<view v-if="submitVisible" class="bottom-bar">
+		<view class="bottom-slot">
+			<action-button label="提交审核" tone="primary" :busy="submitting" busy-label="提交中" :disabled="loading || submitting" @press="submitReview" />
+		</view>
+	</view>
+	</view>
+</template>
+
+<script setup lang="uts">
+	import LoadFeedback from '../../../shared/ui/load-feedback.uvue'
+	import ActionButton from '../../../shared/ui/action-button.uvue'
+	import HomeLink from '../../../shared/ui/home-link.uvue'
+	import EmptyState from '../../../shared/ui/empty-state.uvue'
+	import { request } from '../../../shared/api/index.uts'
+	import { asJsonObject, errorText, fieldText } from '../../../shared/api/fields.uts'
+	import { OTHER_EXPENSES, joinParts } from '../http.uts'
+	import { advanceExpenseSubmit, expenseNeedsSubmit } from '../audit.uts'
+
+	const doc = ref<any | null>(null)
+	const items = ref<any[]>([])
+	const docId = ref(0)
+	const loading = ref(false)
+	const loadSettled = ref(false)
+	const submitting = ref(false)
+	const errorTextValue = ref('')
+	let ticket = 0
+
+	const docTitle = computed((): string => {
+		return fieldText(doc.value, 'expense_code')
+	})
+
+	const docSub = computed((): string => {
+		return joinParts([
+			fieldText(doc.value, 'counterparty_name'),
+			fieldText(doc.value, 'business_date'),
+			fieldText(doc.value, 'payment_method')
+		])
+	})
+
+	const docMeta = computed((): string => {
+		const total = fieldText(doc.value, 'total_amount')
+		return joinParts([
+			fieldText(doc.value, 'review_status'),
+			fieldText(doc.value, 'status'),
+			total.length > 0 ? '合计 ' + total + ' 元' : ''
+		])
+	})
+
+	const notesText = computed((): string => fieldText(doc.value, 'notes'))
+
+	const submitVisible = computed((): boolean => {
+		if (submitting.value) {
+			return true
+		}
+		return expenseNeedsSubmit(doc.value)
+	})
+
+	function itemTitle(item : any) : string {
+		const name = fieldText(item, 'category_name')
+		const code = fieldText(item, 'category_code')
+		return name.length > 0 ? name : code
+	}
+
+	function itemSub(item : any) : string {
+		return joinParts([
+			'金额 ' + fieldText(item, 'amount') + ' 元',
+			fieldText(item, 'description'),
+			fieldText(item, 'payee_name')
+		])
+	}
+
+	function readQueryId(options : OnLoadOptions) : number {
+		const raw = options['id']
+		if (raw == null) {
+			return 0
+		}
+		const parsed = Math.floor(parseFloat('' + raw))
+		return isNaN(parsed) ? 0 : parsed
+	}
+
+	async function load() {
+		if (docId.value <= 0) {
+			errorTextValue.value = '缺少费用支出编号'
+			return
+		}
+		const mine = ticket + 1
+		ticket = mine
+		loading.value = true
+		errorTextValue.value = ''
+		try {
+			const raw = await request({
+				method: 'GET',
+				path: OTHER_EXPENSES + '/' + docId.value,
+				query: null,
+				body: null,
+			})
+			if (ticket != mine) {
+				return
+			}
+			const body = asJsonObject(raw)
+			doc.value = body
+			const list = body == null ? null : (body as UTSJSONObject).getArray('lines')
+			const next : any[] = []
+			if (list != null) {
+				const rows = list as Array<any>
+				for (let i = 0; i < rows.length; i++) {
+					next.push(rows[i])
+				}
+			}
+			items.value = next
+		} catch (err) {
+			if (ticket != mine) {
+				return
+			}
+			errorTextValue.value = errorText(err)
+			doc.value = null
+		}
+		if (ticket != mine) {
+			return
+		}
+		loading.value = false
+		loadSettled.value = true
+	}
+
+	async function submitReview() {
+		if (loading.value || submitting.value || doc.value == null) {
+			return
+		}
+		submitting.value = true
+		errorTextValue.value = ''
+		try {
+			await advanceExpenseSubmit(doc.value)
+			uni.showToast({ title: '已提交审核', icon: 'none' })
+			await load()
+		} catch (err) {
+			errorTextValue.value = errorText(err)
+		} finally {
+			submitting.value = false
+		}
+	}
+
+	onLoad((options : OnLoadOptions) => {
+		docId.value = readQueryId(options)
+	})
+
+	onShow(() => {
+		load()
+	})
+</script>
+
+<style>
+	.section { margin-top: 16px; }
+	.card { margin-bottom: 8px; }
+	.bottom-bar { position: fixed; bottom: 0px; left: 0px; right: 0px; flex-direction: row; padding-top: 8px; padding-right: 16px; padding-bottom: 16px; padding-left: 16px; background-color: #F8FAFC; }
+	.bottom-slot { flex: 1; margin-right: 4px; margin-left: 4px; }
+	.page { padding-bottom: 96px; }
+</style>

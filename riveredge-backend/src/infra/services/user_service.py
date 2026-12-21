@@ -425,7 +425,59 @@ class UserService:
                 "name": user.position.name,
             }
         roles = await DataScopeService.serialize_active_roles(user.id, effective_tenant_id)
-        
+
+        membership_departments: List[dict] = []
+        if effective_tenant_id is not None:
+            from core.models.department import Department
+            from core.models.user_department_assignment import (
+                UserDepartmentAssignment,
+            )
+
+            assigns = await UserDepartmentAssignment.filter(
+                tenant_id=effective_tenant_id,
+                user_id=user.id,
+            ).all()
+            ordered_assigns = [r for r in assigns if r.is_primary] + [
+                r for r in assigns if not r.is_primary
+            ]
+            dept_ids: List[int] = []
+            for r in ordered_assigns:
+                if r.department_id and int(r.department_id) not in dept_ids:
+                    dept_ids.append(int(r.department_id))
+            if not dept_ids and user.department_id:
+                dept_ids = [int(user.department_id)]
+            if dept_ids:
+                dept_rows = await Department.filter(
+                    tenant_id=effective_tenant_id,
+                    id__in=dept_ids,
+                    deleted_at__isnull=True,
+                ).all()
+                dept_by_id = {int(d.id): d for d in dept_rows}
+                if ordered_assigns:
+                    for r in ordered_assigns:
+                        d = dept_by_id.get(int(r.department_id))
+                        if not d:
+                            continue
+                        membership_departments.append(
+                            {
+                                "id": int(d.id),
+                                "uuid": str(d.uuid),
+                                "name": d.name,
+                                "is_primary": bool(r.is_primary),
+                            }
+                        )
+                else:
+                    d = dept_by_id.get(dept_ids[0])
+                    if d:
+                        membership_departments.append(
+                            {
+                                "id": int(d.id),
+                                "uuid": str(d.uuid),
+                                "name": d.name,
+                                "is_primary": True,
+                            }
+                        )
+
         return {
             "id": user.id,
             "uuid": str(user.uuid),
@@ -443,6 +495,7 @@ class UserService:
             "permissions": permissions,
             "permission_version": permission_version,
             "department": department,
+            "membership_departments": membership_departments,
             "position": position,
             "roles": roles,
         }

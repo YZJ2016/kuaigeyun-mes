@@ -6868,6 +6868,23 @@
           }
         ]
       },
+      "finance": {
+        "sections": [
+          {
+            "key": "finance_docs",
+            "title": "财务",
+            "entries": [
+              {
+                "key": "other-expenses",
+                "label": "其他费用支出",
+                "icon": "file",
+                "route": "/finance/other-expenses",
+                "permission": "kuaicaiwu:other-expense:read"
+              }
+            ]
+          }
+        ]
+      },
       "common": {
         "sections": [
           {

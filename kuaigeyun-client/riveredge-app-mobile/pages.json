@@ -327,6 +327,24 @@
 			"style": {
 				"navigationBarTitleText": "采购申请详情"
 			}
+		},
+		{
+			"path": "features/finance/other-expenses/index",
+			"style": {
+				"navigationBarTitleText": "其他费用支出"
+			}
+		},
+		{
+			"path": "features/finance/expense-create/index",
+			"style": {
+				"navigationBarTitleText": "新建费用支出"
+			}
+		},
+		{
+			"path": "features/finance/other-expense-detail/index",
+			"style": {
+				"navigationBarTitleText": "费用支出详情"
+			}
 		}
 	],
 	"globalStyle": {

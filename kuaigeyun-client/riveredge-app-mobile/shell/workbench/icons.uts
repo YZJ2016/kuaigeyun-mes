@@ -172,6 +172,9 @@ export function scopeIcon(scope : string) : string {
 	if (scope == 'mold') {
 		return 'maintain'
 	}
+	if (scope == 'finance') {
+		return 'file'
+	}
 	return ''
 }
 
@@ -198,6 +201,9 @@ export function scopeTitle(scope : string) : string {
 	}
 	if (scope == 'mold') {
 		return '模具'
+	}
+	if (scope == 'finance') {
+		return '财务'
 	}
 	return scope
 }

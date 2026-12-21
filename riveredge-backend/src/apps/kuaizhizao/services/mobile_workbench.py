@@ -32,6 +32,7 @@ MOBILE_WORKBENCH_HOME_SCOPES: tuple[str, ...] = (
     "equipment",
     "mold",
     "purchase",
+    "finance",
     "common",
 )
 

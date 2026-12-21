@@ -361,6 +361,10 @@ class CurrentUserResponse(BaseModel):
     permissions: List[str] = Field(default_factory=list, description="当前用户权限代码列表")
     permission_version: str | int = Field(default=1, description="权限版本号（复合版本如 '18.12' 或整数）")
     department: Optional[dict] = Field(None, description="部门信息（轻量）")
+    membership_departments: List[dict] = Field(
+        default_factory=list,
+        description="任职部门（主部门在前），元素含 id/uuid/name/is_primary",
+    )
     position: Optional[dict] = Field(None, description="职位信息（轻量）")
     roles: List[dict] = Field(default_factory=list, description="角色信息（轻量）")
 

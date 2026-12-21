@@ -10,6 +10,8 @@
 		<date-field label="要求到货日期" v-model="requiredDate" :disabled="loading || submitting" />
 		<text class="label">备注</text>
 		<input class="field" v-model="notes" :disabled="loading || submitting" placeholder="备注（可选）" />
+		<sheet-picker v-if="departmentOptions.length > 1" title="申请部门" label="申请部门" :options="departmentSheetOptions" :selected-id="departmentId" :selection-text="departmentName" :searchable="false" :disabled="loading || submitting" @choose="chooseDepartment" />
+		<text v-if="departmentOptions.length <= 1 && departmentName != ''" class="label">申请部门：{{ departmentName }}</text>
 		<text class="section">申请明细</text>
 		<sheet-picker title="物料" :options="materialSheetOptions" :selected-id="materialId" :selection-text="chosenMaterial" :loading="materialLoading" :disabled="loading || submitting" :error="hint" @search="onMaterialSearch" @choose="chooseMaterial" />
 		<text class="label">申请数量</text>
@@ -45,10 +47,12 @@
 	import { SheetOption, sheetOption } from '../../../shared/ui/sheet-option.uts'
 	import {
 		MaterialOption,
+		MembershipDepartment,
 		MATERIALS,
 		REQUISITIONS,
 		apiGetRows,
 		apiPost,
+		fetchMyMembershipDepartments,
 		isDateText,
 		joinParts,
 		mapMaterial,
@@ -91,6 +95,17 @@
 	const quantity = ref('')
 	const unitPrice = ref('')
 	const lines = ref<DraftLine[]>([])
+	const departmentOptions = ref<MembershipDepartment[]>([])
+	const departmentSheetOptions = computed((): SheetOption[] => {
+		const rows : SheetOption[] = []
+		for (let i = 0; i < departmentOptions.value.length; i++) {
+			const item = departmentOptions.value[i]
+			rows.push(sheetOption(item.id, item.name, item.isPrimary ? '主部门' : ''))
+		}
+		return rows
+	})
+	const departmentId = ref(0)
+	const departmentName = ref('')
 	const hint = ref('')
 	const loading = ref(false)
 	const loadSettled = ref(false)
@@ -192,6 +207,43 @@
 		unitPrice.value = ''
 	}
 
+	let departmentLoaded = false
+
+	/** 任职部门带出：有主部门取主部门，仅一个任职取该任职，多个任职不默认第一项。 */
+	async function loadDepartments() : Promise<void> {
+		if (departmentLoaded) { return }
+		departmentLoaded = true
+		try {
+			const list = await fetchMyMembershipDepartments()
+			departmentOptions.value = list
+			let auto : MembershipDepartment | null = null
+			for (let i = 0; i < list.length; i++) {
+				if (list[i].isPrimary) {
+					auto = list[i]
+					break
+				}
+			}
+			if (auto == null && list.length == 1) {
+				auto = list[0]
+			}
+			if (auto != null) {
+				const target = auto as MembershipDepartment
+				departmentId.value = target.id
+				departmentName.value = target.name
+			}
+		} catch (_err) {
+			// 任职读取失败不阻断建单，部门留空由用户后续在电脑端补
+		}
+	}
+
+	function chooseDepartment(index : number) : void {
+		if (loading.value || submitting.value) { return }
+		if (index < 0 || index >= departmentOptions.value.length) { return }
+		const row = departmentOptions.value[index]
+		departmentId.value = row.id
+		departmentName.value = row.name
+	}
+
 	function removeLine(index : number) : void {
 		if (loading.value || submitting.value) { return }
 		if (index < 0 || index >= lines.value.length) { return }
@@ -219,6 +271,10 @@
 		putText(body, 'requisition_date', requisitionDateText)
 		putText(body, 'required_date', requiredText)
 		putText(body, 'notes', notes.value)
+		if (departmentId.value > 0) {
+			body.set('department_id', departmentId.value)
+			putText(body, 'department_name', departmentName.value)
+		}
 		const items : UTSJSONObject[] = []
 		for (let i = 0; i < lines.value.length; i++) {
 			const line = lines.value[i]
@@ -288,6 +344,7 @@
 			requisitionDate.value = todayDate()
 		}
 		loadSettled.value = true
+		loadDepartments()
 	})
 </script>
 

@@ -1,0 +1,87 @@
+import { request } from '../../shared/api/index.uts'
+import { fieldBool, fieldNumber, fieldText } from '../../shared/api/fields.uts'
+import { EXPENSE_AUDIT_ENTITY } from './http.uts'
+
+function childObject(row : any | null, key : string) : any | null {
+	if (row == null) {
+		return null
+	}
+	if (row instanceof UTSJSONObject) {
+		const json = (row as UTSJSONObject).getJSON(key)
+		if (json != null) {
+			return json
+		}
+	}
+	const record = row as UTSJSONObject
+	const value = record[key]
+	if (value != null && typeof value == 'object') {
+		return value
+	}
+	return null
+}
+
+/** 单据 capabilities 上的动作是否允许。布尔和字符串 true 都认。 */
+export function capAllowed(row : any | null, key : string) : boolean {
+	const caps = childObject(row, 'capabilities')
+	const cap = caps == null ? null : childObject(caps, key)
+	if (cap == null) {
+		return false
+	}
+	if (fieldBool(cap, 'allowed', false)) {
+		return true
+	}
+	return fieldText(cap, 'allowed') == 'true'
+}
+
+/** audit.allowed_actions 是否包含动作（与 PC 端 submit_review 门控同一来源）。 */
+export function auditAllows(row : any | null, action : string) : boolean {
+	const audit = childObject(row, 'audit')
+	if (audit == null) {
+		return false
+	}
+	const actions = (audit as UTSJSONObject).getArray('allowed_actions')
+	if (actions == null) {
+		return false
+	}
+	const list = actions as Array<any>
+	for (let i = 0; i < list.length; i++) {
+		if (String(list[i]) == action) {
+			return true
+		}
+	}
+	return false
+}
+
+async function postAudit(entity : string, id : number, action : string) : Promise<any | null> {
+	return await request({
+		method: 'POST',
+		path: '/api/v1/core/uni-audit/' + entity + '/' + id.toString() + '/' + action,
+		query: null,
+		body: null,
+	})
+}
+
+/** 费用支出是否还能点提交审核（草稿先提交再送审；已提交只送审）。 */
+export function expenseNeedsSubmit(row : any | null) : boolean {
+	return capAllowed(row, 'submit') || capAllowed(row, 'submit_review')
+		|| auditAllows(row, 'submit') || auditAllows(row, 'submit_review')
+}
+
+/**
+ * 费用支出提交审核：草稿先 submit 再 submit_review；已提交直接 submit_review。
+ * 与 PC 端 commit / submitForReview 走同一 uni-audit 动作。
+ */
+export async function advanceExpenseSubmit(row : any | null) : Promise<any | null> {
+	const id = fieldNumber(row, 'id')
+	if (id <= 0) {
+		throw new Error('费用支出无效')
+	}
+	if (capAllowed(row, 'submit') || auditAllows(row, 'submit')) {
+		await postAudit(EXPENSE_AUDIT_ENTITY, id, 'submit')
+		return await postAudit(EXPENSE_AUDIT_ENTITY, id, 'submit_review')
+	}
+	if (capAllowed(row, 'submit_review') || auditAllows(row, 'submit_review')) {
+		return await postAudit(EXPENSE_AUDIT_ENTITY, id, 'submit_review')
+	}
+	throw new Error('这张费用支出当前不能提交审核')
+}

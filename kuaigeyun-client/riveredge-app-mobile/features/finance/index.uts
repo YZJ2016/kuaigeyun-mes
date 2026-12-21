@@ -1,0 +1,35 @@
+export type FinanceEntry = {
+	key : string
+	label : string
+	route : string
+	page_path : string
+	platforms : string[]
+	in_workbench : boolean
+}
+
+export type FinancePackage = {
+	scope : string
+	entries : FinanceEntry[]
+	badge : null
+}
+
+const platforms : string[] = ['h5', 'mp-weixin', 'app']
+
+function entry(key : string, label : string, route : string, pagePath : string) : FinanceEntry {
+	return {
+		key: key,
+		label: label,
+		route: route,
+		page_path: pagePath,
+		platforms: platforms,
+		in_workbench: true,
+	}
+}
+
+export const featurePackage : FinancePackage = {
+	scope: 'finance',
+	entries: [
+		entry('other-expenses', '其他费用支出', '/finance/other-expenses', 'features/finance/other-expenses/index'),
+	],
+	badge: null,
+}

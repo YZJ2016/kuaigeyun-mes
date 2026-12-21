@@ -1,6 +1,6 @@
 import { isDateText as validDateText, todayDate as currentDateText } from '../../shared/ui/date.uts'
 import { request } from '../../shared/api/index.uts'
-import { asJsonObject, fieldNumber, fieldText, firstText, readRows } from '../../shared/api/fields.uts'
+import { asJsonObject, fieldBool, fieldInt, fieldNumber, fieldText, firstText, readRows } from '../../shared/api/fields.uts'
 
 export const REQUISITIONS = '/api/v1/apps/kuaizhizao/purchase-requisitions'
 export const MATERIALS = '/api/v1/apps/master-data/materials'
@@ -73,6 +73,42 @@ export function materialLabel(item: MaterialOption): string {
 	const head = item.code != '' ? item.code + ' ' + item.name : item.name
 	const spec = joinParts([item.spec, item.model])
 	return spec != '' ? head + '（' + spec + '）' : head
+}
+
+/** 当前登录人的任职部门（主部门在前），数据来自 GET /auth/me 的 membership_departments。 */
+export class MembershipDepartment {
+	id: number = 0
+	uuid: string = ''
+	name: string = ''
+	isPrimary: boolean = false
+}
+
+export async function fetchMyMembershipDepartments(): Promise<MembershipDepartment[]> {
+	const list: MembershipDepartment[] = []
+	const me = await apiGet('/auth/me')
+	if (me == null) {
+		return list
+	}
+	const raw = me['membership_departments']
+	if (raw == null || !Array.isArray(raw)) {
+		return list
+	}
+	const items = raw as Array<any>
+	for (let i = 0; i < items.length; i++) {
+		const item = asJsonObject(items[i])
+		if (item == null) {
+			continue
+		}
+		const row = new MembershipDepartment()
+		row.id = fieldInt(item, 'id')
+		row.uuid = fieldText(item, 'uuid')
+		row.name = fieldText(item, 'name')
+		row.isPrimary = fieldBool(item, 'is_primary', false)
+		if (row.id > 0 && row.name != '') {
+			list.push(row)
+		}
+	}
+	return list
 }
 
 export function mapMaterial(item: UTSJSONObject): MaterialOption {
