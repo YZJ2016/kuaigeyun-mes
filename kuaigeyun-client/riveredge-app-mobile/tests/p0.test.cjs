@@ -17,8 +17,12 @@ function page(file, extra = {}) {
     getTenantName: () => '测试组织', takePendingEntry: () => '',
     fieldText: (row, key) => row?.[key] == null ? '' : String(row[key]),
     fieldNumber: (row, key) => Number(row?.[key] || 0), readRows: rows => rows,
-    errorText: err => err.message, scopeTitle: scope => scope, toast() {}, ...extra,
+    errorText: err => err.message, scopeTitle: scope => scope, toast() {},
+    capAllowed: () => false, ...extra,
   });
+  if (extra.approveReporting == null) {
+    context.approveReporting = id => context.request({ method: 'POST', path: '/api/v1/core/uni-audit/reporting_record/' + id + '/approve', query: null, body: null });
+  }
   // Only strip imports; compile the unchanged page functions and state declarations.
   const output = ts.transpileModule(script.replace(/import[\s\S]*?from ['"][^'"]+['"]/g, ''), { compilerOptions: { target: ts.ScriptTarget.ES2020, module: ts.ModuleKind.CommonJS } }).outputText;
   vm.runInContext(output.replace(/^import .*$/gm, '').replace(/^.*require\(.*\);$/gm, ''), context);
@@ -88,7 +92,7 @@ test('request in flight prevents another modal or POST and removes only approved
   run('approve(0); approve(1)');
   assert.equal(modals.length, 1);
   assert.equal(requests.length, 1);
-  assert.equal(requests[0].path, '/api/v1/apps/kuaizhizao/reporting/7/approve');
+  assert.equal(requests[0].path, '/api/v1/core/uni-audit/reporting_record/7/approve');
   assert.equal(requests[0].body, null);
   finish({}); await submitted;
   assert.equal(run('rows.value.length'), 1);

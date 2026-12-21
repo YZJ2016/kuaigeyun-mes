@@ -1,0 +1,14 @@
+[
+	{
+		"path": "features/purchase/requisitions/index",
+		"style": { "navigationBarTitleText": "采购申请" }
+	},
+	{
+		"path": "features/purchase/requisition-create/index",
+		"style": { "navigationBarTitleText": "新建采购申请" }
+	},
+	{
+		"path": "features/purchase/requisition-detail/index",
+		"style": { "navigationBarTitleText": "采购申请详情" }
+	}
+]

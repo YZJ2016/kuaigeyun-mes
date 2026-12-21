@@ -200,6 +200,15 @@ class EngineeringBomSyncService:
                 if key and key not in by_code:
                     by_code[key] = m
 
+        # bom_updated_at 刷新范围：新建清单的父件、头字段（bom_code/bom_name）实际变化的父件；
+        # 仅更新单行子件字段不刷新（spec 331：仅改一行子件不影响排序）。
+        existing_parent_ids = set(
+            await BOM.filter(tenant_id=tenant_id, deleted_at__isnull=True)
+            .distinct()
+            .values_list("material_id", flat=True)
+        )
+        touched_parent_ids: set[int] = set()
+
         for row in rows:
             parent_code = cell_str(
                 row.get("parent_code")
@@ -275,6 +284,11 @@ class EngineeringBomSyncService:
                     if not sync_record_needs_update(existing, proposed):
                         skipped += 1
                         continue
+                    if (
+                        (bom_code is not None and bom_code != existing.bom_code)
+                        or (bom_name is not None and bom_name != existing.bom_name)
+                    ):
+                        touched_parent_ids.add(parent.id)
                     existing.quantity = qty
                     existing.base_quantity = base_qty
                     existing.waste_rate = waste
@@ -308,10 +322,18 @@ class EngineeringBomSyncService:
                     apply_create_audit(payload, current_user)
                     bom = await BOM.create(tenant_id=tenant_id, **payload)
                     await mark_external_sync_record(bom)
+                    if parent.id not in existing_parent_ids:
+                        touched_parent_ids.add(parent.id)
+                        existing_parent_ids.add(parent.id)
                     created += 1
             except Exception as exc:  # noqa: BLE001
                 failed += 1
                 errors.append(f"BOM {_build_line_key(parent_code, version, component_code)}: {exc}")
+
+        if touched_parent_ids:
+            await Material.filter(
+                tenant_id=tenant_id, id__in=list(touched_parent_ids)
+            ).update(bom_updated_at=sync_at)
 
         return MasterDataSyncFromSourceOut(
             created=created,

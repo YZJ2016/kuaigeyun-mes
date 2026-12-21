@@ -75,6 +75,11 @@ async def test_recursive_approve_skips_already_approved_child_rows():
             "_assert_bom_version_components_have_source_type",
             new=AsyncMock(),
         ),
+        patch.object(
+            MaterialService,
+            "_touch_bom_updated_at",
+            new=AsyncMock(),
+        ),
     ):
         await MaterialService.batch_approve_bom(
             tenant_id=1,

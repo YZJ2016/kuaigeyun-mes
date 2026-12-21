@@ -63,6 +63,26 @@ from core.utils.timezone_utils import now_utc, resolve_business_datetime, today_
 
 _BOM_APPROVE_ALLOWED_FROM = frozenset({"draft", "pending"})
 _BOM_REVOKE_ALLOWED_FROM = frozenset({"approved", "rejected"})
+# BOM 清单头级属性（整单/版本共享）：单行更新命中这些键时刷新物料 bom_updated_at；
+# 仅改一行子件字段（用量/损耗/替代料/配置位/备注等）不刷新排序时间。
+_BOM_HEAD_UPDATE_KEYS = frozenset({
+    "material_id",
+    "version",
+    "bom_code",
+    "bom_name",
+    "base_quantity",
+    "is_default",
+    "effective_date",
+    "expiry_date",
+    "is_obsolete",
+    "obsoleted_at",
+    "obsolete_reason",
+    "material_warehouse_id",
+    "manufacturing_department_id",
+    "attachments",
+    "description",
+    "is_active",
+})
 _ACTIVE_WORK_ORDER_STATUSES = frozenset(
     {"draft", "released", "dispatched", "confirmed", "in_progress", "草稿", "已下达", "已确认", "执行中"}
 )
@@ -4465,6 +4485,23 @@ class MaterialService:
     # ==================== BOM相关方法 ====================
     
     @staticmethod
+    async def _touch_bom_updated_at(
+        tenant_id: int,
+        material_ids: Any,
+    ) -> None:
+        """BOM 清单头级变更时刷新物料 bom_updated_at（物料清单列表排序字段）。
+
+        仅头级编辑（清单自身属性变更）调用；单行子件变更不调用。
+        """
+        ids = {int(m) for m in material_ids if m is not None}
+        if not ids:
+            return
+        await Material.filter(
+            tenant_id=tenant_id,
+            id__in=list(ids),
+        ).update(bom_updated_at=now_utc())
+
+    @staticmethod
     async def create_bom(
         tenant_id: int,
         data: BOMCreate,
@@ -4533,6 +4570,7 @@ class MaterialService:
         payload.pop("approval_comment", None)
         apply_create_audit(payload, current_user)
         bom = await BOM.create(tenant_id=tenant_id, **payload)
+        await MaterialService._touch_bom_updated_at(tenant_id, [data.material_id])
         return BOMResponse.model_validate(bom)
     
     @staticmethod
@@ -4854,6 +4892,7 @@ class MaterialService:
                 bom = await BOM.create(**bom_payload)
                 bom_list.append(bom)
 
+        await MaterialService._touch_bom_updated_at(tenant_id, [data.material_id])
         return [BOMResponse.model_validate(bom) for bom in bom_list]
     
     @staticmethod
@@ -5051,7 +5090,7 @@ class MaterialService:
                    COUNT(*)::int AS item_count,
                    MAX(COALESCE(NULLIF(m.main_code, ''), NULLIF(m.code, ''), '')) AS material_code,
                    MAX(COALESCE(m.name, '')) AS material_name,
-                   MAX(b.updated_at) AS group_updated_at
+                   MAX(m.bom_updated_at) AS group_updated_at
             FROM "{table}" b
             LEFT JOIN "{mat_table}" m
               ON m.id = b.material_id AND m.tenant_id = b.tenant_id AND m.deleted_at IS NULL
@@ -5231,6 +5270,9 @@ class MaterialService:
         # 前端可能传 isDefault (camelCase)，统一转为 is_default
         if "isDefault" in update_data and "is_default" not in update_data:
             update_data["is_default"] = update_data.pop("isDefault")
+        # 头级属性变更才刷新 bom_updated_at；仅改一行子件字段不影响列表排序
+        old_material_id = bom.material_id
+        head_changed = bool(set(update_data.keys()) & _BOM_HEAD_UPDATE_KEYS)
         # 禁止通过 PUT 直改审批字段（须走 approve/batch-approve）
         for forbidden in ("approval_status", "approved_by", "approved_at", "approval_comment"):
             update_data.pop(forbidden, None)
@@ -5309,9 +5351,14 @@ class MaterialService:
             setattr(bom, key, value)
         apply_update_audit(bom, current_user)
         await bom.save()
-        
+
+        if head_changed:
+            await MaterialService._touch_bom_updated_at(
+                tenant_id, [old_material_id, bom.material_id]
+            )
+
         return BOMResponse.model_validate(bom)
-    
+
     @staticmethod
     async def delete_bom(
         tenant_id: int,
@@ -5400,9 +5447,10 @@ class MaterialService:
         bom.approved_by = approved_by
         bom.approved_at = now_utc()
         bom.approval_comment = approval_comment
-        
+
         await bom.save()
-        
+        await MaterialService._touch_bom_updated_at(tenant_id, [bom.material_id])
+
         return BOMResponse.model_validate(bom)
     
     @staticmethod
@@ -5546,6 +5594,9 @@ class MaterialService:
             await BOM.filter(
                id__in=list(target_ids)
             ).update(**update_data)
+            await MaterialService._touch_bom_updated_at(
+                tenant_id, [b.material_id for b in effective_targets]
+            )
 
             result = await BOM.filter(
                uuid__in=bom_uuids,
@@ -5626,6 +5677,9 @@ class MaterialService:
         if comment is not None:
             update_data["approval_comment"] = comment
         await BOM.filter(id__in=ids, deleted_at__isnull=True).update(**update_data)
+        await MaterialService._touch_bom_updated_at(
+            rows[0].tenant_id, [row.material_id for row in rows]
+        )
 
     @staticmethod
     async def write_engineering_bom_decision(
@@ -6023,6 +6077,7 @@ class MaterialService:
                 await new_bom.save()
                 new_boms.append(new_bom)
 
+        await MaterialService._touch_bom_updated_at(tenant_id, [bom.material_id])
         return BOMResponse.model_validate(new_boms[0])
         
     @staticmethod
@@ -6181,6 +6236,7 @@ class MaterialService:
             obsolete_reason=reason or None,
             is_default=False
         )
+        await MaterialService._touch_bom_updated_at(tenant_id, [material_id])
         return count
     
     # ==================== 级联查询相关方法 ====================
@@ -6340,6 +6396,7 @@ class MaterialService:
                     version=target_version,
                     deleted_at__isnull=True,
                 ).update(deleted_at=now_utc())
+            await MaterialService._touch_bom_updated_at(tenant_id, [parent.id])
             logger.info(
                 f"批量导入BOM已清空复制行 material_id={parent.id} version={target_version}"
             )
@@ -6661,6 +6718,7 @@ class MaterialService:
                         created.approved_at = stamped
                         created.is_active = True
 
+        await MaterialService._touch_bom_updated_at(tenant_id, parent_items_map.keys())
         logger.info(f"批量导入BOM成功 (Clean Replace)，共创建 {len(bom_list)} 条BOM记录")
 
         return [BOMResponse.model_validate(bom) for bom in bom_list]
@@ -7958,7 +8016,8 @@ class MaterialService:
                         is_active=bom.is_active,
                     )
                     new_bom_list.append(new_bom)
-        
+
+        await MaterialService._touch_bom_updated_at(tenant_id, [material_id])
         logger.info(
             f"创建BOM新版本成功：物料 {material_id}，"
             f"从版本 {current_version} 创建版本 {new_version}"
@@ -8248,6 +8307,7 @@ class MaterialService:
                 }
                 apply_create_audit(payload, current_user)
                 bom_list.append(await BOM.create(**payload))
+        await MaterialService._touch_bom_updated_at(tenant_id, [material_id])
         return [BOMResponse.model_validate(b) for b in bom_list]
 
     @staticmethod

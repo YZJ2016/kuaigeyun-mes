@@ -25,6 +25,8 @@ const files = [
   'features/warehouse/board.uvue', 'features/warehouse/payload.uts',
   'features/quality/components/inspection-board.uvue',
   ...['incoming','process-scan','finished','oqc'].map(p=>'features/quality/'+p+'/index.uvue'),
+  'features/purchase/index.uts', 'features/purchase/http.uts', 'features/purchase/audit.uts',
+  ...['requisitions','requisition-create','requisition-detail'].map(p=>'features/purchase/'+p+'/index.uvue'),
 ];
 test('P1/P2 source syntax, relative imports and template tags remain valid',()=>{
   for (const file of files) {

@@ -1,0 +1,300 @@
+<template>
+	<view class="page-shell">
+		<home-link />
+	<scroll-view class="page" direction="vertical">
+		<load-feedback :active="loading" :mode="loadSettled ? 'refresh' : 'initial'" />
+		<text class="section">申请信息</text>
+		<text class="label">申请名称</text>
+		<input class="field" v-model="requisitionName" :disabled="loading || submitting" placeholder="申请名称（可选）" />
+		<date-field label="申请日期" v-model="requisitionDate" :disabled="loading || submitting" />
+		<date-field label="要求到货日期" v-model="requiredDate" :disabled="loading || submitting" />
+		<text class="label">备注</text>
+		<input class="field" v-model="notes" :disabled="loading || submitting" placeholder="备注（可选）" />
+		<text class="section">申请明细</text>
+		<sheet-picker title="物料" :options="materialSheetOptions" :selected-id="materialId" :selection-text="chosenMaterial" :loading="materialLoading" :disabled="loading || submitting" :error="hint" @search="onMaterialSearch" @choose="chooseMaterial" />
+		<text class="label">申请数量</text>
+		<input class="field" v-model="quantity" type="digit" :disabled="loading || submitting" placeholder="申请数量" />
+		<text class="label">建议单价</text>
+		<input class="field" v-model="unitPrice" type="digit" :disabled="loading || submitting" placeholder="建议单价（可选）" />
+		<action-button label="加入明细" tone="secondary" :disabled="loading || submitting" @press="addLine" />
+		<view v-for="(line, index) in lines" :key="index" class="card">
+			<text class="title">{{ line.label }}</text>
+			<text class="sub">数量 {{ line.quantityText }} {{ line.unit }}</text>
+			<action-button label="删除" tone="secondary" :compact="true" :disabled="loading || submitting" @press="removeLine(index)" />
+		</view>
+		<text v-if="hint != ''" class="error">{{ hint }}</text>
+	</scroll-view>
+	<view class="bottom-bar">
+		<view class="bottom-slot">
+			<action-button label="保存草稿" tone="secondary" :busy="savingDraft" :disabled="loading || submitting" @press="saveDraft" />
+		</view>
+		<view class="bottom-slot">
+			<action-button label="提交审核" tone="primary" :busy="savingSubmit" busy-label="提交中" :disabled="loading || submitting" @press="saveAndSubmit" />
+		</view>
+	</view>
+	</view>
+</template>
+
+<script setup lang="uts">
+	import LoadFeedback from '../../../shared/ui/load-feedback.uvue'
+	import ActionButton from '../../../shared/ui/action-button.uvue'
+	import DateField from '../../../shared/ui/date-field.uvue'
+	import SheetPicker from '../../../shared/ui/sheet-picker.uvue'
+	import HomeLink from '../../../shared/ui/home-link.uvue'
+	import { errorText, fieldId, fieldText } from '../../../shared/api/fields.uts'
+	import { SheetOption, sheetOption } from '../../../shared/ui/sheet-option.uts'
+	import {
+		MaterialOption,
+		MATERIALS,
+		REQUISITIONS,
+		apiGetRows,
+		apiPost,
+		isDateText,
+		joinParts,
+		mapMaterial,
+		materialLabel,
+		putText,
+		todayDate,
+		withQuery
+	} from '../http.uts'
+	import { advanceRequisitionSubmit } from '../audit.uts'
+	import { navigateToPage } from '../../../shared/ui/navigate.uts'
+
+	type DraftLine = {
+		materialId : number
+		label : string
+		code : string
+		name : string
+		spec : string
+		model : string
+		unit : string
+		quantityText : string
+		priceText : string
+	}
+
+	const requisitionName = ref('')
+	const requisitionDate = ref('')
+	const requiredDate = ref('')
+	const notes = ref('')
+	const materialKeyword = ref('')
+	const materialOptions = ref<MaterialOption[]>([])
+	const materialSheetOptions = computed((): SheetOption[] => {
+		const rows : SheetOption[] = []
+		for (let i = 0; i < materialOptions.value.length; i++) {
+			const item = materialOptions.value[i]
+			rows.push(sheetOption(item.id, materialLabel(item), item.unit))
+		}
+		return rows
+	})
+	const materialId = ref(0)
+	const chosenMaterial = ref('')
+	const quantity = ref('')
+	const unitPrice = ref('')
+	const lines = ref<DraftLine[]>([])
+	const hint = ref('')
+	const loading = ref(false)
+	const loadSettled = ref(false)
+	const materialLoading = ref(false)
+	const savingDraft = ref(false)
+	const savingSubmit = ref(false)
+	const submitting = computed((): boolean => savingDraft.value || savingSubmit.value)
+	let materialTicket = 0
+
+	function onMaterialSearch(keyword : string) : void {
+		materialKeyword.value = keyword
+		searchMaterials()
+	}
+
+	async function searchMaterials() : Promise<void> {
+		const mine = materialTicket + 1
+		materialTicket = mine
+		materialLoading.value = true
+		hint.value = ''
+		try {
+			let query = 'limit=50&isActive=true'
+			const keyword = materialKeyword.value.trim()
+			if (keyword != '') {
+				query = 'keyword=' + encodeURIComponent(keyword) + '&limit=50&isActive=true'
+			}
+			const items = await apiGetRows(withQuery(MATERIALS, query))
+			if (materialTicket != mine) {
+				return
+			}
+			const options : MaterialOption[] = []
+			for (let i = 0; i < items.length; i++) {
+				options.push(mapMaterial(items[i]))
+			}
+			materialOptions.value = options
+		} catch (err) {
+			if (materialTicket != mine) {
+				return
+			}
+			hint.value = errorText(err)
+		}
+		if (materialTicket != mine) {
+			return
+		}
+		materialLoading.value = false
+	}
+
+	function chooseMaterial(index : number) : void {
+		if (loading.value || submitting.value) { return }
+		const options = materialOptions.value
+		if (index < 0 || index >= options.length) {
+			return
+		}
+		const row = options[index]
+		materialId.value = row.id
+		chosenMaterial.value = materialLabel(row)
+	}
+
+	function addLine() : void {
+		if (loading.value || submitting.value) { return }
+		hint.value = ''
+		const options = materialOptions.value
+		let picked : MaterialOption | null = null
+		for (let i = 0; i < options.length; i++) {
+			if (options[i].id == materialId.value) {
+				picked = options[i]
+				break
+			}
+		}
+		if (picked == null || materialId.value <= 0) {
+			hint.value = '请选择物料'
+			return
+		}
+		const qty = quantity.value.trim()
+		const qtyNum = parseFloat(qty)
+		if (qty == '' || isNaN(qtyNum) || qtyNum <= 0) {
+			hint.value = '申请数量要大于 0'
+			return
+		}
+		const price = unitPrice.value.trim()
+		if (price != '' && (isNaN(parseFloat(price)) || parseFloat(price) < 0)) {
+			hint.value = '建议单价不能是负数'
+			return
+		}
+		const material = picked as MaterialOption
+		lines.value.push({
+			materialId: material.id,
+			label: materialLabel(material),
+			code: material.code,
+			name: material.name,
+			spec: material.spec,
+			model: material.model,
+			unit: material.unit != '' ? material.unit : '件',
+			quantityText: qty,
+			priceText: price
+		} as DraftLine)
+		materialId.value = 0
+		chosenMaterial.value = ''
+		quantity.value = ''
+		unitPrice.value = ''
+	}
+
+	function removeLine(index : number) : void {
+		if (loading.value || submitting.value) { return }
+		if (index < 0 || index >= lines.value.length) { return }
+		lines.value.splice(index, 1)
+	}
+
+	function buildBody() : UTSJSONObject | null {
+		if (lines.value.length == 0) {
+			hint.value = '请至少加入一条明细'
+			return null
+		}
+		const requisitionDateText = requisitionDate.value.trim()
+		if (requisitionDateText != '' && !isDateText(requisitionDateText)) {
+			hint.value = '申请日期格式为 YYYY-MM-DD'
+			return null
+		}
+		const requiredText = requiredDate.value.trim()
+		if (requiredText != '' && !isDateText(requiredText)) {
+			hint.value = '要求到货日期格式为 YYYY-MM-DD'
+			return null
+		}
+		const body = new UTSJSONObject()
+		body.set('skipPostCreateLifecycle', true)
+		putText(body, 'requisition_name', requisitionName.value)
+		putText(body, 'requisition_date', requisitionDateText)
+		putText(body, 'required_date', requiredText)
+		putText(body, 'notes', notes.value)
+		const items : UTSJSONObject[] = []
+		for (let i = 0; i < lines.value.length; i++) {
+			const line = lines.value[i]
+			const item = new UTSJSONObject()
+			item.set('material_id', line.materialId)
+			item.set('material_code', line.code)
+			item.set('material_name', line.name)
+			putText(item, 'material_spec', line.spec)
+			putText(item, 'material_model', line.model)
+			item.set('unit', line.unit)
+			item.set('quantity', parseFloat(line.quantityText))
+			if (line.priceText != '') {
+				item.set('suggested_unit_price', parseFloat(line.priceText))
+			}
+			items.push(item)
+		}
+		body.set('items', items)
+		return body
+	}
+
+	async function saveDraft() : Promise<void> {
+		if (loading.value || submitting.value) { return }
+		hint.value = ''
+		const body = buildBody()
+		if (body == null) { return }
+		savingDraft.value = true
+		try {
+			const created = await apiPost(REQUISITIONS, body)
+			const id = fieldId(created)
+			uni.showToast({ title: '已保存草稿', icon: 'none' })
+			if (id > 0) {
+				uni.redirectTo({ url: '/features/purchase/requisition-detail/index?id=' + id })
+			} else {
+				uni.navigateBack()
+			}
+		} catch (err) {
+			hint.value = errorText(err)
+		} finally {
+			savingDraft.value = false
+		}
+	}
+
+	async function saveAndSubmit() : Promise<void> {
+		if (loading.value || submitting.value) { return }
+		hint.value = ''
+		const body = buildBody()
+		if (body == null) { return }
+		savingSubmit.value = true
+		try {
+			const created = await apiPost(REQUISITIONS, body)
+			const id = fieldId(created)
+			if (id <= 0) {
+				throw new Error('创建结果缺少单据编号')
+			}
+			await advanceRequisitionSubmit(created)
+			uni.showToast({ title: '已提交审核', icon: 'none' })
+			uni.redirectTo({ url: '/features/purchase/requisition-detail/index?id=' + id })
+		} catch (err) {
+			hint.value = errorText(err)
+		} finally {
+			savingSubmit.value = false
+		}
+	}
+
+	onShow(() => {
+		if (requisitionDate.value == '') {
+			requisitionDate.value = todayDate()
+		}
+		loadSettled.value = true
+	})
+</script>
+
+<style>
+	.section { margin-top: 16px; }
+	.card { margin-bottom: 8px; }
+	.bottom-bar { position: fixed; bottom: 0px; left: 0px; right: 0px; flex-direction: row; padding-top: 8px; padding-right: 16px; padding-bottom: 16px; padding-left: 16px; background-color: #F8FAFC; }
+	.bottom-slot { flex: 1; margin-right: 4px; margin-left: 4px; }
+	.page { padding-bottom: 96px; }
+</style>

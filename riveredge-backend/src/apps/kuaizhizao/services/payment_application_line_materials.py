@@ -187,7 +187,7 @@ async def lines_from_sales_order_items(
 ) -> List[PaymentApplicationLineCreate]:
     """按销售订单行权分摊预收金额（与采购订单预付款行规则对齐）。"""
     if line_kind == "prepayment":
-        from apps.kuaizhizao.models.sales_order import SalesOrderItem
+        from apps.kuaizhizao.models.sales_order_item import SalesOrderItem
 
         items = (
             await SalesOrderItem.filter(tenant_id=tenant_id, sales_order_id=int(order.id))

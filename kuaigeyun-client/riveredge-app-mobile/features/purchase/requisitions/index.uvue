@@ -1,0 +1,166 @@
+<template>
+	<view class="page-shell">
+		<home-link />
+	<scroll-view class="page" direction="vertical">
+		<load-feedback :active="loading" :mode="loadSettled ? 'refresh' : 'initial'" />
+		<view class="tabs">
+			<choice-button label="待办" :selected="todoOnly" :disabled="loading" @choose="showTodo" />
+			<choice-button label="全部" :selected="!todoOnly" :disabled="loading" @choose="showAll" />
+		</view>
+		<input class="field" v-model="keyword" :disabled="loading" placeholder="搜索编号、名称、申请人" @confirm="load" />
+		<action-button label="查询" tone="secondary" :disabled="loading" @press="load" />
+		<text v-if="errorTextValue.length > 0" class="error">{{ errorTextValue }}</text>
+		<empty-state v-if="!loading && viewRows.length == 0 && errorTextValue.length == 0" :title="todoOnly ? '暂无待办采购申请' : '暂无采购申请'" />
+		<view v-for="(row, index) in viewRows" :key="index" class="card">
+			<button class="card-open" hover-class="pressed" :disabled="loading" @click="openDetail(index)">
+				<text class="title">{{ lineTitle(row) }}</text>
+				<text class="sub">{{ lineSub(row) }}</text>
+				<text v-if="lineMeta(row) != ''" class="sub">{{ lineMeta(row) }}</text>
+			</button>
+		</view>
+	</scroll-view>
+	<view class="bottom-bar">
+		<view class="bottom-slot">
+			<action-button label="新建采购申请" tone="primary" :disabled="loading" @press="openCreate" />
+		</view>
+	</view>
+	</view>
+</template>
+
+<script setup lang="uts">
+	import LoadFeedback from '../../../shared/ui/load-feedback.uvue'
+	import ActionButton from '../../../shared/ui/action-button.uvue'
+	import ChoiceButton from '../../../shared/ui/choice-button.uvue'
+	import HomeLink from '../../../shared/ui/home-link.uvue'
+	import EmptyState from '../../../shared/ui/empty-state.uvue'
+	import { request } from '../../../shared/api/index.uts'
+	import { readRows, fieldText, fieldNumber, errorText } from '../../../shared/api/fields.uts'
+	import { navigateToPage } from '../../../shared/ui/navigate.uts'
+	import { joinParts, REQUISITIONS } from '../http.uts'
+	import { requisitionNeedsSubmit } from '../audit.uts'
+
+	const rows = ref<any[]>([])
+	const keyword = ref('')
+	const todoOnly = ref(true)
+	const loading = ref(false)
+	const loadSettled = ref(false)
+	const errorTextValue = ref('')
+	let ticket = 0
+
+	function lineTitle(row : any) : string {
+		const code = fieldText(row, 'requisition_code')
+		const name = fieldText(row, 'requisition_name')
+		return name.length > 0 ? code + ' ' + name : code
+	}
+
+	function lineSub(row : any) : string {
+		return joinParts([
+			fieldText(row, 'applicant_name'),
+			fieldText(row, 'department_name'),
+			fieldText(row, 'requisition_date')
+		])
+	}
+
+	function lineMeta(row : any) : string {
+		const status = fieldText(row, 'status')
+		const review = fieldText(row, 'review_status')
+		const count = fieldText(row, 'items_count')
+		return joinParts([
+			status,
+			review,
+			count.length > 0 ? '明细 ' + count + ' 项' : ''
+		])
+	}
+
+	function isPendingReview(row : any) : boolean {
+		const status = fieldText(row, 'status')
+		return status == '待审核' || status.toLowerCase() == 'pending_review'
+	}
+
+	const viewRows = computed((): any[] => {
+		if (!todoOnly.value) {
+			return rows.value
+		}
+		const kept : any[] = []
+		for (let i = 0; i < rows.value.length; i++) {
+			const row = rows.value[i]
+			if (requisitionNeedsSubmit(row) || isPendingReview(row)) {
+				kept.push(row)
+			}
+		}
+		return kept
+	})
+
+	function showTodo() {
+		todoOnly.value = true
+	}
+
+	function showAll() {
+		todoOnly.value = false
+	}
+
+	async function load() {
+		const mine = ticket + 1
+		ticket = mine
+		loading.value = true
+		errorTextValue.value = ''
+		const query = new UTSJSONObject()
+		query.set('limit', '100')
+		query.set('order_by', '-created_at')
+		const word = keyword.value.trim()
+		if (word.length > 0) {
+			query.set('keyword', word)
+		}
+		try {
+			const payload = await request({
+				method: 'GET',
+				path: REQUISITIONS,
+				query: query,
+				body: null,
+			})
+			if (ticket != mine) {
+				return
+			}
+			rows.value = readRows(payload)
+		} catch (err) {
+			if (ticket != mine) {
+				return
+			}
+			errorTextValue.value = errorText(err)
+		}
+		if (ticket != mine) {
+			return
+		}
+		loading.value = false
+		loadSettled.value = true
+	}
+
+	function openDetail(index : number) {
+		if (index < 0 || index >= viewRows.value.length) {
+			return
+		}
+		const id = fieldNumber(viewRows.value[index], 'id')
+		if (id <= 0) {
+			uni.showToast({ title: '采购申请无效', icon: 'none' })
+			return
+		}
+		navigateToPage('/features/purchase/requisition-detail/index?id=' + id)
+	}
+
+	function openCreate() {
+		navigateToPage('/features/purchase/requisition-create/index')
+	}
+
+	onShow(() => {
+		load()
+	})
+</script>
+
+<style>
+	.tabs { flex-direction: row; flex-wrap: wrap; }
+	.card { margin-bottom: 8px; }
+	.card-open { width: 100%; margin: 0px; padding-top: 12px; padding-right: 12px; padding-bottom: 12px; padding-left: 12px; text-align: left; flex-direction: column; align-items: flex-start; background-color: #FFFFFF; border-radius: 12px; border-width: 1px; border-style: solid; border-color: #E2E8F0; }
+	.bottom-bar { position: fixed; bottom: 0px; left: 0px; right: 0px; flex-direction: row; padding-top: 8px; padding-right: 16px; padding-bottom: 16px; padding-left: 16px; background-color: #F8FAFC; }
+	.bottom-slot { flex: 1; margin-right: 4px; margin-left: 4px; }
+	.page { padding-bottom: 96px; }
+</style>

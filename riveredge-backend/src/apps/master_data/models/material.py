@@ -283,10 +283,13 @@ class Material(BaseModel):
     is_active = fields.BooleanField(default=True, description="是否启用")
 
     external_sync_at = fields.DatetimeField(null=True, description="最近从外部接口/数据集同步时间")
-    
+
+    # BOM 头级更新时间：仅清单自身属性变更时刷新（单行子件变更不刷新），用于物料清单列表排序
+    bom_updated_at = fields.DatetimeField(null=True, description="BOM头级更新时间（物料清单列表排序字段）")
+
     # 软删除字段
     deleted_at = fields.DatetimeField(null=True, description="删除时间（软删除）")
-    
+
     def __str__(self):
         """字符串表示"""
         return f"{self.code} - {self.name}"

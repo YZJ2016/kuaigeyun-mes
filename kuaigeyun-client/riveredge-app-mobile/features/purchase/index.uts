@@ -1,0 +1,35 @@
+export type PurchaseEntry = {
+	key : string
+	label : string
+	route : string
+	page_path : string
+	platforms : string[]
+	in_workbench : boolean
+}
+
+export type PurchasePackage = {
+	scope : string
+	entries : PurchaseEntry[]
+	badge : null
+}
+
+const platforms : string[] = ['h5', 'mp-weixin', 'app']
+
+function entry(key : string, label : string, route : string, pagePath : string) : PurchaseEntry {
+	return {
+		key: key,
+		label: label,
+		route: route,
+		page_path: pagePath,
+		platforms: platforms,
+		in_workbench: true,
+	}
+}
+
+export const featurePackage : PurchasePackage = {
+	scope: 'purchase',
+	entries: [
+		entry('purchase-requisitions', '采购申请', '/docs/purchase-requisitions', 'features/purchase/requisitions/index'),
+	],
+	badge: null,
+}

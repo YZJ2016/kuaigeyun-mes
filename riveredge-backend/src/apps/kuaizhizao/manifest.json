@@ -6836,11 +6836,11 @@
           }
         ]
       },
-      "common": {
+      "purchase": {
         "sections": [
           {
-            "key": "other_common",
-            "title": "其他常用",
+            "key": "purchase_docs",
+            "title": "采购",
             "entries": [
               {
                 "key": "purchase-requisitions",
@@ -6849,7 +6849,17 @@
                 "route": "/docs/purchase-requisitions",
                 "permission": "kuaizhizao:purchase-requisition:read",
                 "badge_key": "purchase_requisition"
-              },
+              }
+            ]
+          }
+        ]
+      },
+      "common": {
+        "sections": [
+          {
+            "key": "other_common",
+            "title": "其他常用",
+            "entries": [
               {
                 "key": "purchase-arrival-delays",
                 "label": "采购到货延误",
