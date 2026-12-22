@@ -1074,6 +1074,7 @@ class WarehouseWoOutsourcePullService:
                     continue
                 line = {
                     "id": int(first.id),
+                    "issue_id": int(issue.id),
                     "outsource_work_order_id": int(owo.id),
                     "outsource_work_order_code": owo.code,
                     "supplier_name": owo.supplier_name,
@@ -1164,6 +1165,7 @@ class WarehouseWoOutsourcePullService:
                 continue
             line = {
                 "id": int(receipt.id),
+                "receipt_id": int(receipt.id),
                 "outsource_work_order_id": int(owo.id),
                 "outsource_work_order_code": owo.code,
                 "supplier_name": owo.supplier_name,

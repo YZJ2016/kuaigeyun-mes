@@ -30,6 +30,7 @@ import {
   type UniBatchMenuItem,
 } from '../../../../../components/uni-batch';
 import {
+  MODAL_CONFIG,
   DetailDrawerSection,
   MultiTabListPageTemplate,
 } from '../../../../../components/layout-templates';
@@ -1303,7 +1304,7 @@ const PartnerStatementsPage: React.FC = () => {
               : t(`${PS}.createSupplier`)
         }
         open={createOpen}
-        width={960}
+        width={MODAL_CONFIG.L}
         onCancel={() => {
           if (submitting) return;
           setCreateOpen(false);

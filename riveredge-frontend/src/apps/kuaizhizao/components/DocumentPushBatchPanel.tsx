@@ -32,6 +32,7 @@ import {
   pushDocumentExternal,
 } from '../services/document-push';
 import { getApiErrorMessage } from '../../../utils/errorHandler';
+import { MODAL_CONFIG } from '../../../components/layout-templates';
 
 export const DOCUMENT_PUSH_PROFILE_LABEL_KEYS: Record<string, string> = {
   kingdee_prd_mo: 'app.kuaizhizao.documentPush.profile.kingdee_prd_mo',
@@ -1668,7 +1669,7 @@ export function DocumentPushBatchPanel<T extends { id: number }>({
       title={t('app.kuaizhizao.documentPush.batch.targetSettingTitle')}
       open
       onCancel={() => closeTargetSetting(false)}
-      width={1100}
+      width={MODAL_CONFIG.XL}
       zIndex={1100}
       destroyOnHidden
       footer={[
@@ -2468,7 +2469,7 @@ export function DocumentPushBatchPanel<T extends { id: number }>({
         title={title}
         open={open}
         onCancel={onClose}
-        width={1100}
+        width={MODAL_CONFIG.XL}
         destroyOnHidden
         footer={footer}
       >

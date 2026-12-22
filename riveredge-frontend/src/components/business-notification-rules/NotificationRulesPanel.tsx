@@ -65,6 +65,7 @@ import {
   pickSearchString,
   pickSearchTriStateBoolean,
 } from '../../utils/tableQueryKey';
+import { MODAL_CONFIG } from '../layout-templates';
 
 type NotificationRuleTableRow = {
   id: string;
@@ -1170,7 +1171,7 @@ export const NotificationRulesPanel: React.FC<NotificationRulesPanelProps> = ({ 
         onFinish={handleCreateNotificationRule}
         isEdit={notificationModalMode === 'edit'}
         formRef={notificationFormRef}
-        width={860}
+        width={MODAL_CONFIG.L}
         layout="vertical"
         initialValues={notificationModalInitialValues}
       >

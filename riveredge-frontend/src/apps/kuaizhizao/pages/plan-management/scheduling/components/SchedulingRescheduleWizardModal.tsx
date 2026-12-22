@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { Alert, Button, Modal, Radio, Space, Spin, Steps, Typography } from 'antd';
 import { useTranslation } from 'react-i18next';
 import { visualSchedulingApi } from '../../../../services/production';
+import { MODAL_CONFIG } from '../../../../../../components/layout-templates';
 
 export type SchedulingStrategyCode = 'due_date' | 'changeover_min' | 'load_balance';
 
@@ -159,7 +160,7 @@ const SchedulingRescheduleWizardModal: React.FC<SchedulingRescheduleWizardModalP
       open={open}
       onCancel={onCancel}
       destroyOnHidden
-      width={720}
+      width={MODAL_CONFIG.M}
       footer={
         <Space>
           <Button onClick={onCancel}>{t('common.cancel')}</Button>

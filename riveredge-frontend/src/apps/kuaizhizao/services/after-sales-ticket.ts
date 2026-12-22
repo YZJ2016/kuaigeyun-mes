@@ -150,6 +150,7 @@ export const afterSalesTicketApi = {
     apiRequest(`/apps/kuaizhizao/after-sales-tickets/${id}`, { method: 'GET' }),
 
   create: async (data: {
+    ticket_code?: string;
     customer_id: number;
     request_type: string;
     content: string;
@@ -163,6 +164,7 @@ export const afterSalesTicketApi = {
   update: async (
     id: number,
     data: Partial<{
+      ticket_code: string;
       request_type: string;
       content: string;
       status: string;

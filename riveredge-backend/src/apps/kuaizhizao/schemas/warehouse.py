@@ -1231,6 +1231,7 @@ class PurchaseReceiptItemBase(DocumentLineDualQuantitySchemaMixin, BaseSchema):
     line_no: Optional[int] = Field(None, ge=1, description="行号（不传按明细顺序）")
     purchase_order_item_id: Optional[int] = Field(None, description="采购订单明细ID（空白建单可空；勿传0）")
     receipt_notice_item_id: Optional[int] = Field(None, description="收货通知明细ID")
+    incoming_inspection_id: Optional[int] = Field(None, description="来源来料检验单ID")
     material_id: int = Field(..., description="物料ID")
     material_code: str = Field(..., max_length=50, description="物料编码")
     material_name: str = Field(..., max_length=200, description="物料名称")

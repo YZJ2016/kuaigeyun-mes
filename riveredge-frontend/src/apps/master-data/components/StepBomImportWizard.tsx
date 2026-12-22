@@ -33,6 +33,7 @@ import {
   type StepAssemblyParseResult,
   type StepBomEdge,
 } from '../../../utils/stepAssemblyParser';
+import { MODAL_CONFIG } from '../../../components/layout-templates';
 
 export interface StepBomImportWizardProps {
   open: boolean;
@@ -381,7 +382,7 @@ export const StepBomImportWizard: React.FC<StepBomImportWizardProps> = ({
       title={t('app.master-data.drawings.importStepBom')}
       open={open}
       onCancel={onClose}
-      width={920}
+      width={MODAL_CONFIG.L}
       footer={footer}
       destroyOnHidden
     >

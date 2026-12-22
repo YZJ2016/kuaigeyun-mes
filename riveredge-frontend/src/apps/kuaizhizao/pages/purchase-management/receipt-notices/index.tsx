@@ -175,10 +175,13 @@ import {
   listPurchaseOrders,
   getPurchaseOrder,
   listPurchaseOrderReceiptNoticePullLines,
-  pullReceiptNoticesFromPurchaseOrderItems,
   type PurchaseOrder,
   type PurchaseOrderReceiptPullLine,
 } from '../../../services/purchase';
+import {
+  RECEIPT_NOTICE_CREATE_PREFILL_KEY,
+  takeCreateFormPrefill,
+} from '../../../services/document-push';
 import { getApiErrorMessage } from '../../../../../utils/errorHandler';
 import { testGenerateCode, generateCode, getCodeRulePageConfig } from '../../../../../services/codeRule';
 import { isAutoGenerateEnabled, getPageRuleCode } from '../../../../../utils/codeRulePage';
@@ -1625,11 +1628,10 @@ const ReceiptNoticesPage: React.FC = () => {
   const initReceiptNoticeCreateForm = useCallback(async () => {
     setEditingId(null);
     createFormRef.current?.resetFields();
-    const pending = pendingCreateFormValuesRef.current;
+    const pending =
+      pendingCreateFormValuesRef.current ?? takeCreateFormPrefill(RECEIPT_NOTICE_CREATE_PREFILL_KEY);
     if (pending) {
       pendingCreateFormValuesRef.current = null;
-      createFormRef.current?.setFieldsValue(pending);
-      return;
     }
     setPreviewCode(null);
     setEffectiveRuleCode(null);
@@ -1656,6 +1658,13 @@ const ReceiptNoticesPage: React.FC = () => {
         setPreviewCode(null);
       }
     }
+    if (pending) {
+      createFormRef.current?.setFieldsValue({
+        notice_code: noticeCode,
+        ...pending,
+      });
+      return;
+    }
     createFormRef.current?.setFieldsValue({
       notice_code: noticeCode,
       items: [defaultReceiptItem],
@@ -1664,6 +1673,8 @@ const ReceiptNoticesPage: React.FC = () => {
 
   const handleCreate = () => {
     pendingCreateFormValuesRef.current = null;
+    // 手工新建不消费下推 / 取单预填，避免误带入旧来源数据
+    takeCreateFormPrefill(RECEIPT_NOTICE_CREATE_PREFILL_KEY);
     navigate(RECEIPT_NOTICE_CREATE_PATH);
   };
 
@@ -1729,27 +1740,75 @@ const ReceiptNoticesPage: React.FC = () => {
     },
     isRowDisabled: (record) => !isPullOpenLineSelectable(record),
     onConfirm: async (_keys, rows) => {
-      const selectedIds = rows
-        .filter((row) => isPullOpenLineSelectable(row))
+      const selectable = rows.filter((row) => isPullOpenLineSelectable(row));
+      const selectedIds = selectable
         .map((row) => Number(row.id))
         .filter((id) => id > 0);
       if (!selectedIds.length) {
         messageApi.warning(t('app.kuaizhizao.receiptNotice.pull.selectLinesFirst'));
         return;
       }
+      // 取单只打开新建页并带出原单数据，点保存才落库；跨越多张来源时先开第一张，其余再次取单
+      const firstOrderId = Number(selectable[0]?.order_id ?? 0);
+      if (!(firstOrderId > 0)) {
+        messageApi.warning(t('app.kuaizhizao.receiptNotice.pull.selectLinesFirst'));
+        return;
+      }
+      const firstRows = selectable.filter((row) => Number(row.order_id) === firstOrderId);
+      const firstIds = new Set(firstRows.map((row) => Number(row.id)));
+      const pullQtyByLine = new Map(
+        firstRows.map((row) => [
+          Number(row.id),
+          Number(row.remaining_quantity ?? row.suggested_quantity ?? 0) || 0,
+        ]),
+      );
       try {
-        const res = await pullReceiptNoticesFromPurchaseOrderItems(selectedIds);
-        messageApi.success(
-          res.message ||
-            t('app.kuaizhizao.shipmentNotice.createFromSourceSuccess', {
-              source: pullFromPurchaseOrderAction.sourceLabel,
-              target: pullFromPurchaseOrderAction.targetLabel,
-            }),
-        );
+        const order = await getPurchaseOrder(firstOrderId);
+        const code = order.order_code || (order as { purchase_order_code?: string }).purchase_order_code || '';
+        const items = (order.items ?? [])
+          .filter((it) => it.id != null && firstIds.has(Number(it.id)))
+          .map((it, index) => ({
+            line_no: it.line_no ?? index + 1,
+            material_id: it.material_id,
+            material_code: it.material_code || '',
+            material_name: it.material_name || '',
+            material_spec: it.material_spec,
+            material_model: it.material_model,
+            material_unit: it.unit || it.material_unit || defaultUnit,
+            aux_quantity: it.aux_quantity,
+            aux_unit: it.aux_unit,
+            unit_conversion_rate: it.unit_conversion_rate,
+            notice_quantity: pullQtyByLine.get(Number(it.id)) ?? Number(it.ordered_quantity ?? 0) ?? 0,
+            unit_price: Number(it.unit_price ?? 0) || 0,
+            tax_rate: it.tax_rate,
+            inspection_required: (it as { inspection_required?: boolean }).inspection_required,
+            quality_requirements: it.quality_requirements,
+            required_date: (it as { required_date?: string | null }).required_date ?? undefined,
+            partner_material_code: (it as { partner_material_code?: string | null }).partner_material_code ?? undefined,
+            partner_material_name: (it as { partner_material_name?: string | null }).partner_material_name ?? undefined,
+            purchase_order_item_id: it.id,
+            notes: it.notes,
+          }));
+        pendingCreateFormValuesRef.current = {
+          purchase_order_id: order.id,
+          purchase_order_code: code,
+          supplier_id: order.supplier_id,
+          supplier_name: order.supplier_name,
+          supplier_contact: order.supplier_contact,
+          supplier_phone: order.supplier_phone,
+          department_id: order.department_id ?? undefined,
+          department_name: order.department_name ?? undefined,
+          currency: order.currency,
+          exchange_rate: order.exchange_rate,
+          warehouse_id: order.warehouse_id ?? undefined,
+          warehouse_name: order.warehouse_name ?? undefined,
+          items,
+        };
         pullFromPurchaseOrderQuery.closeModal();
-        setStatsVersion((v) => v + 1);
-        invalidateMenuBadgeCounts();
-    actionRef.current?.reload();
+        navigate(RECEIPT_NOTICE_CREATE_PATH);
+        if (new Set(selectable.map((row) => Number(row.order_id))).size > 1) {
+          messageApi.info(t('components.uniPullQuery.multiSelectedFirstOnly'));
+        }
       } catch (error: unknown) {
         messageApi.error(
           getApiErrorMessage(
@@ -2926,7 +2985,7 @@ const ReceiptNoticesPage: React.FC = () => {
       <Modal
         title={t('app.kuaizhizao.shipmentNotice.notifyWarehouse')}
         open={notifyPreviewOpen}
-        width={1100}
+        width={MODAL_CONFIG.XL}
         onCancel={resetNotifyPreviewModal}
         okText={t('app.kuaizhizao.shipmentNotice.notifyWarehouse')}
         cancelText={t('common.cancel')}

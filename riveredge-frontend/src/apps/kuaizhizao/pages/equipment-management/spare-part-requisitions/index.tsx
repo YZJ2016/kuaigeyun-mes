@@ -14,6 +14,7 @@ import { App, Button, Col, Input, InputNumber, Modal, Row, Select, Space, Spin, 
 import { ArrowLeftOutlined, PlusOutlined } from '@ant-design/icons';
 import { renderDocumentStatusTag } from '../../../../../utils/documentLifecycleStatusTag';
 import { UniTable } from '../../../../../components/uni-table';
+import CodeField from '../../../../../components/code-field';
 import {
   DOCUMENT_DETAIL_PAGE_TITLE_STYLE,
   DocumentFormPageHeaderActions,
@@ -196,6 +197,7 @@ const SparePartRequisitionsPage: React.FC = () => {
         );
         formRef.current?.resetFields();
         formRef.current?.setFieldsValue({
+          requisition_no: loaded.requisition_no,
           equipment_id: loaded.equipment_id,
           purpose: loaded.purpose,
           remark: loaded.remark,
@@ -560,6 +562,17 @@ const SparePartRequisitionsPage: React.FC = () => {
               scrollToFirstError={{ behavior: 'smooth', block: 'center' }}
             >
               <Row gutter={16}>
+                <Col span={12}>
+                  <CodeField
+                    pageCode="kuaizhizao-spare-part-requisition"
+                    name="requisition_no"
+                    label={t(`${P}.col.requisitionNo`)}
+                    required
+                    autoGenerateOnCreate={!isEditPage}
+                    documentId={isEditPage ? editRouteId : undefined}
+                    formRef={formRef}
+                  />
+                </Col>
                 <Col span={12}>
                   <ProFormSelect
                     name="equipment_id"

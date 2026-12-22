@@ -9,6 +9,7 @@ import { fetchMaterialLineAttachmentSources } from '../services/documentLineMate
 import type { DocumentAttachmentFile, MaterialLineAttachmentSource } from '../utils/documentAttachments';
 import LineAttachmentsUpload from './LineAttachmentsUpload';
 import { DocumentAttachmentsReadonly } from './DocumentAttachmentsReadonly';
+import { MODAL_CONFIG } from '../../../components/layout-templates';
 
 export type MaterialAttachmentsPickerModalProps = {
   open: boolean;
@@ -143,7 +144,7 @@ export const MaterialAttachmentsPickerModal: React.FC<MaterialAttachmentsPickerM
       <Modal
         open={open}
         title={t('app.kuaizhizao.documentLineAttachments.materialPickerTitle')}
-        width={720}
+        width={MODAL_CONFIG.M}
         destroyOnHidden
         onCancel={onClose}
         footer={

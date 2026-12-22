@@ -25,6 +25,7 @@ import {
   QmsSystemDocumentCirculation,
   QmsSystemDocumentCirculationType,
 } from '../../../services/quality-qms';
+import { MODAL_CONFIG } from '../../../../../components/layout-templates';
 
 type Props = {
   open: boolean;
@@ -383,7 +384,7 @@ const SystemDocumentCirculationModal: React.FC<Props> = ({
       open={open}
       onCancel={onClose}
       footer={null}
-      width={960}
+      width={MODAL_CONFIG.L}
       destroyOnHidden
       styles={{ body: { maxHeight: 'min(72vh, 720px)', overflowY: 'auto' } }}
     >

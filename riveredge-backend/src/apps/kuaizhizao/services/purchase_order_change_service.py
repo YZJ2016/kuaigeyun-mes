@@ -672,7 +672,12 @@ class PurchaseOrderChangeService(AppBaseService[PurchaseOrderChangeOrder]):
         return rows, before_qty, after_qty, before_amt, after_amt, line_types
 
     async def create_from_order(
-        self, tenant_id: int, order_id: int, created_by: int, change_reason: str = "订单变更"
+        self,
+        tenant_id: int,
+        order_id: int,
+        created_by: int,
+        change_reason: str = "订单变更",
+        change_code: Optional[str] = None,
     ) -> PurchaseOrderChangeWithItemsResponse:
         order = await self._validate_source_order(tenant_id, order_id)
         source_items = await PurchaseOrderItem.filter(tenant_id=tenant_id, order_id=order.id).all()
@@ -684,7 +689,16 @@ class PurchaseOrderChangeService(AppBaseService[PurchaseOrderChangeOrder]):
             has_pending_change=has_pending_change,
         )
         version = await self._next_version(tenant_id, order_id)
-        code = await self._generate_code(tenant_id)
+        requested_code = (change_code or "").strip()
+        if requested_code:
+            duplicate = await PurchaseOrderChangeOrder.filter(
+                tenant_id=tenant_id,
+                change_code=requested_code,
+                deleted_at__isnull=True,
+            ).first()
+            if duplicate:
+                raise ValidationError(f"采购变更单号已存在: {requested_code}")
+        code = requested_code or await self._generate_code(tenant_id)
         price_type = str(getattr(order, "price_type", None) or "tax_exclusive")
         before_qty = Decimal("0")
         before_amt = Decimal("0")
@@ -860,11 +874,20 @@ class PurchaseOrderChangeService(AppBaseService[PurchaseOrderChangeOrder]):
     ) -> PurchaseOrderChangeWithItemsResponse:
         order = await self._validate_source_order(tenant_id, data.source_order_id)
         rows, b_qty, a_qty, b_amt, a_amt, line_types = await self._build_items_from_payload(tenant_id, order, data.items)
+        requested_code = (data.change_code or "").strip()
+        if requested_code:
+            duplicate = await PurchaseOrderChangeOrder.filter(
+                tenant_id=tenant_id,
+                change_code=requested_code,
+                deleted_at__isnull=True,
+            ).first()
+            if duplicate:
+                raise ValidationError(f"采购变更单号已存在: {requested_code}")
         async with in_transaction():
             user_info = await self.get_user_info(created_by)
             doc = await PurchaseOrderChangeOrder.create(
                 tenant_id=tenant_id,
-                change_code=await self._generate_code(tenant_id),
+                change_code=requested_code or await self._generate_code(tenant_id),
                 source_order_id=order.id,
                 source_order_code=order.order_code,
                 change_version=await self._next_version(tenant_id, order.id),
@@ -938,7 +961,21 @@ class PurchaseOrderChangeService(AppBaseService[PurchaseOrderChangeOrder]):
         order = await PurchaseOrder.get_or_none(tenant_id=tenant_id, id=doc.source_order_id)
         if not order:
             raise NotFoundError("原采购订单不存在")
+        requested_code = (data.change_code or "").strip() if data.change_code is not None else None
+        if requested_code is not None:
+            if not requested_code:
+                raise ValidationError("采购变更单号不能为空")
+            if requested_code != doc.change_code:
+                duplicate = await PurchaseOrderChangeOrder.filter(
+                    tenant_id=tenant_id,
+                    change_code=requested_code,
+                    deleted_at__isnull=True,
+                ).exclude(id=change_id).first()
+                if duplicate:
+                    raise ValidationError(f"采购变更单号已存在: {requested_code}")
         async with in_transaction():
+            if requested_code is not None:
+                doc.change_code = requested_code
             if data.items is not None:
                 rows, b_qty, a_qty, b_amt, a_amt, line_types = await self._build_items_from_payload(
                     tenant_id, order, data.items

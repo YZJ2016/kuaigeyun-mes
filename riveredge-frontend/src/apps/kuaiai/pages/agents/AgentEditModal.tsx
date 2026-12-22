@@ -23,6 +23,7 @@ import { listToolCatalog } from '../../services/tools';
 import { KUAI_AI_OPTION_KEYS } from '../../constants';
 import { hasPermission } from '../../../../utils/permission';
 import { useCurrentUser } from '../../../../hooks/useCurrentUser';
+import { MODAL_CONFIG } from '../../../../components/layout-templates';
 
 interface AgentEditModalProps {
   open: boolean;
@@ -121,7 +122,7 @@ export function AgentEditModal({ open, agent, onCancel, onSaved }: AgentEditModa
           ? t('app.kuaiai.agents.editTitle', { defaultValue: '编辑档案' })
           : t('app.kuaiai.agents.createTitle', { defaultValue: '新建档案' })
       }
-      width={640}
+      width={MODAL_CONFIG.M}
       confirmLoading={submitting}
       okButtonProps={{ disabled: toolCatalogError }}
       onCancel={onCancel}

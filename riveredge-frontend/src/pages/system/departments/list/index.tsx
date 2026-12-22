@@ -30,7 +30,8 @@ import { alignProColumns, GLOBAL_DOC_LIST_FIELD_RANK } from '../../../../apps/ku
 import { renderSystemActiveTag, renderSystemTypeMarker } from '../../utils/systemListPresentation';
 import { UNI_TABLE_MARKER_BADGE_COLUMN_DEFAULTS } from '../../../../utils/uniTableLayoutColumns';
 import { masterCrudCreatedUpdatedSnakeColumns } from '../../../../apps/master-data/utils/materialListCore';
-import { ListPageTemplate } from '../../../../components/layout-templates';
+import {
+  MODAL_CONFIG, ListPageTemplate } from '../../../../components/layout-templates';
 import { UniBatchMenuButton } from '../../../../components/uni-batch';
 import { getApiErrorMessage } from '../../../../utils/errorHandler';
 import { buildDetailDrawerEditExtra } from '../../../../apps/kuaizhizao/pages/equipment-management/shared/equipmentMasterDataDetail';
@@ -867,7 +868,7 @@ const DepartmentListPage: React.FC = () => {
         title={t('field.department.loadPreset')}
         open={presetModalVisible}
         onCancel={() => setPresetModalVisible(false)}
-        width={560}
+        width={MODAL_CONFIG.S}
         destroyOnHidden
         footer={[
           <Button {...rowActionKind('revoke')} key="cancel" onClick={() => setPresetModalVisible(false)}>
@@ -962,7 +963,7 @@ const DepartmentListPage: React.FC = () => {
         title={t('field.department.syncIntroTitle')}
         open={syncIntroModalOpen}
         onCancel={() => setSyncIntroModalOpen(false)}
-        width={560}
+        width={MODAL_CONFIG.S}
         destroyOnHidden
         footer={[
           <Button {...rowActionKind('revoke')} key="cancel" onClick={() => setSyncIntroModalOpen(false)}>
@@ -983,7 +984,7 @@ const DepartmentListPage: React.FC = () => {
         title={t('field.department.datasetBindingModalTitle')}
         open={bindingModalOpen}
         onCancel={() => setBindingModalOpen(false)}
-        width={640}
+        width={MODAL_CONFIG.M}
         destroyOnHidden
         footer={[
           <Button {...rowActionKind('revoke')} key="cancel" onClick={() => setBindingModalOpen(false)}>

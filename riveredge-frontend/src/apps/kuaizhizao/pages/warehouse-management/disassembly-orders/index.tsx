@@ -10,6 +10,7 @@ const DisassemblyOrdersPage: React.FC = () => {
 
   const disassemblyConfig = useMemo(
     () => ({
+      pageCode: 'kuaizhizao-warehouse-disassembly-order',
       headerTitle: t('app.kuaizhizao.disassemblyOrder.headerTitle'),
       persistenceId: 'apps.kuaizhizao.pages.warehouse-management.disassembly-orders-width-v5',
       createButtonText: t('app.kuaizhizao.disassemblyOrder.createButton'),

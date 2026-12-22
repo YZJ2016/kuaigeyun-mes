@@ -6,7 +6,8 @@ import { useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { App, Input } from 'antd';
 import { LockOutlined } from '@ant-design/icons';
-import { FormModalTemplate } from '../../../../components/layout-templates';
+import {
+  MODAL_CONFIG, FormModalTemplate } from '../../../../components/layout-templates';
 import {
   changePrivateVaultPassword,
   getPrivateVaultStatus,
@@ -92,7 +93,7 @@ export default function PrivateVaultSettingsModal({
       onFinish={handleFinish}
       loading={submitting || loadingStatus}
       submitText={t('common.save')}
-      width={520}
+      width={MODAL_CONFIG.S}
     >
       <p style={{ marginBottom: 16, color: 'var(--ant-color-text-secondary)' }}>
         {t('pages.system.files.privateVault.settingsHint')}

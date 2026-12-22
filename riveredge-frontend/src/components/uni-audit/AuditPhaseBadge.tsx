@@ -10,7 +10,7 @@ import React from 'react';
 import { Tooltip } from 'antd';
 import { useTranslation } from 'react-i18next';
 import { DOCUMENT_STATUS_SEMANTIC_COLOR, resolveAuditPhaseTagColor } from '../../constants/documentStatusColors';
-import { StatusTag } from '../../constants/statusBadges';
+import { RE_BADGE_INLINE_WRAPPER_STYLE, StatusTag } from '../../constants/statusBadges';
 
 export type AuditPhase = 'draft' | 'pending' | 'approved' | 'rejected' | 'none' | string;
 
@@ -119,5 +119,5 @@ export function AuditPhaseBadge({
 
   const tag = <StatusTag color={color}>{label}</StatusTag>;
   if (!hint) return tag;
-  return <Tooltip title={hint}><span>{tag}</span></Tooltip>;
+  return <Tooltip title={hint}><span style={RE_BADGE_INLINE_WRAPPER_STYLE}>{tag}</span></Tooltip>;
 }

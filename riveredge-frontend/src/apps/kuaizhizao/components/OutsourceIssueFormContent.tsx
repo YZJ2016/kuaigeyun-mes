@@ -6,7 +6,6 @@ import {
   Alert,
   Button,
   Col,
-  Divider,
   Form,
   InputNumber,
   Row,
@@ -17,7 +16,7 @@ import {
   Typography,
 } from 'antd';
 import { UniTableDetailHeader } from '../../../components/uni-table-detail/UniTableDetail';
-import { WAREHOUSE_DETAIL_TABLE_STYLES } from '../../../components/layout-templates';
+import { DetailDrawerSection, WAREHOUSE_DETAIL_TABLE_STYLES } from '../../../components/layout-templates';
 import { PurchaseInboundLineLocationCell } from '../pages/warehouse-management/inbound/PurchaseInboundLineWhCells';
 import {
   filterWarehouseTrackingColumns,
@@ -184,19 +183,9 @@ export function OutsourceIssueWorkOrderInfoPanel({
   ];
 
   return (
-    <>
-      <Divider style={{ margin: `${PAGE_SPACING.BLOCK_GAP}px 0` }}>{t(titleKey)}</Divider>
-      <div
-        style={{
-          marginBottom: PAGE_SPACING.BLOCK_GAP,
-          padding: PAGE_SPACING.PADDING,
-          background: '#f5f5f5',
-          borderRadius: 4,
-        }}
-      >
-        <OutsourceIssueInfoGrid cells={cells} />
-      </div>
-    </>
+    <DetailDrawerSection titleAccent={false} title={t(titleKey)}>
+      <OutsourceIssueInfoGrid cells={cells} />
+    </DetailDrawerSection>
   );
 }
 

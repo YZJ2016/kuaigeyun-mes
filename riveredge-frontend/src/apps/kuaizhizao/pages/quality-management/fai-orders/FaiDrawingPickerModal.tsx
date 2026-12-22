@@ -12,6 +12,7 @@ import {
 } from '../../../../master-data/services/drawing';
 import { getFileDownloadUrlWithToken } from '../../../../../services/file';
 import { toRelativeIfLocalhost } from '../../../../../utils/avatar';
+import { MODAL_CONFIG } from '../../../../../components/layout-templates';
 
 const IMAGE_EXTS = new Set(['jpg', 'jpeg', 'png', 'gif', 'webp', 'bmp']);
 
@@ -172,7 +173,7 @@ export const FaiDrawingPickerModal: React.FC<FaiDrawingPickerModalProps> = ({
       open={open}
       onCancel={onCancel}
       footer={null}
-      width={820}
+      width={MODAL_CONFIG.L}
       destroyOnHidden
       mask={{ closable: !selecting }}
     >

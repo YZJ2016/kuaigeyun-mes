@@ -720,7 +720,10 @@ const OutboundPage: React.FC<OutboundHubPageProps> = ({
 
   const handleQuickPullSuccess = useCallback(
     (detail?: OutboundQuickPullSuccessDetail) => {
-      if (detail?.pullKey === 'sales_order' && detail.salesDeliveryDraft) {
+      if (
+        (detail?.pullKey === 'sales_order' || detail?.pullKey === 'shipment_notice') &&
+        detail.salesDeliveryDraft
+      ) {
         navigate(salesDeliveryCreatePath(outboundFormListPath), {
           state: { salesDeliveryCreateDraft: detail.salesDeliveryDraft },
         });

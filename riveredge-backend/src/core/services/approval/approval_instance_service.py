@@ -2818,6 +2818,7 @@ class ApprovalInstanceService:
         pending_task_for_user_id: Optional[int] = None,
         pending_for_user_id: Optional[int] = None,
         keyword: Optional[str] = None,
+        exclude_personal: bool = False,
     ) -> List[ApprovalInstance]:
         """
         获取审批实例列表
@@ -2837,7 +2838,12 @@ class ApprovalInstanceService:
             tenant_id=tenant_id,
             deleted_at__isnull=True
         )
-        
+
+        if exclude_personal:
+            # 组织审批记录不含个人任务（19-51）；个人待办只在我的任务新建和完成。
+            # 个人任务实例一律挂在 code=personal_task 的内部流程下。
+            query = query.filter(~Q(process__code="personal_task"))
+
         if status:
             query = query.filter(status=status)
         

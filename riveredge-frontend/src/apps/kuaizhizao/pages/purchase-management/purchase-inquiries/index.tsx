@@ -131,7 +131,7 @@ import {
 } from '../../sales-management/shared/materialLineFormDetail';
 import { coerceFormDate } from '../../../../../utils/formDate';
 import { normalizeFormListItems } from '../../../../../utils/formListItems';
-import { SALES_FORM_ROW_GUTTER, salesFormEqualColSpans } from '../../sales-management/shared/salesFormLayout';
+import { SALES_FORM_ROW_GUTTER } from '../../sales-management/shared/salesFormLayout';
 import PriceTypeSwitch from '../../../../../components/price-type-switch/PriceTypeSwitch';
 import { setFormPriceType } from '../../../../../utils/priceTypeSwitch';
 import { DEFAULT_PURCHASE_PRICE_TYPE, purchaseFormPriceType } from '../shared/purchasePriceType';
@@ -228,9 +228,10 @@ const PURCHASE_INQUIRY_LIST_PATH = '/apps/kuaizhizao/purchase-management/purchas
 const PURCHASE_INQUIRY_CREATE_PATH = `${PURCHASE_INQUIRY_LIST_PATH}/new`;
 const purchaseInquiryEditPath = (id: number) => `${PURCHASE_INQUIRY_LIST_PATH}/${id}/edit`;
 
-const PURCHASE_INQUIRY_FORM_FIFTH_SPANS = salesFormEqualColSpans(5);
-const purchaseInquiryFifthCol = (slotIndex: number) => ({
-  span: PURCHASE_INQUIRY_FORM_FIFTH_SPANS[slotIndex],
+/** 五等分单格；末行不足五项时不补空列、不拉宽 */
+const purchaseInquiryFifthCol = (_slotIndex: number) => ({
+  flex: '0 0 20%',
+  style: { minWidth: 0 },
 });
 
 const INITIAL_PURCHASE_INQUIRY_FORM_ITEM = {
@@ -525,6 +526,7 @@ const PurchaseInquiriesPage: React.FC = () => {
           ? Number(full.tax_rate) * 100
           : undefined;
       editForm.setFieldsValue({
+        inquiry_code: full.inquiry_code,
         inquiry_name: full.inquiry_name,
         inquiry_date: full.inquiry_date ? dayjs(full.inquiry_date) : undefined,
         quote_deadline: full.quote_deadline ? dayjs(full.quote_deadline) : undefined,
@@ -626,6 +628,9 @@ const PurchaseInquiriesPage: React.FC = () => {
     try {
     const taxRatePercent = Number(values.tax_rate_percent);
     const payload = {
+      ...(editingId
+        ? {}
+        : { inquiry_code: String(values.inquiry_code ?? '').trim() || undefined }),
       inquiry_name: values.inquiry_name,
       inquiry_date: values.inquiry_date?.format('YYYY-MM-DD'),
       quote_deadline: values.quote_deadline?.format('YYYY-MM-DD'),
@@ -2374,8 +2379,17 @@ const PurchaseInquiriesPage: React.FC = () => {
       <DetailDrawerSection titleAccent title={t('app.uniDetail.sectionBasic')}>
       <div className="document-form-untitled-groups">
         <div className="document-form-untitled-group">
-      <Row gutter={SALES_FORM_ROW_GUTTER} wrap={false}>
+      <Row gutter={[SALES_FORM_ROW_GUTTER, SALES_FORM_ROW_GUTTER]}>
         <Col {...purchaseInquiryFifthCol(0)}>
+          <ProFormText
+            name="inquiry_code"
+            label={t('app.kuaizhizao.purchaseInquiry.colInquiryCode')}
+            disabled={editingId != null}
+            placeholder={editingId != null ? undefined : t('common.autoCodePlaceholder')}
+            fieldProps={{ maxLength: 50 }}
+          />
+        </Col>
+        <Col {...purchaseInquiryFifthCol(1)}>
           <ProFormText name="inquiry_name" label={t('app.kuaizhizao.purchaseInquiry.inquiryName')} rules={[{ required: true }]} />
         </Col>
         <Col {...purchaseInquiryFifthCol(1)}>
@@ -2451,8 +2465,6 @@ const PurchaseInquiriesPage: React.FC = () => {
         <Col {...purchaseInquiryFifthCol(4)}>
           <ProFormText name="buyer_phone" label={t('app.kuaizhizao.purchaseInquiry.buyerPhone')} />
         </Col>
-      </Row>
-      <Row gutter={SALES_FORM_ROW_GUTTER} wrap={false}>
         <Col {...purchaseInquiryFifthCol(0)}>
           <Form.Item name="buyer_id" label={t('app.kuaizhizao.purchaseInquiry.buyer')}>
             <UniDropdown
@@ -2532,8 +2544,6 @@ const PurchaseInquiriesPage: React.FC = () => {
             hostResource={PURCHASE_INQUIRY_RESOURCE}
           />
         </Col>
-      </Row>
-      <Row gutter={SALES_FORM_ROW_GUTTER} wrap={false}>
         <Col {...purchaseInquiryFifthCol(0)}>
           <DictionarySelect
             dictionaryCode="CURRENCY"
@@ -3216,7 +3226,7 @@ const PurchaseInquiriesPage: React.FC = () => {
         title={pushToPurchaseOrderAction.label}
         open={pushPoPreviewOpen}
         destroyOnHidden
-        width={1100}
+        width={MODAL_CONFIG.XL}
         onCancel={resetPushPoPreviewModal}
         okText={pushToPurchaseOrderAction.label}
         cancelText={t('common.cancel')}

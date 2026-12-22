@@ -19,6 +19,7 @@ import {
   PartnerPaymentMethodFieldLabel,
   PartnerPaymentMethodLabelAddons,
 } from './PartnerPaymentMethodLabelAddons';
+import { MODAL_CONFIG } from '../../../components/layout-templates';
 
 type Props = {
   formRef: React.MutableRefObject<ProFormInstance | undefined>;
@@ -241,7 +242,7 @@ export const PaymentMethodWithMixFormItems: React.FC<Props> = ({
         onOk={confirmMixModal}
         onCancel={() => setMixOpen(false)}
         destroyOnHidden
-        width={400}
+        width={MODAL_CONFIG.S}
       >
         <Row gutter={16}>
           <Col span={12}>

@@ -56,6 +56,7 @@ import {
 } from '@dnd-kit/sortable';
 import { CSS } from '@dnd-kit/utilities';
 import { ActionConfirmPopconfirm } from '../action-confirm';
+import { MODAL_CONFIG } from '../layout-templates';
 /**
  * 可拖拽的列表项组件
  */
@@ -2191,7 +2192,7 @@ export const QuerySearchModal: React.FC<QuerySearchModalProps> = ({
             {t('components.uniQuery.gotIt')}
           </Button>
         ]}
-        width={700}
+        width={MODAL_CONFIG.M}
       >
         <div style={{ lineHeight: 1.8, color: token.colorText }}>
           {/* 快速筛选说明 */}

@@ -384,6 +384,9 @@ class ApprovalProcessService:
             tenant_id=tenant_id,
             deleted_at__isnull=True,
         )
+        # personal_task 是「我的任务」内部流程，不在审批流程配置列表出现（19-51）；
+        # code 可空，须显式保留 NULL 行，避免 NOT 条件把 NULL 一并过滤。
+        query = query.filter(Q(code__isnull=True) | ~Q(code="personal_task"))
         if is_active is not None:
             query = query.filter(is_active=is_active)
         query = ApprovalProcessService._apply_approval_process_keyword(query, keyword)

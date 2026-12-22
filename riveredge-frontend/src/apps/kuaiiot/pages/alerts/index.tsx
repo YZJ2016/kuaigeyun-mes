@@ -4,7 +4,8 @@ import { Button, Form, Input, InputNumber, Modal, Select, Switch, message } from
 import { useTranslation } from 'react-i18next';
 import { rowActionKind, rowActionLabelKeep } from '../../../../components/uni-action';
 import { UniBatchMenuButton } from '../../../../components/uni-batch';
-import { MultiTabListPageTemplate } from '../../../../components/layout-templates';
+import {
+  MODAL_CONFIG, MultiTabListPageTemplate } from '../../../../components/layout-templates';
 import { UniTable } from '../../../../components/uni-table';
 import { useResourcePermissions } from '../../../../hooks/useResourcePermissions';
 import { alignProColumns, GLOBAL_DOC_LIST_FIELD_RANK } from '../../../kuaizhizao/pages/sales-management/shared/documentFieldAlignment';
@@ -336,7 +337,7 @@ const AlertsPage: React.FC = () => {
         ]}
       />
 
-      <Modal open={open} title={editing ? t('common.edit') : t('common.create')} onCancel={() => setOpen(false)} onOk={handleSubmit} destroyOnHidden width={720}>
+      <Modal open={open} title={editing ? t('common.edit') : t('common.create')} onCancel={() => setOpen(false)} onOk={handleSubmit} destroyOnHidden width={MODAL_CONFIG.M}>
         <Form form={form} layout="vertical">
           <Form.Item name="code" label={t('common.code')} rules={[{ required: !editing }]}>
             <Input disabled={!!editing} />

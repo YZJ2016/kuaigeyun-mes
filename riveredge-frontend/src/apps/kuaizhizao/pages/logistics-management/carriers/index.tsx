@@ -3,7 +3,8 @@ import type { ActionType, ProColumns, ProDescriptionsItemProps } from '@ant-desi
 import { App, Button, Modal, Table, Typography, message } from 'antd';
 import { useTranslation } from 'react-i18next';
 import { rowActionKind } from '../../../../../components/uni-action';
-import { ListPageTemplate } from '../../../../../components/layout-templates';
+import {
+  MODAL_CONFIG, ListPageTemplate } from '../../../../../components/layout-templates';
 import { UniTable, type UniTableRequestMeta } from '../../../../../components/uni-table';
 import { MarkerTag } from '../../../../../constants/statusBadges';
 import { useResourcePermissions } from '../../../../../hooks/useResourcePermissions';
@@ -319,7 +320,7 @@ const CarriersPage: React.FC = () => {
         title={t('app.kuaizhizao.logistics.action.loadCommonCarriers')}
         open={presetOpen}
         onCancel={() => setPresetOpen(false)}
-        width={640}
+        width={MODAL_CONFIG.M}
         destroyOnHidden
         footer={[
           <Button key="cancel" onClick={() => setPresetOpen(false)}>

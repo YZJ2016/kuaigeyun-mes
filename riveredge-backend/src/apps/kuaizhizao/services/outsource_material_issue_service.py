@@ -764,10 +764,35 @@ class OutsourceMaterialIssueService(AppBaseService[OutsourceMaterialIssue]):
         mat_ids = [int(r.component_id) for r in reqs]
         inv_map = await batch_get_material_inventory(tenant_id, mat_ids)
 
-        lines: List[OutsourceMaterialIssuePreviewLine] = []
+        # BOM 中同一物料可能出现在多行。保存校验按物料汇总应发后再减净已发，
+        # 预览必须沿用同一口径；否则每条重复 BOM 行都各减一次已发，待发量会虚高。
+        req_by_material: Dict[int, Dict[str, Any]] = {}
         for r in reqs:
             mid = int(r.component_id)
-            required = Decimal(str(r.net_requirement or r.gross_requirement or 0))
+            qty = Decimal(str(r.net_requirement or r.gross_requirement or 0))
+            bucket = req_by_material.setdefault(
+                mid,
+                {
+                    "required": Decimal("0"),
+                    "component_code": "",
+                    "component_name": "",
+                    "unit": "",
+                    "issue_method": None,
+                },
+            )
+            bucket["required"] += qty
+            if not bucket["component_code"]:
+                bucket["component_code"] = r.component_code or ""
+            if not bucket["component_name"]:
+                bucket["component_name"] = r.component_name or ""
+            if not bucket["unit"]:
+                bucket["unit"] = r.unit or ""
+            if not bucket["issue_method"]:
+                bucket["issue_method"] = getattr(r, "issue_method", None)
+
+        lines: List[OutsourceMaterialIssuePreviewLine] = []
+        for mid, req_row in req_by_material.items():
+            required = Decimal(str(req_row["required"] or 0))
             issued = Decimal(str(issued_map.get(mid, 0)))
             pending = max(Decimal("0"), required - issued)
             inv_row = inv_map.get(mid) or {}
@@ -775,14 +800,14 @@ class OutsourceMaterialIssueService(AppBaseService[OutsourceMaterialIssue]):
             lines.append(
                 OutsourceMaterialIssuePreviewLine(
                     material_id=mid,
-                    material_code=r.component_code or "",
-                    material_name=r.component_name or "",
-                    unit=r.unit or "",
+                    material_code=str(req_row["component_code"] or ""),
+                    material_name=str(req_row["component_name"] or ""),
+                    unit=str(req_row["unit"] or ""),
                     required_quantity=required,
                     issued_quantity=issued,
                     pending_quantity=pending,
                     available_quantity=available,
-                    issue_method=getattr(r, "issue_method", None) or "pick",
+                    issue_method=str(req_row["issue_method"] or "pick"),
                 )
             )
 

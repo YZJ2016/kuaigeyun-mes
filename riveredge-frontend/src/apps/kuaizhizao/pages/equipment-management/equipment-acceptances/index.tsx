@@ -31,6 +31,7 @@ import {
 import { useLeaveFormTab } from '../../../../../components/uni-tabs/navigateClosingTab';
 import { useSubmitShortcut } from '../../../../../hooks/useSubmitShortcut';
 import { UniTable } from '../../../../../components/uni-table';
+import CodeField from '../../../../../components/code-field';
 import { rowActionKind } from '../../../../../components/uni-action';
 import { ActionConfirmPopconfirm } from '../../../../../components/action-confirm';
 import { useResourcePermissions } from '../../../../../hooks/useResourcePermissions';
@@ -209,6 +210,7 @@ const EquipmentAcceptancesPage: React.FC = () => {
         await loadTargetOptions(detailRow.target_type || 'equipment');
         formRef.current?.resetFields();
         formRef.current?.setFieldsValue({
+          acceptance_no: detailRow.acceptance_no,
           target_type: detailRow.target_type,
           target_id: detailRow.target_id,
           category: detailRow.category,
@@ -589,6 +591,17 @@ const EquipmentAcceptancesPage: React.FC = () => {
 
   const renderAcceptanceFormFields = () => (
     <Row gutter={16}>
+      <Col span={12}>
+        <CodeField
+          pageCode="kuaizhizao-equipment-management-acceptance"
+          name="acceptance_no"
+          label={t(`${P}.col.acceptanceNo`)}
+          required
+          autoGenerateOnCreate={!isEditPage}
+          documentId={isEditPage ? editRouteId : undefined}
+          formRef={formRef}
+        />
+      </Col>
       <Col span={12}>
         <ProFormSelect
           name="target_type"

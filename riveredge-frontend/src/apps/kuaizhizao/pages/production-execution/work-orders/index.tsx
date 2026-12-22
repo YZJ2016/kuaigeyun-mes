@@ -12711,7 +12711,7 @@ const WorkOrdersPage: React.FC = () => {
       <Modal
         title={t('app.kuaizhizao.workOrder.modalAddOperation')}
         open={createAddOperationsModalVisible}
-        width={520}
+        width={MODAL_CONFIG.S}
         destroyOnHidden
         onOk={handleAppendCreateOperations}
         onCancel={() => {

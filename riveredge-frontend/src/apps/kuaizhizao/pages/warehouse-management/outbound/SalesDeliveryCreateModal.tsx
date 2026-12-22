@@ -47,6 +47,7 @@ import {
 } from '../../../../../components/layout-templates';
 import { DictionarySelect } from '../../../../../components/dictionary-select';
 import { useLeaveFormTab } from '../../../../../components/uni-tabs/navigateClosingTab';
+import CodeField from '../../../../../components/code-field';
 import { setCustomPageTitle, removeCustomPageTitle } from '../../../../../utils/customPageTitle';
 import { useSubmitShortcut } from '../../../../../hooks/useSubmitShortcut';
 import { resolveOutboundListPath } from './outboundPaths';
@@ -112,7 +113,6 @@ import {
   applyMaterialTrackingToFormRow,
   readMaterialTrackingFromPicker,
 } from '../inbound/inboundItemTracking';
-import { applySalesDocumentLineMaterialPricing } from '../../../../master-data/utils/resolve-partner-material-price';
 import { normalizeFormListItems } from '../../../../../utils/formListItems';
 import { getBusinessConfig } from '../../../../../services/businessConfig';
 import { applyCustomerFormFields } from '../../sales-management/shared/applyCustomerFormFields';
@@ -893,7 +893,10 @@ export const SalesDeliveryCreateModal: React.FC = () => {
     if (isEdit) return `sales-delivery-edit-${editingId ?? 0}`;
     if (!initialDraft) return 'sales-delivery-blank';
     const itemSig = (initialDraft.items || [])
-      .map((it) => `${Number(it.sales_order_item_id) || 0}:${Number(it.delivery_quantity) || 0}`)
+      .map(
+        (it) =>
+          `${Number(it.sales_order_item_id) || 0}:${Number(it.shipment_notice_item_id) || 0}:${Number(it.delivery_quantity) || 0}`,
+      )
       .join('|');
     return `sales-delivery-draft-${initialDraft.salesOrderId ?? 0}-${itemSig}`;
   }, [editingId, initialDraft, isEdit]);
@@ -1006,6 +1009,10 @@ export const SalesDeliveryCreateModal: React.FC = () => {
               line.sales_order_item_id != null && Number(line.sales_order_item_id) > 0
                 ? Number(line.sales_order_item_id)
                 : null,
+            shipment_notice_item_id:
+              line.shipment_notice_item_id != null && Number(line.shipment_notice_item_id) > 0
+                ? Number(line.shipment_notice_item_id)
+                : null,
             material_id: Number(line.material_id) || undefined,
             material_code: String(line.material_code ?? ''),
             material_name: String(line.material_name ?? ''),
@@ -1058,6 +1065,7 @@ export const SalesDeliveryCreateModal: React.FC = () => {
           Number(detail.deliverer_id) > 0 ? Number(detail.deliverer_id) : undefined;
         const detailDelivererName = String(detail.deliverer_name ?? '').trim();
         formRef.current?.setFieldsValue({
+          delivery_code: String(detail.delivery_code ?? ''),
           customer_id: Number(detail.customer_id) > 0 ? Number(detail.customer_id) : undefined,
           customer_name: String(detail.customer_name ?? ''),
           customer_order_no:
@@ -1149,9 +1157,17 @@ export const SalesDeliveryCreateModal: React.FC = () => {
         width: 0,
         className: 'uni-detail-line-id-anchor',
         render: (_: unknown, __: unknown, index: number) => (
-          <AntForm.Item name={[index, 'id']} hidden preserve>
-            <InputNumber controls={false} style={{ display: 'none' }} />
-          </AntForm.Item>
+          <>
+            <AntForm.Item name={[index, 'id']} hidden preserve>
+              <InputNumber controls={false} style={{ display: 'none' }} />
+            </AntForm.Item>
+            <AntForm.Item name={[index, 'sales_order_item_id']} hidden preserve>
+              <InputNumber controls={false} style={{ display: 'none' }} />
+            </AntForm.Item>
+            <AntForm.Item name={[index, 'shipment_notice_item_id']} hidden preserve>
+              <InputNumber controls={false} style={{ display: 'none' }} />
+            </AntForm.Item>
+          </>
         ),
       },
       {
@@ -1898,6 +1914,7 @@ export const SalesDeliveryCreateModal: React.FC = () => {
           throw new Error(msg);
         }
         await warehouseApi.salesDelivery.update(String(editingId), {
+          delivery_code: String(values.delivery_code ?? '').trim() || undefined,
           customer_id: customerId,
           customer_name: String(values.customer_name ?? '').trim(),
           customer_contact: String(values.customer_contact ?? '').trim() || undefined,
@@ -1965,6 +1982,7 @@ export const SalesDeliveryCreateModal: React.FC = () => {
         messageApi.success(t('common.updateSuccess'));
       } else {
         await warehouseApi.salesDelivery.create({
+          delivery_code: String(values.delivery_code ?? '').trim() || undefined,
           sales_order_id: null,
           sales_order_code: '',
           customer_id: customerId,
@@ -2008,8 +2026,10 @@ export const SalesDeliveryCreateModal: React.FC = () => {
             const lineWhId = Number(it.warehouse_id) || 0;
             const allocs = lineBatchAllocations(it, qty);
             const soItemId = Number(it.sales_order_item_id) || 0;
+            const snItemId = Number(it.shipment_notice_item_id) || 0;
             const base = {
               sales_order_item_id: soItemId > 0 ? soItemId : null,
+              shipment_notice_item_id: snItemId > 0 ? snItemId : null,
               customer_order_no:
                 it.customer_order_no != null && String(it.customer_order_no).trim()
                   ? String(it.customer_order_no).trim()
@@ -2164,8 +2184,21 @@ export const SalesDeliveryCreateModal: React.FC = () => {
       <DetailDrawerSection titleAccent title={t('app.uniDetail.sectionBasic')}>
         <div className="document-form-untitled-groups">
           <div className="document-form-untitled-group">
+      {/* 一行 5 格：编码居首；末行不足五格按单格宽，不用空列凑数 */}
+      <SalesCustomerPartnerDetailBridge customerList={[]} hostResource={OUTBOUND_HOST_RESOURCE}>
       <Row gutter={16} wrap={false}>
-        <Col flex="1 1 0" style={{ minWidth: 0 }}>
+        <Col flex="0 0 20%" style={{ minWidth: 0 }}>
+          <CodeField
+            pageCode="kuaizhizao-sales-delivery"
+            name="delivery_code"
+            label={t('app.kuaizhizao.warehouseOutbound.field.outboundCode')}
+            required
+            autoGenerateOnCreate={!isEdit}
+            documentId={isEdit && editingId != null ? editingId : undefined}
+            formRef={formRef}
+          />
+        </Col>
+        <Col flex="0 0 20%" style={{ minWidth: 0 }}>
           <ProFormText
             name="customer_order_no"
             label={t('app.kuaizhizao.salesOrder.customerOrderNo')}
@@ -2173,7 +2206,7 @@ export const SalesDeliveryCreateModal: React.FC = () => {
             fieldProps={{ maxLength: 100 }}
           />
         </Col>
-        <Col flex="1 1 0" style={{ minWidth: 0 }}>
+        <Col flex="0 0 20%" style={{ minWidth: 0 }}>
           <ProFormItem
             name="customer_id"
             label={t('app.kuaizhizao.warehouseOutbound.field.customer')}
@@ -2222,7 +2255,56 @@ export const SalesDeliveryCreateModal: React.FC = () => {
           </ProFormItem>
           <ProFormText name="customer_name" hidden />
         </Col>
-        <Col flex="1 1 0" style={{ minWidth: 0 }}>
+        <Col flex="0 0 20%" style={{ minWidth: 0 }}>
+          <SalesCustomerContactFormField
+            formRef={formRef}
+            label={t('app.kuaizhizao.salesOrder.customerContact')}
+            placeholder={t('field.customer.contactPersonPlaceholder')}
+          />
+        </Col>
+        <Col flex="0 0 20%" style={{ minWidth: 0 }}>
+          <SalesCustomerPhoneFormField
+            label={t('app.kuaizhizao.salesOrder.customerPhone')}
+            placeholder={t('field.customer.phonePlaceholder')}
+          />
+        </Col>
+      </Row>
+      <Row gutter={16} wrap={false}>
+        <Col flex="0 0 20%" style={{ minWidth: 0 }}>
+          <UserPickField
+            name="deliverer_id"
+            nameField="deliverer_name"
+            label={t('app.kuaizhizao.warehouseOutbound.field.operator')}
+            placeholder={t('app.kuaizhizao.warehouseOutbound.field.operator')}
+            userList={users}
+            loading={usersLoading}
+          />
+        </Col>
+        <Col flex="0 0 20%" style={{ minWidth: 0 }}>
+          <SalesCustomerShippingAddressFormField
+            label={t('app.kuaizhizao.salesOrder.shippingAddress')}
+            placeholder={t('app.kuaizhizao.quotation.form.shippingAddressPlaceholder')}
+          />
+        </Col>
+        <Col flex="0 0 20%" style={{ minWidth: 0 }}>
+          <ProFormDatePicker
+            name="delivery_time"
+            label={t('app.kuaizhizao.warehouseOutbound.field.documentDate')}
+            fieldProps={{ style: { width: '100%' } }}
+            formItemProps={formDateFormItemProps}
+          />
+        </Col>
+        <Col flex="0 0 20%" style={{ minWidth: 0 }}>
+          <ProFormText
+            name="currency_code"
+            label={t('app.kuaizhizao.warehouseInbound.field.currency')}
+            initialValue="CNY"
+            rules={[
+              { required: true, message: t('app.kuaizhizao.warehouseInbound.field.currencyRequired') },
+            ]}
+          />
+        </Col>
+        <Col flex="0 0 20%" style={{ minWidth: 0 }}>
           <ProFormItem
             name="revenue_recognition"
             label={t('field.document.ledgerRecognition')}
@@ -2232,73 +2314,19 @@ export const SalesDeliveryCreateModal: React.FC = () => {
             <UniDropdown options={revenueLedgerRecognitionOptions} style={{ width: '100%' }} />
           </ProFormItem>
         </Col>
-        <SalesCustomerPartnerDetailBridge customerList={[]} hostResource={OUTBOUND_HOST_RESOURCE}>
-          <Col flex="1 1 0" style={{ minWidth: 0 }}>
-            <SalesCustomerContactFormField
-              formRef={formRef}
-              label={t('app.kuaizhizao.salesOrder.customerContact')}
-              placeholder={t('field.customer.contactPersonPlaceholder')}
-            />
-          </Col>
-          <Col flex="1 1 0" style={{ minWidth: 0 }}>
-            <SalesCustomerPhoneFormField
-              label={t('app.kuaizhizao.salesOrder.customerPhone')}
-              placeholder={t('field.customer.phonePlaceholder')}
-            />
-          </Col>
-          <Col flex="1 1 0" style={{ minWidth: 0 }}>
-            <UserPickField
-              name="deliverer_id"
-              nameField="deliverer_name"
-              label={t('app.kuaizhizao.warehouseOutbound.field.operator')}
-              placeholder={t('app.kuaizhizao.warehouseOutbound.field.operator')}
-              userList={users}
-              loading={usersLoading}
-            />
-          </Col>
-        </SalesCustomerPartnerDetailBridge>
       </Row>
-      <SalesCustomerPartnerDetailBridge customerList={[]} hostResource={OUTBOUND_HOST_RESOURCE}>
-        <Row gutter={16} wrap={false}>
-          <Col flex="3 1 0" style={{ minWidth: 0 }}>
-            <SalesCustomerShippingAddressFormField
-              wide
-              label={t('app.kuaizhizao.salesOrder.shippingAddress')}
-              placeholder={t('app.kuaizhizao.quotation.form.shippingAddressPlaceholder')}
-            />
-          </Col>
-          <Col flex="1 1 0" style={{ minWidth: 0 }}>
-            <ProFormDatePicker
-              name="delivery_time"
-              label={t('app.kuaizhizao.warehouseOutbound.field.documentDate')}
-              fieldProps={{ style: { width: '100%' } }}
-              formItemProps={formDateFormItemProps}
-            />
-          </Col>
-          <Col flex="1 1 0" style={{ minWidth: 0 }}>
-            <ProFormText
-              name="currency_code"
-              label={t('app.kuaizhizao.warehouseInbound.field.currency')}
-              initialValue="CNY"
-              rules={[
-                { required: true, message: t('app.kuaizhizao.warehouseInbound.field.currencyRequired') },
-              ]}
-            />
-          </Col>
-          <Col flex="1 1 0" style={{ minWidth: 0 }}>
-            <PaymentMethodWithMixFormItems
-              formRef={formRef}
-              options={partnerPaymentMethodSelectOptions(t)}
-              methodLabel={t('app.kuaizhizao.salesOrder.paymentMethod')}
-              methodPlaceholder={t('app.kuaizhizao.salesOrder.selectPaymentMethod')}
-              enableEmployeeAdvance={false}
-            />
-          </Col>
-        </Row>
-      </SalesCustomerPartnerDetailBridge>
-      {/* 物流组：发货方式随订单带入可改；承运商 / 物流单号出库时填，下推送货单带走 */}
+      {/* 结算物流组：付款方式 / 发货方式 / 承运商 / 物流单号按单格宽一排，不补空列凑满五格 */}
       <Row gutter={16} wrap={false}>
-        <Col flex="1 1 0" style={{ minWidth: 0 }}>
+        <Col flex="0 0 20%" style={{ minWidth: 0 }}>
+          <PaymentMethodWithMixFormItems
+            formRef={formRef}
+            options={partnerPaymentMethodSelectOptions(t)}
+            methodLabel={t('app.kuaizhizao.salesOrder.paymentMethod')}
+            methodPlaceholder={t('app.kuaizhizao.salesOrder.selectPaymentMethod')}
+            enableEmployeeAdvance={false}
+          />
+        </Col>
+        <Col flex="0 0 20%" style={{ minWidth: 0 }}>
           <DictionarySelect
             dictionaryCode="SHIPPING_METHOD"
             name="shipping_method"
@@ -2309,14 +2337,14 @@ export const SalesDeliveryCreateModal: React.FC = () => {
             valueEqualsLabel={false}
           />
         </Col>
-        <Col flex="1 1 0" style={{ minWidth: 0 }}>
+        <Col flex="0 0 20%" style={{ minWidth: 0 }}>
           <ProFormText
             name="carrier"
             label={t('app.kuaizhizao.deliveryNote.col.carrier')}
             fieldProps={{ maxLength: 100 }}
           />
         </Col>
-        <Col flex="1 1 0" style={{ minWidth: 0 }}>
+        <Col flex="0 0 20%" style={{ minWidth: 0 }}>
           <ProFormText
             name="tracking_number"
             label={t('app.kuaizhizao.deliveryNote.col.trackingNumber')}
@@ -2324,6 +2352,7 @@ export const SalesDeliveryCreateModal: React.FC = () => {
           />
         </Col>
       </Row>
+      </SalesCustomerPartnerDetailBridge>
           </div>
         </div>
       </DetailDrawerSection>

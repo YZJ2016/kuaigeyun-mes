@@ -98,6 +98,7 @@ import {
   FINISHED_GOODS_INSPECTION_LIST_PATH,
   finishedGoodsInspectionConductPath,
 } from './finishedGoodsInspectionPaths';
+import { reworkOrderCreatePath } from '../../production-execution/rework-orders/reworkOrderPaths';
 import { getApiErrorMessage } from '../../../../../utils/errorHandler';
 import { formatApiErrorDetail } from '../../../../../services/api';
 import { UniLifecycle } from '../../../../../components/uni-lifecycle';
@@ -307,7 +308,6 @@ const FinishedGoodsInspectionPage: React.FC = () => {
   const actionRef = useRef<ActionType>(null);
   const urlListFiltersRef = useRef<{ work_order_id?: number }>({});
   const deepLinkOpenedRef = useRef(false);
-  const deepLinkEnsureTriedRef = useRef(false);
   const tableRowsRef = useRef<FinishedGoodsInspection[]>([]);
   const [selectedRowKeys, setSelectedRowKeys] = useState<React.Key[]>([]);
   const selectedRecordsForBatch = useMemo(
@@ -511,7 +511,7 @@ const FinishedGoodsInspectionPage: React.FC = () => {
         if (detail?.work_order_id != null) {
           urlListFiltersRef.current = { work_order_id: Number(detail.work_order_id) };
         }
-    actionRef.current?.reload();
+        actionRef.current?.reload();
       })();
       return;
     }
@@ -872,22 +872,19 @@ const FinishedGoodsInspectionPage: React.FC = () => {
     }
     setPushReworkPreviewConfirming(true);
     try {
-      const result = await qualityApi.finishedGoodsInspection.pushToRework(String(pushReworkPreviewSourceId), {
-        quantity: qty,
-      });
-      const reworkCode = (result as { rework_order_code?: string })?.rework_order_code;
-      messageApi.success(
-        reworkCode
-          ? t('app.kuaizhizao.quality.common.messages.pushReworkSuccess', { code: reworkCode })
-          : t('app.kuaizhizao.quality.common.messages.pushReworkSuccess', { code: '-' }),
-      );
-      resetPushReworkPreview();
-      invalidateStats();
-      actionRef.current?.reload();
-      if (inspectionDetail?.id === pushReworkPreviewSourceId) {
-        const detail = await qualityApi.finishedGoodsInspection.get(String(pushReworkPreviewSourceId));
-        setInspectionDetail(detail as FinishedGoodsInspection);
+      const detail = (await qualityApi.finishedGoodsInspection.get(String(pushReworkPreviewSourceId))) as FinishedGoodsInspection;
+      const workOrderId = Number(detail.work_order_id ?? 0);
+      if (!Number.isFinite(workOrderId) || workOrderId <= 0) {
+        throw new Error(t('app.kuaizhizao.reworkOrder.loadWorkOrderFailed'));
       }
+      resetPushReworkPreview();
+      navigate(
+        reworkOrderCreatePath(workOrderId, {
+          sourceInspectionId: pushReworkPreviewSourceId,
+          quantity: qty,
+          maxQuantity: maxQty,
+        }),
+      );
     } catch (error: any) {
       messageApi.error(error?.message || t('app.kuaizhizao.quality.common.messages.pushReworkFailed'));
     } finally {
@@ -1558,23 +1555,6 @@ const FinishedGoodsInspectionPage: React.FC = () => {
 
             let { data: raw, total } = await listRequest();
 
-            // 深链带工单且尚无检验单时补建一次（末道报工自动建单失败后的缺口）
-            const deepLinkWoId = urlListFiltersRef.current.work_order_id;
-            if (
-              total === 0 &&
-              deepLinkWoId != null &&
-              !deepLinkEnsureTriedRef.current &&
-              (params.current === 1 || params.current == null)
-            ) {
-              deepLinkEnsureTriedRef.current = true;
-              try {
-                await qualityApi.finishedGoodsInspection.createFromWorkOrder(String(deepLinkWoId));
-                ({ data: raw, total } = await listRequest());
-              } catch {
-                // 物料无需 FQC / 组织未开启等：保持空列表，由用户手工判断
-              }
-            }
-
             const data = meta?.purpose === 'prefetch'
               ? raw as FinishedGoodsInspection[]
               : await enrichInspectionRecordsWithCustomFields(raw as FinishedGoodsInspection[]);
@@ -1715,7 +1695,7 @@ const FinishedGoodsInspectionPage: React.FC = () => {
         destroyOnHidden
         width={MODAL_CONFIG.EXTRA_LARGE_WIDTH}
         onCancel={resetPullFromWoPreview}
-        okText={t('app.kuaizhizao.workOrder.push.fqcConfirmCreate')}
+        okText={t('common.save')}
         cancelText={t('common.cancel')}
         confirmLoading={pullFromWoPreviewConfirming}
         onOk={() => void handlePullFromWoPreviewConfirm()}
@@ -1914,7 +1894,7 @@ const FinishedGoodsInspectionPage: React.FC = () => {
         destroyOnHidden
         width={MODAL_CONFIG.EXTRA_LARGE_WIDTH}
         onCancel={resetPushReworkPreview}
-        okText={t('app.kuaizhizao.salesOrder.confirmPush')}
+        okText={t('common.next')}
         cancelText={t('common.cancel')}
         confirmLoading={pushReworkPreviewConfirming}
         onOk={() => void handlePushReworkPreviewConfirm()}
@@ -1997,7 +1977,7 @@ const FinishedGoodsInspectionPage: React.FC = () => {
         destroyOnHidden
         width={MODAL_CONFIG.EXTRA_LARGE_WIDTH}
         onCancel={resetPushInboundPreview}
-        okText={t('app.kuaizhizao.salesOrder.confirmPush')}
+        okText={t('common.save')}
         cancelText={t('common.cancel')}
         confirmLoading={pushInboundPreviewConfirming}
         onOk={() => void handlePushInboundPreviewConfirm()}

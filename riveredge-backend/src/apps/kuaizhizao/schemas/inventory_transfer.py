@@ -44,6 +44,7 @@ class InventoryTransferCreate(InventoryTransferBase):
 
     用于新建库存调拨单的数据验证。
     """
+    code: Optional[str] = Field(None, max_length=50, description="调拨单号（可选，不提供则按编号规则生成）")
     allow_same_warehouse: bool = Field(False, description="是否允许同仓调拨（用于库内移位）")
 
 
@@ -88,6 +89,7 @@ class InventoryTransferUpdate(BaseModel):
     """
     model_config = ConfigDict(from_attributes=True)
 
+    code: Optional[str] = Field(None, max_length=50, description="调拨单号")
     from_warehouse_id: Optional[int] = Field(None, description="调出仓库ID")
     from_warehouse_name: Optional[str] = Field(None, description="调出仓库名称")
     to_warehouse_id: Optional[int] = Field(None, description="调入仓库ID")

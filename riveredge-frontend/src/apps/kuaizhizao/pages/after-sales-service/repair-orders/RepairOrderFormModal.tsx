@@ -24,6 +24,7 @@ import {
 import { formDateFormItemProps } from '../../../../../utils/formDate';
 import { getApiErrorMessage } from '../../../../../utils/errorHandler';
 import { AfterSalesSourceDocumentSelect } from '../shared/AfterSalesSourceDocumentSelect';
+import CodeField from '../../../../../components/code-field';
 
 const REPAIR_MODES = ['现场', '返厂'];
 const WARRANTY_STATUSES = ['保内', '保外', '待判定'];
@@ -207,6 +208,14 @@ const RepairOrderFormModal: React.FC<RepairOrderFormModalProps> = ({
             }
       }
     >
+      <CodeField
+        pageCode="kuaizhizao-after-sales-repair-order"
+        name="order_code"
+        required
+        formRef={formRef}
+        documentId={editing?.id}
+        autoGenerateOnCreate={!editing}
+      />
       <Form.Item name="customer_name" hidden>
         <Input />
       </Form.Item>

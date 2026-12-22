@@ -15,6 +15,7 @@ import type { ColumnsType } from 'antd/es/table';
 import { ArrowLeftOutlined, DeleteOutlined, EditOutlined, EyeOutlined, PlusOutlined, PlayCircleOutlined, SnippetsOutlined } from '@ant-design/icons';
 import dayjs from 'dayjs';
 import { UniTable, type UniTableRequestMeta } from '../../../../../components/uni-table';
+import CodeField from '../../../../../components/code-field';
 import { UniWarehouseSelect } from '../../../../../components/uni-warehouse-select';
 import { UniMaterialSelect } from '../../../../../components/uni-material-select';
 import {
@@ -168,6 +169,8 @@ type OrderApi = {
 };
 
 type PageConfig = {
+  /** 编码规则页面代码 */
+  pageCode: string;
   headerTitle: string;
   persistenceId: string;
   createButtonText: string;
@@ -607,6 +610,7 @@ export const AssemblyDisassemblyOrdersPage: React.FC<{
     const fieldFormValues = order.id != null ? await loadOrderFormFieldValues(order.id) : {};
     createFormRef.current?.resetFields();
     createFormRef.current?.setFieldsValue({
+      code: order.code,
       warehouse_id: order.warehouse_id,
       warehouse_name: order.warehouse_name,
       _warehouse_name: order.warehouse_name,
@@ -695,6 +699,7 @@ export const AssemblyDisassemblyOrdersPage: React.FC<{
       const { standardValues, customData } = extractOrderFormValues(values);
       const editingId = isEditPage && editRouteId ? editRouteId : editingOrder?.id;
       const payload = {
+        code: standardValues.code || undefined,
         warehouse_id: standardValues.warehouse_id,
         warehouse_name: standardValues.warehouse_name || standardValues._warehouse_name || '',
         // 部门：没选时新建不传（后端取制单人所在部门），修改时显式传 null 表示清空
@@ -1430,7 +1435,18 @@ export const AssemblyDisassemblyOrdersPage: React.FC<{
               scrollToFirstError={{ behavior: 'smooth', block: 'center' }}
             >
         <Row gutter={16}>
-          <Col span={8}>
+          <Col span={6}>
+            <CodeField
+              pageCode={config.pageCode}
+              name="code"
+              label={config.orderCodeLabel}
+              required
+              autoGenerateOnCreate={isCreatePage}
+              documentId={isEditPage ? editRouteId : undefined}
+              formRef={createFormRef}
+            />
+          </Col>
+          <Col span={6}>
             <UniWarehouseSelect
               name="warehouse_id"
               label={t('app.kuaizhizao.warehouseCommon.colWarehouse')}
@@ -1449,7 +1465,7 @@ export const AssemblyDisassemblyOrdersPage: React.FC<{
               }}
             />
           </Col>
-          <Col span={8}>
+          <Col span={6}>
             <ProFormDatePicker
               name={config.dateField}
               label={config.dateLabel}
@@ -1457,7 +1473,7 @@ export const AssemblyDisassemblyOrdersPage: React.FC<{
               fieldProps={{ style: { width: '100%' } }}
             />
           </Col>
-          <Col span={8}>
+          <Col span={6}>
             <ProFormSelect
               name="department_id"
               label={t('app.kuaizhizao.warehouseCommon.fieldDepartment')}

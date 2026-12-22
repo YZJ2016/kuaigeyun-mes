@@ -118,6 +118,7 @@ import TenantSelector from '../components/tenant-selector';
 import TopBarSearch from '../components/TopBarSearch';
 import UniTabs from '../components/uni-tabs';
 import TechStackModal from '../components/tech-stack-modal';
+import { MODAL_CONFIG } from '../components/layout-templates';
 import { HeaderClientDownloadButton } from '../components/header-client-download';
 import IterationFloatButton from '../components/iteration-float-button';
 import { UniImHeaderButton } from '../components/uni-im/UniImHeaderButton';
@@ -216,6 +217,23 @@ function extractAppRootCodeFromMenuPath(path: string | undefined): string | null
   const normalized = path.replace(/\/$/, '');
   const match = normalized.match(/^\/apps\/([^/]+)$/);
   return match?.[1] ?? null;
+}
+
+/** 分组（type:'group'）在 rc-menu 中不递增层级，按分组祖先数补偿的每级缩进像素（19-82） */
+const MENU_GROUP_LEVEL_INDENT_PX = 16;
+
+function resolveMenuGroupIndentPx(item: unknown): number {
+  const count = (item as { menuGroupAncestorCount?: unknown })?.menuGroupAncestorCount;
+  return typeof count === 'number' && count > 0 ? count * MENU_GROUP_LEVEL_INDENT_PX : 0;
+}
+
+/** 给菜单渲染内容补分组层级缩进；无分组祖先时原样返回，避免多余包裹节点 */
+function withMenuGroupIndent(item: unknown, node: React.ReactNode): React.ReactNode {
+  const px = resolveMenuGroupIndentPx(item);
+  if (!px || node == null) return node;
+  return (
+    <span style={{ display: 'inline-block', width: '100%', paddingLeft: px, boxSizing: 'border-box' }}>{node}</span>
+  );
 }
 
 function isSidebarAppGroupTitleItem(item: { key?: React.Key; className?: string }): boolean {
@@ -1195,7 +1213,7 @@ export default function BasicLayout({ children }: { children: React.ReactNode })
    * 将 MenuTree 转换为 MenuDataItem
    * 支持应用菜单的国际化翻译
    */
-  const convertMenuTreeToMenuDataItem = React.useCallback((menu: MenuTree, isAppMenu: boolean = false, depth: number = 0): MenuDataItem => {
+  const convertMenuTreeToMenuDataItem = React.useCallback((menu: MenuTree, isAppMenu: boolean = false, depth: number = 0, groupAncestors: number = 0): MenuDataItem => {
     // 图标唯一真源：manifest / 库表 icon 键 → ManufacturingIcons 预置表。禁止 path/名称猜测、禁止 DynamicIcon。
     // Lucide PascalCase（好力 GO 等）经 resolveMenuIconComponent 归一为 camelCase / kebab。
     let iconElement: React.ReactNode = undefined;
@@ -1229,6 +1247,16 @@ export default function BasicLayout({ children }: { children: React.ReactNode })
       menuName = translateMenuName(menuNameKey, t, menu.path);
     }
 
+    // type:'group' 的分组在 rc-menu 里不递增层级，其子项会与上级标题贴在同一列；
+    // 统计分组祖先数，渲染时补偿缩进（19-82）。
+    const rendersAsGroup =
+      meta?.type === 'group' ||
+      (isAppMenu &&
+        !menu.path &&
+        !!menu.children?.length &&
+        typeof menuNameKey === 'string' &&
+        menuNameKey.includes('.menu.group.'));
+
     const menuItem: PermissionMenuDataItem = {
       path: menu.path == null ? undefined : menu.path, // 确保 path 不为 null，避免 @umijs/route-utils mergePath 报错
       name: menuName,
@@ -1238,9 +1266,10 @@ export default function BasicLayout({ children }: { children: React.ReactNode })
       key: menu.uuid || menu.path, // 添加 key 字段，ProLayout 需要
       // 如果菜单有子项，确保子项也有 key（应用菜单的子项也是应用菜单）
       children: menu.children && menu.children.length > 0
-        ? menu.children.map(child => convertMenuTreeToMenuDataItem(child, isAppMenu, depth + 1))
+        ? menu.children.map(child => convertMenuTreeToMenuDataItem(child, isAppMenu, depth + 1, groupAncestors + (rendersAsGroup ? 1 : 0)))
         : undefined,
     };
+    (menuItem as unknown as Record<string, unknown>).menuGroupAncestorCount = groupAncestors;
     const metaAnyOf = meta?.menu_permission_any_of;
     if (Array.isArray(metaAnyOf) && metaAnyOf.length > 0) {
       (menuItem as PermissionMenuDataItem).permissionCodes = metaAnyOf.map((code) => String(code));
@@ -3284,9 +3313,10 @@ export default function BasicLayout({ children }: { children: React.ReactNode })
             if (systemPaths.length > 0) prefetchSystemRoutes(systemPaths);
           };
           // 保持 ProLayout 原生结构，仅克隆挂上悬停预取（不包裹额外节点、不叠布局样式）。
-          return React.isValidElement(defaultDom)
+          const submenuDom = React.isValidElement(defaultDom)
             ? React.cloneElement(defaultDom as React.ReactElement, { onMouseEnter: handleEnter })
             : defaultDom;
+          return withMenuGroupIndent(item, submenuDom);
         }}
         menuItemRender={(item: any, dom) => {
           // APP 菜单加载占位：首次拉取 navigation-tree 期间的骨架行
@@ -3376,10 +3406,11 @@ export default function BasicLayout({ children }: { children: React.ReactNode })
             // 如果翻译后的名称与 dom 不一致，返回翻译后的名称
             // 否则直接返回 dom（因为 dom 可能已经是翻译后的）
             if (translatedName !== item.name && translatedName !== dom) {
-              return (
+              return withMenuGroupIndent(
+                item,
                 <span>
                   {translatedName}
-                </span>
+                </span>,
               );
             }
           }
@@ -3451,7 +3482,13 @@ export default function BasicLayout({ children }: { children: React.ReactNode })
                     prefetchSystemRoute(path);
                   }
                 }}
-                style={{ display: 'block', width: '100%', minWidth: 0 }}
+                style={{
+                  display: 'block',
+                  width: '100%',
+                  minWidth: 0,
+                  paddingLeft: resolveMenuGroupIndentPx(item) || undefined,
+                  boxSizing: 'border-box',
+                }}
               >
                 <Link
                   to={item.path}
@@ -3476,7 +3513,7 @@ export default function BasicLayout({ children }: { children: React.ReactNode })
             );
           }
           // 没有 path 或 disabled 的菜单项：直接返回 dom
-          return dom;
+          return withMenuGroupIndent(item, dom);
         }}
       >
         {isMobileOrTablet ? (
@@ -3656,7 +3693,7 @@ export default function BasicLayout({ children }: { children: React.ReactNode })
         open={shortcutHelpOpen}
         onCancel={() => setShortcutHelpOpen(false)}
         footer={null}
-        width={420}
+        width={MODAL_CONFIG.S}
         centered
       >
         <Typography.Paragraph type="secondary" style={{ marginBottom: 16 }}>

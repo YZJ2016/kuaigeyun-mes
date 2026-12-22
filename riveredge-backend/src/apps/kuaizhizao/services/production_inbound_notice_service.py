@@ -133,6 +133,159 @@ async def sync_production_inbound_notice_status_from_receipt(
     return await q.update(**update_fields)
 
 
+async def production_inbound_notice_item_occupancy(
+    tenant_id: int,
+    item_ids: Sequence[int],
+) -> Tuple[Dict[int, Decimal], Dict[int, Decimal]]:
+    """通知行被成品/半成品入库单占用的主、副数量。
+
+    保存窗口创建的是待入库草稿；草稿同样占用来源行，作废/删除单不计。
+    成品与半成品入库可能回链同一通知行，必须两边合计。
+    """
+    ids = [int(v) for v in item_ids if int(v or 0) > 0]
+    if not ids:
+        return {}, {}
+    from apps.kuaizhizao.models.finished_goods_receipt import FinishedGoodsReceipt
+    from apps.kuaizhizao.models.finished_goods_receipt_item import FinishedGoodsReceiptItem
+    from apps.kuaizhizao.models.semi_finished_goods_receipt import SemiFinishedGoodsReceipt
+    from apps.kuaizhizao.models.semi_finished_goods_receipt_item import (
+        SemiFinishedGoodsReceiptItem,
+    )
+
+    void_statuses = frozenset(
+        {"已取消", "cancelled", "CANCELLED", "已作废", "作废", "void", "VOID"}
+    )
+    qty_by_line: Dict[int, Decimal] = {}
+    aux_by_line: Dict[int, Decimal] = {}
+
+    async def accumulate(item_model: Any, header_model: Any) -> None:
+        rows = await item_model.filter(
+            tenant_id=tenant_id,
+            production_inbound_notice_item_id__in=ids,
+        ).values(
+            "receipt_id",
+            "production_inbound_notice_item_id",
+            "receipt_quantity",
+            "aux_quantity",
+        )
+        if not rows:
+            return
+        receipt_ids = sorted({int(row["receipt_id"]) for row in rows if row.get("receipt_id")})
+        active_receipt_ids = set(
+            await header_model.filter(
+                tenant_id=tenant_id,
+                id__in=receipt_ids,
+                deleted_at__isnull=True,
+            )
+            .exclude(status__in=list(void_statuses))
+            .values_list("id", flat=True)
+        )
+        for row in rows:
+            receipt_id = int(row.get("receipt_id") or 0)
+            if receipt_id not in active_receipt_ids:
+                continue
+            line_id = int(row.get("production_inbound_notice_item_id") or 0)
+            if line_id <= 0:
+                continue
+            qty_by_line[line_id] = qty_by_line.get(line_id, Decimal("0")) + Decimal(
+                str(row.get("receipt_quantity") or 0)
+            )
+            if row.get("aux_quantity") is not None:
+                aux_by_line[line_id] = aux_by_line.get(line_id, Decimal("0")) + Decimal(
+                    str(row.get("aux_quantity") or 0)
+                )
+
+    await accumulate(FinishedGoodsReceiptItem, FinishedGoodsReceipt)
+    await accumulate(SemiFinishedGoodsReceiptItem, SemiFinishedGoodsReceipt)
+    return qty_by_line, aux_by_line
+
+
+async def validate_production_inbound_notice_receipt_items(
+    tenant_id: int,
+    items: Sequence[Any],
+    *,
+    receipt_kind: str,
+    require_pullable_source: bool = True,
+) -> None:
+    """保存窗口创建生产入库前，按通知来源行复校可入库数量。"""
+    qty_by_line: Dict[int, Decimal] = {}
+    aux_by_line: Dict[int, Decimal] = {}
+    material_by_line: Dict[int, set[int]] = {}
+    for item in items or []:
+        line_id = int(getattr(item, "production_inbound_notice_item_id", 0) or 0)
+        if line_id <= 0:
+            continue
+        qty_by_line[line_id] = qty_by_line.get(line_id, Decimal("0")) + Decimal(
+            str(getattr(item, "receipt_quantity", 0) or 0)
+        )
+        aux_raw = getattr(item, "aux_quantity", None)
+        if aux_raw is not None:
+            aux_by_line[line_id] = aux_by_line.get(line_id, Decimal("0")) + Decimal(
+                str(aux_raw or 0)
+            )
+        material_by_line.setdefault(line_id, set()).add(
+            int(getattr(item, "material_id", 0) or 0)
+        )
+    if not qty_by_line:
+        return
+
+    line_ids = sorted(qty_by_line)
+    source_rows = await ProductionInboundNoticeItem.filter(
+        tenant_id=tenant_id,
+        id__in=line_ids,
+    ).all()
+    source_by_id = {int(row.id): row for row in source_rows}
+    missing = [line_id for line_id in line_ids if line_id not in source_by_id]
+    if missing:
+        raise ValidationError(f"生产入库通知明细不存在: {missing[0]}")
+
+    occupied_by_line, occupied_aux_by_line = await production_inbound_notice_item_occupancy(
+        tenant_id,
+        line_ids,
+    )
+    notice_ids = sorted({int(source_by_id[line_id].notice_id) for line_id in line_ids})
+    notices = await ProductionInboundNotice.filter(
+        tenant_id=tenant_id,
+        id__in=notice_ids,
+        deleted_at__isnull=True,
+    ).all()
+    notice_by_id = {int(row.id): row for row in notices}
+    approved_statuses = {"审核通过", "已通过", "已审核", "approved", "APPROVED"}
+    for line_id, requested_qty in qty_by_line.items():
+        source = source_by_id[line_id]
+        notice = notice_by_id.get(int(source.notice_id))
+        if not notice:
+            raise ValidationError(f"生产入库通知单不存在: {int(source.notice_id)}")
+        if require_pullable_source and (
+            str(notice.status or "").strip() != "待入库"
+            or str(notice.review_status or "").strip() not in approved_statuses
+        ):
+            raise BusinessLogicError("来源生产入库通知当前不可下推入库")
+        if str(source.receipt_kind or "finished_goods") != receipt_kind:
+            raise BusinessLogicError("生产入库明细类型必须与来源入库通知明细一致")
+        if material_by_line.get(line_id) != {int(source.material_id)}:
+            raise BusinessLogicError("生产入库明细物料必须与来源入库通知物料一致")
+        remaining = Decimal(str(source.notice_quantity or 0)) - occupied_by_line.get(
+            line_id, Decimal("0")
+        )
+        if requested_qty <= 0:
+            raise BusinessLogicError("入库通知下推入库数量必须大于 0")
+        if requested_qty > remaining + Decimal("0.000001"):
+            raise BusinessLogicError(
+                f"入库通知下推入库数量 {requested_qty} 超过可入库数量 {remaining}"
+            )
+        source_aux = getattr(source, "aux_quantity", None)
+        requested_aux = aux_by_line.get(line_id)
+        if source_aux is not None and requested_aux is not None:
+            remaining_aux = Decimal(str(source_aux or 0)) - occupied_aux_by_line.get(
+                line_id, Decimal("0")
+            )
+            if requested_aux > remaining_aux + Decimal("0.000001"):
+                raise BusinessLogicError(
+                    f"入库通知下推入库副数量 {requested_aux} 超过可入库副数量 {remaining_aux}"
+                )
+
+
 class ProductionInboundNoticeService(AppBaseService[ProductionInboundNotice]):
     def __init__(self) -> None:
         super().__init__(ProductionInboundNotice)
@@ -1126,6 +1279,10 @@ class ProductionInboundNoticeService(AppBaseService[ProductionInboundNotice]):
         items = await ProductionInboundNoticeItem.filter(
             tenant_id=tenant_id, notice_id__in=list(notice_by_id.keys())
         ).order_by("notice_id", "line_no", "id")
+        occupied_by_line, occupied_aux_by_line = await production_inbound_notice_item_occupancy(
+            tenant_id,
+            [int(item.id) for item in items],
+        )
         kw = (keyword or "").strip().lower()
         lines: List[Dict[str, Any]] = []
         for item in items:
@@ -1134,9 +1291,18 @@ class ProductionInboundNoticeService(AppBaseService[ProductionInboundNotice]):
             notice = notice_by_id.get(int(item.notice_id))
             if not notice:
                 continue
-            qty = float(item.notice_quantity or 0)
+            remaining_decimal = Decimal(str(item.notice_quantity or 0)) - occupied_by_line.get(
+                int(item.id), Decimal("0")
+            )
+            qty = float(max(remaining_decimal, Decimal("0")))
             if qty <= 0:
                 continue
+            remaining_aux = None
+            if item.aux_quantity is not None:
+                remaining_aux_decimal = Decimal(str(item.aux_quantity or 0)) - occupied_aux_by_line.get(
+                    int(item.id), Decimal("0")
+                )
+                remaining_aux = float(max(remaining_aux_decimal, Decimal("0")))
             caps = derive_production_inbound_notice_capabilities(
                 notice, has_items=True, has_warehouse=True
             )
@@ -1169,7 +1335,9 @@ class ProductionInboundNoticeService(AppBaseService[ProductionInboundNotice]):
                     "material_name": item.material_name,
                     "material_spec": item.material_spec,
                     "unit": item.material_unit or "件",
-                    "notice_quantity": qty,
+                    "notice_quantity": float(item.notice_quantity or 0),
+                    "pushed_quantity": float(occupied_by_line.get(int(item.id), Decimal("0"))),
+                    "remaining_quantity": qty,
                     "max_push_quantity": qty,
                     "receipt_kind": item.receipt_kind,
                     "warehouse_id": item.warehouse_id,
@@ -1180,6 +1348,7 @@ class ProductionInboundNoticeService(AppBaseService[ProductionInboundNotice]):
                     "production_date": item.production_date,
                     "expiry_date": item.expiry_date,
                     "aux_quantity": item.aux_quantity,
+                    "remaining_aux_quantity": remaining_aux,
                     "aux_unit": item.aux_unit,
                     "unit_conversion_rate": item.unit_conversion_rate,
                     "notes": item.notes,

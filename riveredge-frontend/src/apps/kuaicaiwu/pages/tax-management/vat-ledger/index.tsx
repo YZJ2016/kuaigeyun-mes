@@ -5,7 +5,8 @@ import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { App, Button, Descriptions, InputNumber, Modal, Space, Spin, Table, Typography } from 'antd';
 import { useTranslation } from 'react-i18next';
 import { useNavigate } from 'react-router-dom';
-import { ListPageTemplate } from '../../../../../components/layout-templates';
+import {
+  MODAL_CONFIG, ListPageTemplate } from '../../../../../components/layout-templates';
 import { ActionConfirmPopconfirm } from '../../../../../components/action-confirm';
 import { getApiErrorMessage } from '../../../../../utils/errorHandler';
 import { formatAmount } from '../../../../../utils/format';
@@ -191,7 +192,7 @@ const VatLedgerPage: React.FC = () => {
         open={drillOpen}
         onCancel={() => setDrillOpen(false)}
         footer={null}
-        width={900}
+        width={MODAL_CONFIG.L}
         destroyOnHidden
       >
         <Table
@@ -228,7 +229,7 @@ const VatLedgerPage: React.FC = () => {
         title={t(`${NS}.print`, { defaultValue: '打印预览' })}
         open={printOpen}
         onCancel={() => setPrintOpen(false)}
-        width={860}
+        width={MODAL_CONFIG.L}
         destroyOnHidden
         footer={
           <Space>

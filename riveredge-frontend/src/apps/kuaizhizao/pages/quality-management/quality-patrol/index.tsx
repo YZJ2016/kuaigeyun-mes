@@ -20,6 +20,7 @@ import { ArrowLeftOutlined, EyeOutlined, RollbackOutlined } from '@ant-design/ic
 import { useLocation, useNavigate } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import { UniTable } from '../../../../../components/uni-table';
+import CodeField from '../../../../../components/code-field';
 import { UniMaterialSelect } from '../../../../../components/uni-material-select';
 import { UniDropdown } from '../../../../../components/uni-dropdown';
 import {
@@ -639,6 +640,7 @@ const QualityPatrolPage: React.FC = () => {
       try {
         const planId = values.inspection_plan_id != null ? Number(values.inspection_plan_id) : undefined;
         const saved = (await qualityApi.qualityPatrol.create({
+          inspection_code: values.inspection_code || undefined,
           material_id: Number(values.material_id),
           material_code: values.material_code,
           material_name: values.material_name,
@@ -782,6 +784,16 @@ const QualityPatrolPage: React.FC = () => {
 
   const renderPatrolCreateFormFields = () => (
     <>
+      <Col span={12}>
+        <CodeField
+          pageCode="kuaizhizao-quality-quality-patrol"
+          name="inspection_code"
+          label={t('app.kuaizhizao.quality.common.columns.inspectionCode')}
+          required
+          autoGenerateOnCreate
+          formRef={createFormRef}
+        />
+      </Col>
       <Col span={12}>
         <UniMaterialSelect
           name="material_id"

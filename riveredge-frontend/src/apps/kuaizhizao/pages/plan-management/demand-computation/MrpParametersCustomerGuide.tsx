@@ -6,6 +6,7 @@ import { Button, Modal, Typography, Table } from 'antd'
 import { QuestionCircleOutlined } from '@ant-design/icons'
 import { useTranslation } from 'react-i18next'
 import { Trans } from 'react-i18next'
+import { MODAL_CONFIG } from '../../../../../components/layout-templates';
 
 const { Title, Paragraph, Text } = Typography
 
@@ -51,7 +52,7 @@ export const MrpParametersCustomerGuideTrigger: React.FC<{ size?: 'small' | 'med
         open={open}
         onCancel={() => setOpen(false)}
         footer={null}
-        width={720}
+        width={MODAL_CONFIG.M}
         destroyOnHidden
       >
         <Typography>

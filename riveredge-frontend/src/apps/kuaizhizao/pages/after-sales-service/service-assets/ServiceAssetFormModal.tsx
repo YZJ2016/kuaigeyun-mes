@@ -20,6 +20,7 @@ import {
   type ServiceAssetPayload,
 } from '../../../services/after-sales-service';
 import { getApiErrorMessage } from '../../../../../utils/errorHandler';
+import CodeField from '../../../../../components/code-field';
 
 const STATUS_OPTIONS = ['在用', '停用', '报废'];
 const CUSTOM_FIELD_TABLE = 'apps_kuaizhizao_service_assets';
@@ -131,6 +132,14 @@ const ServiceAssetFormModal: React.FC<ServiceAssetFormModalProps> = ({
       onFinish={handleFinish}
       initialValues={editing ?? { status: '在用' }}
     >
+      <CodeField
+        pageCode="kuaizhizao-after-sales-service-asset"
+        name="asset_code"
+        required
+        formRef={formRef}
+        documentId={editing?.id}
+        autoGenerateOnCreate={!editing}
+      />
       <Form.Item name="customer_name" hidden>
         <Input />
       </Form.Item>

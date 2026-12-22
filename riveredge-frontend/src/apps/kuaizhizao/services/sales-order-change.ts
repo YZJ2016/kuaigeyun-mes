@@ -159,10 +159,14 @@ export async function getSalesOrderChange(id: number): Promise<SalesOrderChange>
   return apiRequest(`/apps/kuaizhizao/sales-order-change-orders/${id}`);
 }
 
-export async function createSalesOrderChangeFromOrder(orderId: number, changeReason = '订单变更'): Promise<SalesOrderChange> {
+export async function createSalesOrderChangeFromOrder(
+  orderId: number,
+  changeReason = '订单变更',
+  changeCode?: string,
+): Promise<SalesOrderChange> {
   return apiRequest(`/apps/kuaizhizao/sales-order-change-orders/from-order/${orderId}`, {
     method: 'POST',
-    params: { change_reason: changeReason },
+    params: { change_reason: changeReason, change_code: changeCode || undefined },
   });
 }
 

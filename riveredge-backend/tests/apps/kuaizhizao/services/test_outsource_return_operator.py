@@ -45,7 +45,7 @@ async def test_return_uses_same_operator_for_document_and_stock(monkeypatch):
     monkeypatch.setattr(obj, "_resolve_receipt_for_return", AsyncMock(return_value=SimpleNamespace(id=8, warehouse_id=1, batch_number="batch", location_id=None, location_name=None)))
     monkeypatch.setattr(obj, "_validate_return_quantity", AsyncMock())
     monkeypatch.setattr(obj, "get_user_info", AsyncMock(return_value={"name": "退货经办人"}))
-    data = SimpleNamespace(code="fixture", outsource_work_order_id=1, outsource_work_order_code="fixture", quantity=Decimal(2), unit="pcs", return_reason="fixture", remarks="fixture")
+    data = SimpleNamespace(code="fixture", outsource_work_order_id=1, outsource_work_order_code="fixture", quantity=Decimal(2), unit="pcs", return_reason="fixture", remarks="fixture", attachments=None)
     result = await obj.create_product_return(1, data, 7)
     assert result is product_return
     assert decrease.call_args.kwargs["operator_id"] == 7

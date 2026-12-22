@@ -58,6 +58,7 @@ import type { ColumnsType } from 'antd/es/table';
 
 import { ArrowLeftOutlined } from '@ant-design/icons';
 import { UniTable } from '../../../../../components/uni-table';
+import CodeField from '../../../../../components/code-field';
 
 
 import { UniTableDetail } from '../../../../../components/uni-table-detail';
@@ -65,6 +66,7 @@ import { UniTableDetail } from '../../../../../components/uni-table-detail';
 import { rowActionKind } from '../../../../../components/uni-action';
 
 import {
+  MODAL_CONFIG,
 
   DetailDrawerTemplate,
 
@@ -1854,6 +1856,7 @@ const SupplierEvaluationsPage: React.FC = () => {
           setEditingPlan(full);
           ref.current?.resetFields();
           ref.current?.setFieldsValue({
+            code: full.code,
             name: full.name,
             period_type: full.period_type ?? 'annual',
             period_year: full.period_year ?? currentEvalYear(),
@@ -2126,6 +2129,24 @@ try {
 
           <Col span={12}>
 
+            <CodeField
+              pageCode="kuaizhizao-supplier-eval-plan"
+              name="code"
+              label={t(`${P}.colPlanCode`)}
+              required
+              autoGenerateOnCreate={!isEditPage}
+              documentId={isEditPage ? editRouteId : undefined}
+              formRef={planFormRef}
+            />
+
+          </Col>
+
+        </Row>
+
+        <Row gutter={16}>
+
+          <Col span={12}>
+
             <ProFormText
 
               name="name"
@@ -2304,6 +2325,24 @@ try {
 
   const evalFormFields = (
     <>
+        <Row gutter={16}>
+
+          <Col span={12}>
+
+            <CodeField
+              pageCode="kuaizhizao-supplier-eval"
+              name="code"
+              label={t(`${P}.colCode`)}
+              required
+              autoGenerateOnCreate={!isEditPage}
+              documentId={isEditPage ? editRouteId : undefined}
+              formRef={evalFormRef}
+            />
+
+          </Col>
+
+        </Row>
+
         <Row gutter={16}>
 
           <Col span={12}>
@@ -2528,14 +2567,14 @@ try {
 
           <Col span={12}>
 
-            <ProFormText
-
+            <CodeField
+              pageCode="kuaizhizao-supplier-eval-template"
               name="code"
-
               label={t(`${P}.colTemplateCode`)}
-
-              disabled={Boolean(editingTemplate)}
-
+              required
+              autoGenerateOnCreate={!isEditPage}
+              documentId={isEditPage ? editRouteId : undefined}
+              formRef={templateFormRef}
             />
 
           </Col>
@@ -3336,7 +3375,7 @@ try {
         title={t('core.extensionHost.supplierAuditPlan.modalTitle')}
         open={auditPlanGuideOpen}
         destroyOnHidden
-        width={920}
+        width={MODAL_CONFIG.L}
         footer={null}
         onCancel={() => setAuditPlanGuideOpen(false)}
       >

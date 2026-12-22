@@ -99,6 +99,7 @@ import {
   buildAntdPasswordRules,
   passwordPolicyHintLines,
 } from '../../../utils/passwordPolicy';
+import { MODAL_CONFIG } from '../../../components/layout-templates';
 const { Title, Text } = Typography;
 
 const SOCIAL_BRAND = {
@@ -1819,7 +1820,7 @@ const UserProfilePage: React.FC = () => {
         }}
         footer={null}
         destroyOnHidden
-        width={420}
+        width={MODAL_CONFIG.S}
       >
         <Typography.Paragraph type="secondary" style={{ textAlign: 'center', marginBottom: 12 }}>
           {t('pages.personal.profile.wecomBindModalHint')}

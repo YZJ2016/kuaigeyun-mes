@@ -12,11 +12,12 @@ import {
   ProFormText,
   ProFormTextArea,
 } from '@ant-design/pro-components';
-import { Alert, Card, Col, Row, Typography } from 'antd';
+import { Alert, Col, Row, Typography } from 'antd';
 import type { TFunction } from 'i18next';
 import type { NavigateFunction } from 'react-router-dom';
-import { FormModalGridBlock } from '../../../components/layout-templates';
+import { DetailDrawerSection, FormModalGridBlock } from '../../../components/layout-templates';
 import { UniDropdown } from '../../../components/uni-dropdown';
+import DocumentAttachmentsField from './DocumentAttachmentsField';
 import { buildPayableLedgerRecognitionOptions } from '../../../utils/documentLedgerRecognition';
 import { buildFutureDateShortcutFieldProps } from '../../../utils/futureDatePickerShortcuts';
 import { KUAIZHIZAO_OUTSOURCE_ORDER_FIELD_RESOURCE } from '../constants/fieldPermissionResources';
@@ -54,8 +55,8 @@ export type OutsourceCreateWorkOrder = {
 
 type SupplierOption = { id: number; code?: string; name?: string };
 
-/** FormModal grid 一行三列 */
-const COL_THIRD = { span: 8 } as const;
+/** FormModal grid 一行五列；与既有五列单据表头一致使用精确五分之一宽 */
+const COL_FIFTH = { flex: '0 0 20%', style: { minWidth: 0 } } as const;
 
 const fullWidthControlStyle = { width: '100%' } as const;
 
@@ -102,12 +103,12 @@ export function OutsourceOrderCreateFromSourceForm({
 
   return (
     <>
-      <FormModalGridBlock>
+      <FormModalGridBlock style={{ marginBottom: 16 }}>
         <Alert type="info" showIcon title={t('app.kuaizhizao.outsourceOrder.formSourceLocked')} />
       </FormModalGridBlock>
 
       <FormModalGridBlock>
-        <Card size="small" styles={{ body: { padding: '8px 12px' } }}>
+        <DetailDrawerSection titleAccent={false} title={t('app.kuaizhizao.outsourceOrder.sourceInfo')}>
           <Row gutter={[16, 4]}>
             {infoCell(t('app.kuaizhizao.outsourceOrder.colWorkOrderCode'), workOrder.code)}
             {infoCell(t('app.kuaizhizao.workReporting.colWorkOrderName'), workOrder.name)}
@@ -118,13 +119,13 @@ export function OutsourceOrderCreateFromSourceForm({
             {infoCell(t('app.kuaizhizao.outsourceHeader.requiredDate'), outsourceDateText(workOrder.required_date))}
             {infoCell(t('app.kuaizhizao.outsourceHeader.customer'), customerLabel)}
           </Row>
-        </Card>
+        </DetailDrawerSection>
       </FormModalGridBlock>
 
       <ProFormText name="work_order_operation_id" hidden />
 
       {/* UniDropdown 非 ProForm 内置字段，colProps 不进 Col；须 FormModalGridBlock（与交付项目 CustomerSelect 一致） */}
-      <FormModalGridBlock span={COL_THIRD.span}>
+      <FormModalGridBlock flex="0 0 20%" style={{ minWidth: 0 }}>
         <ProFormItem
           name="supplier_id"
           label={t('app.kuaizhizao.outsourceOrder.fieldSupplier')}
@@ -150,13 +151,13 @@ export function OutsourceOrderCreateFromSourceForm({
           />
         </ProFormItem>
       </FormModalGridBlock>
-      <OutsourceSupplierContactFields t={t} colProps={COL_THIRD} />
+      <OutsourceSupplierContactFields t={t} colProps={COL_FIFTH} />
 
       <ProFormDigit
         name="outsource_quantity"
         label={t('app.kuaizhizao.outsourceOrder.fieldOutsourceQty')}
         placeholder={t('app.kuaizhizao.outsourceOrder.placeholderOutsourceQty')}
-        colProps={COL_THIRD}
+        colProps={COL_FIFTH}
         rules={[
           { required: true, message: t('app.kuaizhizao.outsourceOrder.ruleEnterOutsourceQty') },
           {
@@ -182,7 +183,7 @@ export function OutsourceOrderCreateFromSourceForm({
         name="unit_price"
         label={t('app.kuaizhizao.outsourceOrder.fieldUnitPrice')}
         placeholder={t('app.kuaizhizao.outsourceOrder.placeholderUnitPrice')}
-        colProps={COL_THIRD}
+        colProps={COL_FIFTH}
         min={0}
         fieldProps={{ precision: 2, style: fullWidthControlStyle }}
       />
@@ -190,7 +191,7 @@ export function OutsourceOrderCreateFromSourceForm({
       <ProFormSelect
         name="payable_recognition"
         label={t('field.document.ledgerRecognition')}
-        colProps={COL_THIRD}
+        colProps={COL_FIFTH}
         fieldProps={{ style: fullWidthControlStyle }}
         options={buildPayableLedgerRecognitionOptions(t).map((opt) =>
           opt.value === 'on_receipt'
@@ -203,18 +204,18 @@ export function OutsourceOrderCreateFromSourceForm({
         )}
         rules={[{ required: true, message: t('field.document.ledgerRecognitionRequired') }]}
       />
-      <OutsourcePriceFields colProps={COL_THIRD} />
+      <OutsourcePriceFields colProps={COL_FIFTH} />
       <OutsourceTaxAmountFields
         resource={KUAIZHIZAO_OUTSOURCE_ORDER_FIELD_RESOURCE}
         quantityName="outsource_quantity"
         unitPriceName="unit_price"
-        colProps={COL_THIRD}
+        colProps={COL_FIFTH}
       />
-      <OutsourceDateFields t={t} colProps={COL_THIRD} />
-      <OutsourceDepartmentField colProps={COL_THIRD} />
+      <OutsourceDateFields t={t} colProps={COL_FIFTH} />
+      <OutsourceDepartmentField colProps={COL_FIFTH} />
       <OutsourcePriorityField
         t={t}
-        colProps={COL_THIRD}
+        colProps={COL_FIFTH}
         options={priorityOptions}
         loading={priorityLoading}
         initialValue={workOrder.priority ?? undefined}
@@ -224,7 +225,7 @@ export function OutsourceOrderCreateFromSourceForm({
         name="planned_start_date"
         label={t('app.kuaizhizao.outsourceOrder.fieldPlannedStart')}
         placeholder={t('app.kuaizhizao.outsourceOrder.placeholderPlannedStart')}
-        colProps={COL_THIRD}
+        colProps={COL_FIFTH}
         formItemProps={formDateFormItemProps}
         fieldProps={{ showTime: true, style: fullWidthControlStyle }}
       />
@@ -233,7 +234,7 @@ export function OutsourceOrderCreateFromSourceForm({
         name="planned_end_date"
         label={t('app.kuaizhizao.outsourceOrder.fieldPlannedEnd')}
         placeholder={t('app.kuaizhizao.outsourceOrder.placeholderPlannedEnd')}
-        colProps={COL_THIRD}
+        colProps={COL_FIFTH}
         formItemProps={formDateFormItemProps}
         fieldProps={buildFutureDateShortcutFieldProps({
           getForm: () => formRef.current,
@@ -244,13 +245,27 @@ export function OutsourceOrderCreateFromSourceForm({
         })}
       />
 
-      <ProFormTextArea
-        name="remarks"
-        label={t('common.remark')}
-        placeholder={t('app.kuaizhizao.outsourceOrder.placeholderRemarks')}
-        colProps={{ span: 24 }}
-        fieldProps={{ rows: 2 }}
-      />
+      <FormModalGridBlock>
+        <DetailDrawerSection titleAccent={false} title={t('app.uniDetail.sectionLines')}>
+          <ProFormTextArea
+            name="remarks"
+            label={t('common.remark')}
+            placeholder={t('app.kuaizhizao.outsourceOrder.placeholderRemarks')}
+            colProps={{ span: 24 }}
+            fieldProps={{ rows: 2 }}
+          />
+        </DetailDrawerSection>
+      </FormModalGridBlock>
+
+      <FormModalGridBlock>
+        <DetailDrawerSection
+          titleAccent={false}
+          title={t('app.uniDetail.sectionAttachments')}
+          marginBottom={0}
+        >
+          <DocumentAttachmentsField category="outsource_order_attachments" label={false} />
+        </DetailDrawerSection>
+      </FormModalGridBlock>
     </>
   );
 }

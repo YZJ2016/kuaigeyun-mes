@@ -23,6 +23,7 @@ import {
 import { ThunderboltOutlined } from '@ant-design/icons';
 import { useTranslation } from 'react-i18next';
 import { UniTableDetailHeader } from '../../../../../components/uni-table-detail';
+import CodeField from '../../../../../components/code-field';
 import { UniWarehouseSelect } from '../../../../../components/uni-warehouse-select';
 import { UniDropdown } from '../../../../../components/uni-dropdown';
 import {
@@ -46,6 +47,7 @@ import {
 import { useWarehouseDepartmentOptions } from '../../warehouse-management/shared/warehouseDepartmentOptions';
 
 const LINE_CONTROL_SIZE = 'small';
+const HEADER_FIVE_COL_PROPS = { flex: '0 0 20%', style: { minWidth: 0 } } as const;
 
 type WorkOrderOption = {
   id: number;
@@ -377,11 +379,17 @@ export function ProductionInboundNoticeFormFields({
   formRef,
   isCreatePage,
   formKey,
+  lockWorkOrderSelection = false,
+  documentId,
 }: {
   formRef: React.RefObject<ProFormInstance | undefined>;
   isCreatePage: boolean;
   /** 表单实例标识（新建 / 各编辑页各不相同）：经办部门默认值每次进入表单只补一次 */
   formKey: string;
+  /** 取单进入新建页时锁定工单，避免 request 下拉尚未加载导致只回显 id */
+  lockWorkOrderSelection?: boolean;
+  /** 编辑态单据 ID：用于全站统一编号可编辑性 */
+  documentId?: number | null;
 }) {
   const { t } = useTranslation();
   const quantityDecimals = useNumericPrecisionPlaces('quantity');
@@ -443,6 +451,7 @@ export function ProductionInboundNoticeFormFields({
       },
       {
         title: t('app.kuaizhizao.productionInboundNotice.form.lineMaterial'),
+        width: 240,
         render: (_value, row) => {
           const index = rowIndexOf(row);
           return (
@@ -556,9 +565,20 @@ export function ProductionInboundNoticeFormFields({
 
   return (
     <>
-      <Row gutter={16}>
-        <Col span={12}>
-          {isCreatePage ? (
+      <Row gutter={16} wrap={false}>
+        <Col {...HEADER_FIVE_COL_PROPS}>
+          <CodeField
+            pageCode="kuaizhizao-production-inbound-notice"
+            name="notice_code"
+            label={t('app.kuaizhizao.productionInboundNotice.columns.noticeCode')}
+            required
+            autoGenerateOnCreate={isCreatePage}
+            documentId={isCreatePage ? undefined : documentId}
+            formRef={formRef}
+          />
+        </Col>
+        <Col {...HEADER_FIVE_COL_PROPS}>
+          {isCreatePage && !lockWorkOrderSelection ? (
             <ProFormSelect
               name="work_order_id"
               label={t('app.kuaizhizao.productionInboundNotice.columns.workOrder')}
@@ -594,17 +614,14 @@ export function ProductionInboundNoticeFormFields({
             />
           )}
         </Col>
-        <Col span={12}>
-          <ProFormText name="notice_code" label={t('app.kuaizhizao.productionInboundNotice.columns.noticeCode')} />
-        </Col>
         {/* 表头产品、车间是工单的快照（只读，后端只认工单） */}
-        <Col span={12}>
+        <Col {...HEADER_FIVE_COL_PROPS}>
           <ProFormText name="product_name" label={t('app.kuaizhizao.productionInboundNotice.columns.product')} readonly />
         </Col>
-        <Col span={12}>
+        <Col {...HEADER_FIVE_COL_PROPS}>
           <ProFormText name="workshop_name" label={t('app.kuaizhizao.warehouseInbound.field.workshop')} readonly />
         </Col>
-        <Col span={12}>
+        <Col {...HEADER_FIVE_COL_PROPS}>
           <UniWarehouseSelect
             name="warehouse_id"
             label={t('app.kuaizhizao.productionInboundNotice.columns.warehouse')}
@@ -631,14 +648,16 @@ export function ProductionInboundNoticeFormFields({
             }}
           />
         </Col>
-        <Col span={12}>
+      </Row>
+      <Row gutter={16} wrap={false}>
+        <Col {...HEADER_FIVE_COL_PROPS}>
           <ProFormDatePicker
             name="planned_inbound_date"
             label={t('app.kuaizhizao.productionInboundNotice.columns.plannedInboundDate')}
             width="100%"
           />
         </Col>
-        <Col span={12}>
+        <Col {...HEADER_FIVE_COL_PROPS}>
           <ProFormItem
             name="department_id"
             label={t('field.document.department')}
@@ -656,7 +675,7 @@ export function ProductionInboundNoticeFormFields({
           </ProFormItem>
         </Col>
       </Row>
-      <ProFormText name="work_order_id" hidden />
+      {(!isCreatePage || lockWorkOrderSelection) && <ProFormText name="work_order_id" hidden />}
       <ProFormText name="warehouse_name" hidden />
       <div className="uni-table-detail" style={{ width: '100%' }}>
         <UniTableDetailHeader title={t('app.kuaizhizao.productionInboundNotice.form.linesSection')} required />

@@ -11,6 +11,7 @@ import {
   validateSerialNumbersCount,
 } from './parseSerialNumbersImport';
 import { MODAL_ISOLATE_POINTER_PROPS } from '../../utils/modalEventIsolation';
+import { MODAL_CONFIG } from '../layout-templates';
 
 const { Dragger } = Upload;
 const { TextArea } = Input;
@@ -165,7 +166,7 @@ const SerialNumbersImportModal: React.FC<SerialNumbersImportModalProps> = ({
       open={open}
       onCancel={onCancel}
       onOk={handleOk}
-      width={640}
+      width={MODAL_CONFIG.M}
       destroyOnHidden
       okText="确定"
       maskProps={{ ...MODAL_ISOLATE_POINTER_PROPS }}

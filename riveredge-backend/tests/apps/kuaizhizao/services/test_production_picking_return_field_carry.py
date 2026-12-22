@@ -41,7 +41,7 @@ from apps.kuaizhizao.utils.production_line_fields import (
     inherit_return_line_from_picking_line,
     resolve_line_numbers,
 )
-from infra.exceptions.exceptions import BusinessLogicError
+from infra.exceptions.exceptions import BusinessLogicError, ValidationError
 
 
 class _FakeTx:
@@ -437,6 +437,8 @@ def _return_create_env(stack: ExitStack, *, picking_lines: List[Any], source_dep
 
     def _picking_filter(*args: Any, **kwargs: Any):
         picking_calls.append(dict(kwargs))
+        if "id__in" in kwargs:
+            return _Rows([_picking_header(status="已领料")])
         return _ValuesListStub(source_department)
 
     stack.enter_context(patch.object(ws.ProductionPicking, "filter", new=_picking_filter))
@@ -466,6 +468,7 @@ def _return_create_env(stack: ExitStack, *, picking_lines: List[Any], source_dep
 
     service = ws.ProductionReturnService()
     service.batch_work_orders_have_returnable_picking = AsyncMock(return_value={501: True})
+    service._occupied_return_quantity_by_picking_item = AsyncMock(return_value={})
     service.get_user_info = AsyncMock(return_value={"name": "制单人"})
     service.generate_code = AsyncMock(return_value="PR7101")
     rec["picking_calls"] = picking_calls
@@ -529,6 +532,29 @@ def test_return_create_links_picking_line_and_carries_line_information():
     assert result.attachments == attachments
 
 
+def test_return_create_rejects_quantity_above_source_line_remaining():
+    with ExitStack() as stack:
+        service, _rec = _return_create_env(
+            stack, picking_lines=[_picking_line(71, 11, **_PICKED)], source_department=("2", "生产部")
+        )
+        service._occupied_return_quantity_by_picking_item.return_value = {71: 25}
+        data = _return_create_data(items=[_return_item_payload(11, picking_item_id=71, return_quantity=6)])
+        with pytest.raises(BusinessLogicError, match="超过可退数量"):
+            asyncio.run(service.create_production_return(1, data, created_by=3))
+
+
+def test_return_create_rejects_picking_line_from_another_picking():
+    with ExitStack() as stack:
+        service, _rec = _return_create_env(
+            stack,
+            picking_lines=[_picking_line(71, 11, picking_id=8002, **_PICKED)],
+            source_department=("2", "生产部"),
+        )
+        data = _return_create_data(items=[_return_item_payload(11, picking_item_id=71)])
+        with pytest.raises(ValidationError, match="不属于当前选择的领料单"): 
+            asyncio.run(service.create_production_return(1, data, created_by=3))
+
+
 def test_return_create_department_falls_back_to_creator_department():
     with ExitStack() as stack:
         service, rec = _return_create_env(
@@ -550,11 +576,11 @@ def test_return_create_explicit_department_name_comes_from_master_data():
         data = _return_create_data(department_id=9, department_name="页面上的旧名字")
         asyncio.run(service.create_production_return(1, data, created_by=3))
 
-    # 传了部门 id：名称以部门主数据为准，也不再去读来源领料单
+    # 传了部门 id：名称以部门主数据为准；来源领料单只参与行校验，不再为取部门按单头 id 查询
     assert rec["department_calls"] == [{"department_id": 9, "fallback_user_id": None}]
     assert rec["header"]["department_id"] == 9
     assert rec["header"]["department_name"] == "质检部"
-    assert rec["picking_calls"] == []
+    assert not any(call.get("id") == 8001 for call in rec["picking_calls"])
 
 
 def test_return_update_snapshots_department_name_and_saves_attachments():

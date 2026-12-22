@@ -19,6 +19,7 @@ import dayjs from 'dayjs';
 import type { ColumnsType } from 'antd/es/table';
 import { renderDocumentStatusTag } from '../../../../../utils/documentLifecycleStatusTag';
 import { UniTable } from '../../../../../components/uni-table';
+import CodeField from '../../../../../components/code-field';
 import {
   DOCUMENT_DETAIL_PAGE_TITLE_STYLE,
   DocumentFormPageHeaderActions,
@@ -305,6 +306,7 @@ const ToolRepairsPage: React.FC = () => {
         await loadOptions();
         formRef.current?.resetFields();
         formRef.current?.setFieldsValue({
+          document_no: repairDetail.document_no,
           tool_id: repairDetail.tool_id,
           scheme_id: repairDetail.scheme_id,
           repair_date: repairDetail.repair_date ? dayjs(repairDetail.repair_date) : dayjs(),
@@ -763,6 +765,17 @@ const ToolRepairsPage: React.FC = () => {
   const renderToolRepairFormFields = () => (
     <>
       <Row gutter={16}>
+        <Col span={12}>
+          <CodeField
+            pageCode="kuaizhizao-tool-repair"
+            name="document_no"
+            label={t(`${P}.col.documentNo`)}
+            required
+            autoGenerateOnCreate={!isEditPage}
+            documentId={isEditPage ? editRouteId : undefined}
+            formRef={formRef}
+          />
+        </Col>
         <Col span={12}>
           <ProFormSelect
             name="tool_id"

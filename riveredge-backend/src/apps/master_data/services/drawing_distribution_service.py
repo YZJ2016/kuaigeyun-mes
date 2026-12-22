@@ -24,7 +24,7 @@ from apps.master_data.schemas.drawing_distribution_schemas import (
     DrawingDistributionResponse,
     DrawingDistributionUpdate,
 )
-from core.utils.timezone_utils import resolve_business_datetime, today_site_str
+from core.utils.timezone_utils import resolve_business_datetime
 from infra.exceptions.exceptions import NotFoundError, ValidationError
 from infra.models.user import User
 
@@ -138,12 +138,12 @@ class DrawingDistributionService:
 
     @staticmethod
     async def _next_code(tenant_id: int) -> str:
-        day = today_site_str().replace("-", "")
-        prefix = f"TF{day}"
-        count = await DrawingDistribution.filter(
-            tenant_id=tenant_id, code__startswith=prefix
-        ).count()
-        return f"{prefix}{count + 1:03d}"
+        from core.services.business.code_generation_service import CodeGenerationService
+
+        return await CodeGenerationService.generate_code(
+            tenant_id=tenant_id,
+            rule_code="DRAWING_DISTRIBUTION_CODE",
+        )
 
     @staticmethod
     async def _replace_lines(

@@ -55,6 +55,7 @@ import { InspectionSamplingSpecFields } from './InspectionSamplingSpecFields';
 import { InspectionSamplingTypeTag, InspectionValueTypeTag } from './inspectionStepTableBadges';
 
 export type { InspectionPlanStepItem } from '../types/inspectionStepSpec';
+import { MODAL_CONFIG } from '../../../components/layout-templates';
 
 function stepRowId(step: InspectionPlanStepItem, index: number): string {
   return step.step_key || `step-${index}`;
@@ -666,7 +667,7 @@ export const InspectionPlanStepEditor: React.FC<InspectionPlanStepEditorProps> =
         open={stepModalVisible}
         onCancel={closeStepModal}
         destroyOnHidden
-        width={560}
+        width={MODAL_CONFIG.S}
         zIndex={stepModalZIndex}
         maskProps={{ ...MODAL_ISOLATE_POINTER_PROPS }}
         wrapProps={{ ...MODAL_ISOLATE_POINTER_PROPS }}

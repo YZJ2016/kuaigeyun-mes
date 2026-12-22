@@ -34,6 +34,7 @@ import {
   documentAttachmentsFromRecord,
 } from '../../../components/DocumentAttachmentsReadonly';
 import { UniTable, type UniTableRequestMeta } from '../../../../../components/uni-table';
+import CodeField from '../../../../../components/code-field';
 import {
   DOCUMENT_DETAIL_PAGE_TITLE_STYLE,
   DocumentFormPageHeaderActions,
@@ -491,6 +492,7 @@ const CustomerMaterialRegistrationPage: React.FC = () => {
       throw new Error('no customer');
     }
     const payload: any = {
+      registration_code: values.registration_code || undefined,
       customer_id: Number(values.customer_id),
       customer_name: values.customer_name || '',
       registration_date: coerceFormDate(values.registration_date)?.format('YYYY-MM-DD HH:mm:ss'),
@@ -1515,6 +1517,18 @@ const CustomerMaterialRegistrationPage: React.FC = () => {
           }}
           style={{ marginBottom: 16 }}
         />
+        <Row gutter={16}>
+          <Col span={12}>
+            <CodeField
+              pageCode="kuaizhizao-warehouse-customer-material-registration"
+              name="registration_code"
+              label={t('app.kuaizhizao.warehouseCommon.colCode')}
+              required
+              autoGenerateOnCreate
+              formRef={formRef}
+            />
+          </Col>
+        </Row>
         <Row gutter={16}>
             <Col span={12}>
             <ProForm.Item

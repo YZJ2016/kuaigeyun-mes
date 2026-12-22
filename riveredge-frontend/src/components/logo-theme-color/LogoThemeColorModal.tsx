@@ -9,6 +9,7 @@ import {
   extractDistinctLogoThemeColors,
   type ExtractedThemeColor,
 } from '../../utils/extractLogoThemeColors';
+import { MODAL_CONFIG } from '../layout-templates';
 
 export type LogoThemeColorModalProps = {
   open: boolean;
@@ -99,7 +100,7 @@ export const LogoThemeColorModal: React.FC<LogoThemeColorModalProps> = ({
           </Button>
         </Space>
       }
-      width={560}
+      width={MODAL_CONFIG.S}
     >
       <Typography.Paragraph type="secondary" style={{ marginTop: 0 }}>
         {t('pages.system.siteSettings.logoThemeColorHint')}

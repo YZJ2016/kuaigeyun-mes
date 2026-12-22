@@ -14,6 +14,7 @@ import {
   mrpExceptionTagColor,
   type MrpExceptionRow,
 } from './mrpExceptionHelpers'
+import { MODAL_CONFIG } from '../../../../../../components/layout-templates';
 
 type PlannedOrderRow = {
   qty?: number
@@ -285,7 +286,7 @@ export const MrpMaterialPlanPanel: React.FC<MrpMaterialPlanPanelProps> = ({
       title={title}
       open={open}
       onCancel={onClose}
-      width={720}
+      width={MODAL_CONFIG.M}
       destroyOnHidden
       footer={
         <Space wrap>

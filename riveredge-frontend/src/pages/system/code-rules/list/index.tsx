@@ -8,12 +8,10 @@
 import React, { useRef, useState, useEffect, useCallback, useMemo } from 'react';
 import { useTranslation } from 'react-i18next';
 import { ProForm, ProFormText, ProFormTextArea, ProFormSwitch, ProFormInstance } from '@ant-design/pro-components';
-import { App, Button, Alert, theme, Space, Collapse, Spin } from 'antd';
-import { DatabaseOutlined } from '@ant-design/icons';
+import { App, Button, theme, Space } from 'antd';
 import { toolbarBatchEnableIcon, toolbarLoadPresetIcon } from '../../../../components/uni-table/toolbarActionSpec';
-import { Lightbulb } from 'lucide-react';
 import { TwoColumnLayout } from '../../../../components/layout-templates';
-import { FEATURE_PAGE_LIST_ITEM_CLASS, FEATURE_PAGE_RIGHT_PANEL_HEADER_STYLE, FEATURE_PAGE_RIGHT_PANEL_NAME_STYLE, FEATURE_PAGE_RIGHT_PANEL_PATH_STYLE, FEATURE_PAGE_RIGHT_PANEL_TITLE_ROW_STYLE } from '../../../../components/layout-templates/constants';
+import { FEATURE_PAGE_RIGHT_PANEL_HEADER_STYLE, FEATURE_PAGE_RIGHT_PANEL_NAME_STYLE, FEATURE_PAGE_RIGHT_PANEL_PATH_STYLE, FEATURE_PAGE_RIGHT_PANEL_TITLE_ROW_STYLE } from '../../../../components/layout-templates/constants';
 import {
   createCodeRule,
   updateCodeRule,
@@ -44,78 +42,13 @@ import {
   buildMenuPathNameMap,
   enrichPagesWithMenuNames,
 } from '../../../../utils/featurePageDisplay';
-import { useNavigationMenuTreeQuery } from '../../../../hooks/useNavigationMenuTreeQuery';
+import {
+  buildFeaturePageMenuTree,
+  collectTreeBranchKeys,
+  useNavigationMenuTreeQuery,
+} from '../../../../hooks/useNavigationMenuTreeQuery';
+import type { DataNode } from 'antd/es/tree';
 import { useTrialRunMode } from '../../../../hooks/useTrialRunMode';
-import { StatusTag } from '../../../../constants/statusBadges';
-
-// 去除未使用的 Text, Paragraph
-
-/**
- * 单个功能页面列表项（memo 化，避免选中态变化导致整张列表重渲染）
- */
-interface PageListItemProps {
-  page: CodeRulePageConfig;
-  isSelected: boolean;
-  enabledTagText: string;
-  colors: {
-    primaryBg: string;
-    textSecondary: string;
-    split: string;
-  };
-  onSelect: (pageCode: string) => void;
-}
-
-const PageListItem: React.FC<PageListItemProps> = React.memo(
-  ({ page, isSelected, enabledTagText, colors, onSelect }: PageListItemProps) => {
-    const handleClick = useCallback(() => onSelect(page.pageCode), [onSelect, page.pageCode]);
-    return (
-      <div
-        className={`${FEATURE_PAGE_LIST_ITEM_CLASS} code-rule-page-item${isSelected ? ' is-selected' : ''}`}
-        onClick={handleClick}
-        style={{
-          padding: '10px 12px',
-          cursor: 'pointer',
-          backgroundColor: isSelected ? colors.primaryBg : undefined,
-          borderBottom: `1px solid ${colors.split}`,
-          display: 'flex',
-          justifyContent: 'space-between',
-          alignItems: 'center',
-        }}
-      >
-        <div style={{ flex: 1, minWidth: 0 }}>
-          <div
-            style={{
-              fontWeight: isSelected ? 500 : 400,
-              marginBottom: '4px',
-              overflow: 'hidden',
-              textOverflow: 'ellipsis',
-              whiteSpace: 'nowrap',
-            }}
-          >
-            {page.pageName}
-          </div>
-          <div
-            style={{
-              fontSize: '12px',
-              color: colors.textSecondary,
-              overflow: 'hidden',
-              textOverflow: 'ellipsis',
-              whiteSpace: 'nowrap',
-            }}
-          >
-            {page.codeFieldLabel}
-          </div>
-        </div>
-        {page.autoGenerate && (
-          <StatusTag color="success" style={{ marginLeft: '8px', flexShrink: 0 }}>
-            {enabledTagText}
-          </StatusTag>
-        )}
-      </div>
-    );
-  },
-);
-PageListItem.displayName = 'PageListItem';
 
 /**
  * 编号规则管理列表页面组件
@@ -538,35 +471,106 @@ const CodeRuleListPage: React.FC = () => {
   };
 
   /**
-   * 一次遍历同时完成过滤 + 按模块分组，避免 O(模块数 × 页面数) 的二次过滤
+   * 左栏菜单树（19-59、19-63）：按已开启应用的菜单层级展开，
+   * 叶子只显示单号名称（19-62），已启用仅保留绿色状态点（19-55）。
    */
-  const groupedPages = useMemo(() => {
-    if (!displayPageConfigs || displayPageConfigs.length === 0) {
-      return [] as { module: string; pages: CodeRulePageConfig[] }[];
+  const pageByCode = useMemo(() => {
+    const map = new Map<string, CodeRulePageConfig>();
+    for (const page of displayPageConfigs || []) {
+      if (page?.pageCode) map.set(page.pageCode, page);
     }
+    return map;
+  }, [displayPageConfigs]);
+
+  const renderPageLeafTitle = useCallback(
+    (pageCode: string) => {
+      const page = pageByCode.get(pageCode);
+      if (!page) return pageCode;
+      return (
+        <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6, minWidth: 0 }}>
+          <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+            {page.codeFieldLabel || page.pageName}
+          </span>
+          {page.autoGenerate ? (
+            <span
+              aria-label={t('pages.system.codeRules.enabled')}
+              style={{
+                display: 'inline-block',
+                width: 6,
+                height: 6,
+                borderRadius: '50%',
+                backgroundColor: token.colorSuccess,
+                flexShrink: 0,
+              }}
+            />
+          ) : null}
+        </span>
+      );
+    },
+    [pageByCode, t, token.colorSuccess],
+  );
+
+  const { pageTreeData, pageTreeExpandKeys } = useMemo(() => {
     const keyword = pageSearchValue.trim().toLowerCase();
-    const groups = new Map<string, CodeRulePageConfig[]>();
-    for (const page of displayPageConfigs) {
-      if (!page) continue;
-      if (keyword) {
-        const hit =
-          page.pageName?.toLowerCase().includes(keyword) ||
-          page.codeFieldLabel?.toLowerCase().includes(keyword) ||
-          page.pagePath?.toLowerCase().includes(keyword) ||
-          page.module?.toLowerCase().includes(keyword);
-        if (!hit) continue;
+    const filteredPages = (displayPageConfigs || []).filter((page) => {
+      if (!page) return false;
+      if (!keyword) return true;
+      return (
+        page.pageName?.toLowerCase().includes(keyword) ||
+        page.codeFieldLabel?.toLowerCase().includes(keyword) ||
+        page.pagePath?.toLowerCase().includes(keyword) ||
+        page.module?.toLowerCase().includes(keyword)
+      );
+    });
+
+    const { nodes, unmatchedPageCodes } = buildFeaturePageMenuTree(menuTree, filteredPages, t);
+
+    const toDataNode = (node: (typeof nodes)[number]): DataNode => ({
+      key: node.key,
+      title: node.pageCode ? renderPageLeafTitle(node.pageCode) : node.menuName || node.key,
+      children: node.children?.map(toDataNode),
+      isLeaf: !!node.pageCode,
+    });
+
+    const treeNodes: DataNode[] = nodes.map(toDataNode);
+
+    // 菜单树未覆盖的页面（路径未挂到任何菜单）按模块兜底分组，保证可配置不丢失
+    if (unmatchedPageCodes.length > 0) {
+      const fallbackGroups = new Map<string, CodeRulePageConfig[]>();
+      for (const pageCode of unmatchedPageCodes) {
+        const page = filteredPages.find((p) => p.pageCode === pageCode);
+        if (!page) continue;
+        const mod = page.module || '';
+        const list = fallbackGroups.get(mod);
+        if (list) list.push(page);
+        else fallbackGroups.set(mod, [page]);
       }
-      const mod = page.module || '';
-      if (!mod) continue;
-      const list = groups.get(mod);
-      if (list) {
-        list.push(page);
-      } else {
-        groups.set(mod, [page]);
+      for (const [module, modulePages] of fallbackGroups) {
+        treeNodes.push({
+          key: `fallback:${module}`,
+          title: module,
+          children: modulePages.map((page) => ({
+            key: `page:${page.pageCode}`,
+            title: renderPageLeafTitle(page.pageCode),
+            isLeaf: true,
+          })),
+        });
       }
     }
-    return Array.from(groups, ([module, pages]) => ({ module, pages }));
-  }, [displayPageConfigs, pageSearchValue]);
+
+    return {
+      pageTreeData: treeNodes,
+      pageTreeExpandKeys: collectTreeBranchKeys(treeNodes),
+    };
+  }, [displayPageConfigs, pageSearchValue, menuTree, t, renderPageLeafTitle]);
+
+  const [treeExpandedKeys, setTreeExpandedKeys] = useState<React.Key[]>([]);
+  useEffect(() => {
+    setTreeExpandedKeys((prev) => {
+      const next = new Set<React.Key>([...prev, ...pageTreeExpandKeys]);
+      return Array.from(next);
+    });
+  }, [pageTreeExpandKeys]);
 
   const selectedPage = useMemo(() => {
     if (!selectedPageCode) return undefined;
@@ -574,7 +578,7 @@ const CodeRuleListPage: React.FC = () => {
   }, [displayPageConfigs, selectedPageCode]);
 
   /**
-   * 稳定的回调引用，配合 PageListItem 的 React.memo 实现按需重渲染
+   * 稳定的回调引用，保证树节点选择时拿到最新的 allRules / pageConfigs
    */
   const handleSelectPageStable = useCallback(
     (pageCode: string) => handleSelectPage(pageCode),
@@ -583,20 +587,6 @@ const CodeRuleListPage: React.FC = () => {
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [allRules, pageConfigs],
   );
-
-  /**
-   * 列表项颜色 / 圆角集中传给子组件，使引用稳定，避免无关重渲染
-   */
-  const itemColors = useMemo(
-    () => ({
-      primaryBg: token.colorPrimaryBg,
-      textSecondary: token.colorTextSecondary,
-      split: token.colorSplit,
-    }),
-    [token.colorPrimaryBg, token.colorTextSecondary, token.colorSplit],
-  );
-
-  const enabledTagText = t('pages.system.codeRules.enabled');
 
   return (
     <TwoColumnLayout
@@ -677,91 +667,21 @@ const CodeRuleListPage: React.FC = () => {
             </Button>
           </div>,
         ],
-        leftContent: (
-        <div className="feature-page-divided-list">
-          {pageConfigsLoading ? (
-            <div style={{ textAlign: 'center', padding: '40px' }}>
-              <Spin size="large" />
-              <div style={{ marginTop: '16px', color: token.colorTextSecondary }}>
-                {t('pages.system.codeRules.loadingPageConfig')}
-              </div>
-            </div>
-          ) : (
-            <>
-              {pageConfigs.length < 10 && (
-                <Alert
-                  title={t('pages.system.codeRules.tip')}
-                  description={
-                    <div style={{ fontSize: '12px' }}>
-                      <p style={{ margin: 0, marginBottom: '6px' }}>
-                        {t('pages.system.codeRules.tipAppFilter')}
-                      </p>
-                      <Collapse
-                        size="small"
-                        items={[
-                          {
-                            key: '1',
-                            label: t('pages.system.codeRules.tipExpandLabel'),
-                            children: (
-                              <>
-                                <p style={{ margin: '0 0 6px 0' }}>{t('pages.system.codeRules.tipDescription')}</p>
-                                <ul style={{ margin: 0, paddingLeft: '20px' }}>
-                                  <li>{t('pages.system.codeRules.tipCheck1')} <code>isAutoGenerateEnabled</code> / <code>getPageRuleCode</code></li>
-                                  <li>{t('pages.system.codeRules.tipCheck2')} <code>code_rule_pages.py</code></li>
-                                  <li>{t('pages.system.codeRules.tipCheck3')} <code>codeRulePages.ts</code></li>
-                                </ul>
-                                <p style={{ margin: '6px 0 0 0', color: token.colorTextSecondary, display: 'flex', alignItems: 'flex-start', gap: 6 }}>
-                                  <Lightbulb size={14} strokeWidth={1.75} style={{ flexShrink: 0, marginTop: 2 }} aria-hidden />
-                                  <span>{t('pages.system.codeRules.tipSuggestion')}</span>
-                                </p>
-                              </>
-                            ),
-                          },
-                        ]}
-                        style={{ marginTop: '6px', background: 'transparent', border: 'none' }}
-                      />
-                    </div>
-                  }
-                  type="info"
-                  showIcon
-                  closable
-                  style={{ margin: '8px 8px 0' }}
-                />
-              )}
-              {groupedPages.map(({ module, pages }) => (
-                <div key={module}>
-                  <div
-                    style={{
-                      padding: '8px 12px',
-                      fontWeight: 500,
-                      fontSize: '14px',
-                      color: token.colorTextHeading,
-                      backgroundColor: token.colorFillAlter,
-                      display: 'flex',
-                      alignItems: 'center',
-                      gap: '8px',
-                      borderBottom: `1px solid ${token.colorSplit}`,
-                    }}
-                  >
-                    <DatabaseOutlined />
-                    {module}
-                  </div>
-                  {pages.map(page => (
-                    <PageListItem
-                      key={page.pageCode}
-                      page={page}
-                      isSelected={selectedPageCode === page.pageCode}
-                      enabledTagText={enabledTagText}
-                      colors={itemColors}
-                      onSelect={handleSelectPageStable}
-                    />
-                  ))}
-                </div>
-              ))}
-            </>
-          )}
-        </div>
-        ),
+        tree: {
+          treeData: pageTreeData,
+          selectedKeys: selectedPageCode ? [`page:${selectedPageCode}`] : [],
+          expandedKeys: treeExpandedKeys,
+          onExpand: (keys) => setTreeExpandedKeys(keys as React.Key[]),
+          onSelect: (keys) => {
+            const rawKey = String(keys[0] || '');
+            if (!rawKey.startsWith('page:')) return;
+            handleSelectPageStable(rawKey.slice('page:'.length));
+          },
+          blockNode: true,
+          loading: pageConfigsLoading,
+          loadingTip: t('pages.system.codeRules.loadingPageConfig'),
+          className: 'resource-category-tree',
+        },
       }}
       rightPanel={{
         header: selectedPage

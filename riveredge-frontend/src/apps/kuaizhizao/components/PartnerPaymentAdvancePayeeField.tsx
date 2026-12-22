@@ -12,6 +12,7 @@ import { useQuery } from '@tanstack/react-query';
 import { UniDropdown } from '../../../components/uni-dropdown';
 import { isPartnerEmployeeAdvancePaymentMethod } from '../../master-data/utils/paymentMethodMix';
 import { loadUserFormReferenceOptions } from '../../../utils/documentFormReferenceLoad';
+import { MODAL_CONFIG } from '../../../components/layout-templates';
 
 export type PartnerPaymentAdvancePayeeFieldHandle = {
   openIfNeeded: () => void;
@@ -106,7 +107,7 @@ export const PartnerPaymentAdvancePayeeField = forwardRef<
         onOk={confirmModal}
         onCancel={() => setOpen(false)}
         destroyOnHidden
-        width={400}
+        width={MODAL_CONFIG.S}
       >
         <div style={{ marginBottom: 8 }}>{t('app.kuaicaiwu.payment.advancePayee')}</div>
         <UniDropdown

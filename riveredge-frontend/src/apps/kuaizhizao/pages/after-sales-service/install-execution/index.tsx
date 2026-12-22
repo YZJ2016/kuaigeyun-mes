@@ -48,6 +48,7 @@ import {
 import {
   InstallExecutionFormModal,
   formatInstallStageLabel,
+  type InstallExecutionFormPreset,
 } from '../../../components/InstallExecutionFormModal';
 import InstallExecutionStageSteps from '../../../components/InstallExecutionStageSteps';
 import InstallExecutionTaskFormModal from '../../../components/InstallExecutionTaskFormModal';
@@ -79,6 +80,7 @@ type InstallWorkbenchScope = 'open' | '待派工' | '进行中' | '待验收';
 type PullSalesOrderCandidate = {
   id: number;
   order_code?: string;
+  customer_id?: number;
   customer_name?: string;
   status?: string;
   review_status?: string;
@@ -89,7 +91,9 @@ type PullSalesOrderCandidate = {
 type PullSalesDeliveryCandidate = {
   id: number;
   delivery_code?: string;
+  customer_id?: number;
   customer_name?: string;
+  sales_order_id?: number;
   sales_order_code?: string;
   status?: string;
   warehouse_name?: string;
@@ -113,6 +117,7 @@ const InstallExecutionPage: React.FC = () => {
   const settlementPerms = useResourcePermissions('kuaizhizao:service-settlement');
   const [formOpen, setFormOpen] = useState(false);
   const [editing, setEditing] = useState<InstallExecution | null>(null);
+  const [formPreset, setFormPreset] = useState<InstallExecutionFormPreset | undefined>(undefined);
   const [detailOpen, setDetailOpen] = useState(false);
   const [detailRow, setDetailRow] = useState<InstallExecution | null>(null);
   const [detailLoading, setDetailLoading] = useState(false);
@@ -284,6 +289,7 @@ const InstallExecutionPage: React.FC = () => {
 
   const openCreate = useCallback(() => {
     setEditing(null);
+    setFormPreset(undefined);
     setFormOpen(true);
   }, []);
 
@@ -320,6 +326,7 @@ const InstallExecutionPage: React.FC = () => {
             return {
               id: Number(row.id),
               order_code: row.order_code,
+              customer_id: row.customer_id != null ? Number(row.customer_id) : undefined,
               customer_name: row.customer_name,
               status: row.status,
               review_status: row.review_status,
@@ -334,22 +341,28 @@ const InstallExecutionPage: React.FC = () => {
         return { data: [], total: 0 };
       }
     },
-    onConfirm: async (keys) => {
-      const selectedIds = keys.map((k) => Number(k)).filter((id) => id > 0);
-      if (!selectedIds.length) {
+    onConfirm: async (_keys, selectedRows) => {
+      // spec 489：取单确认只带入第一张来源打开新建表单，保存才落库
+      const selected = (selectedRows || []).filter((row) => Number(row?.id) > 0);
+      if (!selected.length) {
         messageApi.warning(t('app.kuaizhizao.afterSalesTicket.selectSalesOrder'));
         return;
       }
-      try {
-        for (const selectedId of selectedIds) {
-          await installExecutionApi.pullFromSalesOrder({ sales_order_id: selectedId });
-        }
-        messageApi.success(t('app.kuaizhizao.installExecution.pullSuccess'));
-        pullFromSalesOrderQuery.closeModal();
-        reload();
-      } catch (error: unknown) {
-        messageApi.error(getApiErrorMessage(error, t('app.kuaizhizao.afterSalesTicket.pullFailed')));
+      if (selected.length > 1) {
+        messageApi.info(t('components.uniPullQuery.multiSelectedFirstOnly'));
       }
+      const row = selected[0];
+      if (!row.customer_id) {
+        messageApi.error(t('app.kuaizhizao.afterSalesTicket.pullFailed'));
+        return;
+      }
+      pullFromSalesOrderQuery.closeModal();
+      setEditing(null);
+      setFormPreset({
+        customer_id: Number(row.customer_id),
+        sales_order_id: row.id,
+      });
+      setFormOpen(true);
     },
   });
 
@@ -370,7 +383,9 @@ const InstallExecutionPage: React.FC = () => {
             return {
               id: Number(item.id),
               delivery_code: item.delivery_code,
+              customer_id: item.customer_id != null ? Number(item.customer_id) : undefined,
               customer_name: item.customer_name,
+              sales_order_id: item.sales_order_id != null ? Number(item.sales_order_id) : undefined,
               sales_order_code: item.sales_order_code,
               status: item.status,
               warehouse_name: item.warehouse_name,
@@ -386,22 +401,29 @@ const InstallExecutionPage: React.FC = () => {
         return { data: [], total: 0 };
       }
     },
-    onConfirm: async (keys) => {
-      const selectedIds = keys.map((k) => Number(k)).filter((id) => id > 0);
-      if (!selectedIds.length) {
+    onConfirm: async (_keys, selectedRows) => {
+      // spec 489：取单确认只带入第一张来源打开新建表单，保存才落库
+      const selected = (selectedRows || []).filter((row) => Number(row?.id) > 0);
+      if (!selected.length) {
         messageApi.warning(t('app.kuaizhizao.afterSalesTicket.selectSalesDelivery'));
         return;
       }
-      try {
-        for (const selectedId of selectedIds) {
-          await installExecutionApi.pullFromSalesDelivery({ sales_delivery_id: selectedId });
-        }
-        messageApi.success(t('app.kuaizhizao.installExecution.pullSuccess'));
-        pullFromSalesDeliveryQuery.closeModal();
-        reload();
-      } catch (error: unknown) {
-        messageApi.error(getApiErrorMessage(error, t('app.kuaizhizao.afterSalesTicket.pullFailed')));
+      if (selected.length > 1) {
+        messageApi.info(t('components.uniPullQuery.multiSelectedFirstOnly'));
       }
+      const row = selected[0];
+      if (!row.customer_id) {
+        messageApi.error(t('app.kuaizhizao.afterSalesTicket.pullFailed'));
+        return;
+      }
+      pullFromSalesDeliveryQuery.closeModal();
+      setEditing(null);
+      setFormPreset({
+        customer_id: Number(row.customer_id),
+        sales_order_id: row.sales_order_id,
+        sales_delivery_id: row.id,
+      });
+      setFormOpen(true);
     },
   });
 
@@ -1173,9 +1195,11 @@ const InstallExecutionPage: React.FC = () => {
       <InstallExecutionFormModal
         open={formOpen}
         editing={editing}
+        preset={formPreset}
         onClose={() => {
           setFormOpen(false);
           setEditing(null);
+          setFormPreset(undefined);
         }}
         onSaved={() => reload()}
         onCreate={(payload) => installExecutionApi.create(payload)}

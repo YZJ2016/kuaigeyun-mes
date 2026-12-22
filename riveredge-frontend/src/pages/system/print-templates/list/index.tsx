@@ -883,7 +883,7 @@ const PrintTemplateListPage: React.FC = () => {
         open={renderModalVisible}
         onCancel={() => setRenderModalVisible(false)}
         footer={null}
-        width={700}
+        width={MODAL_CONFIG.M}
       >
         <ProForm
           form={renderFormRef}

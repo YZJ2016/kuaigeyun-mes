@@ -3,7 +3,7 @@
  * 规则见 deriveReportingWorkTimeUpdates（起止时刻优先，开始为锚点）。
  */
 import React, { useCallback, useRef } from 'react';
-import { Form } from 'antd';
+import { Form, type ColProps } from 'antd';
 import { ProFormDateTimePicker, ProFormDigit } from '@ant-design/pro-components';
 import type { Dayjs } from 'dayjs';
 import { useTranslation } from 'react-i18next';
@@ -17,7 +17,7 @@ import {
 } from '../utils/reportingWorkTime';
 
 export type ReportingWorkTimeFieldsProps = {
-  colProps?: { span?: number; xs?: number; sm?: number; md?: number; lg?: number; xl?: number };
+  colProps?: ColProps;
 };
 
 export const ReportingWorkTimeFields: React.FC<ReportingWorkTimeFieldsProps> = ({

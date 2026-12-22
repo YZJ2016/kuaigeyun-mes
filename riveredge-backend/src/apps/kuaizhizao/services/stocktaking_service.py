@@ -124,13 +124,23 @@ class StocktakingService(AppBaseService[Stocktaking]):
         )
 
         async with in_transaction():
-            # 生成盘点单号
-            today = today_site_str()
-            code = await self.generate_code(
-                tenant_id=tenant_id,
-                code_type="STOCKTAKING_CODE",
-                prefix=f"ST{today}"
-            )
+            # 前端按编号规则预填时优先使用；未传则服务端发号
+            code = (stocktaking_data.code or "").strip()
+            if code:
+                duplicate = await Stocktaking.filter(
+                    tenant_id=tenant_id,
+                    code=code,
+                    deleted_at__isnull=True,
+                ).first()
+                if duplicate:
+                    raise ValidationError(f"盘点单号已存在: {code}")
+            else:
+                today = today_site_str()
+                code = await self.generate_code(
+                    tenant_id=tenant_id,
+                    code_type="STOCKTAKING_CODE",
+                    prefix=f"ST{today}"
+                )
 
             # 获取创建人信息
             user_info = await self.get_user_info(created_by)
@@ -276,6 +286,19 @@ class StocktakingService(AppBaseService[Stocktaking]):
             user_info = await self.get_user_info(updated_by)
 
             # 更新盘点单字段
+            if stocktaking_data.code is not None:
+                code = stocktaking_data.code.strip()
+                if not code:
+                    raise ValidationError("盘点单号不能为空")
+                if code != stocktaking.code:
+                    duplicate = await Stocktaking.filter(
+                        tenant_id=tenant_id,
+                        code=code,
+                        deleted_at__isnull=True,
+                    ).exclude(id=stocktaking_id).first()
+                    if duplicate:
+                        raise ValidationError(f"盘点单号已存在: {code}")
+                stocktaking.code = code
             if stocktaking_data.warehouse_id is not None:
                 stocktaking.warehouse_id = stocktaking_data.warehouse_id
             if (

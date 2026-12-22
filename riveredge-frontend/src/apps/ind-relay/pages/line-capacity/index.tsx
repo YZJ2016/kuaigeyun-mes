@@ -2,7 +2,8 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Button, Form, Input, InputNumber, Modal, Select, Space, Switch, message } from 'antd';
 import type { ActionType, ProColumns } from '@ant-design/pro-components';
 import { useTranslation } from 'react-i18next';
-import { ListPageTemplate } from '../../../../components/layout-templates';
+import {
+  MODAL_CONFIG, ListPageTemplate } from '../../../../components/layout-templates';
 import { UniTable } from '../../../../components/uni-table';
 import { useResourcePermissions } from '../../../../hooks/useResourcePermissions';
 import { factoryListItems, productionLineApi } from '../../../master-data/services/factory';
@@ -226,7 +227,7 @@ export default function RelayLineCapacityPage() {
         }}
         onOk={() => void handleSubmit()}
         destroyOnHidden
-        width={640}
+        width={MODAL_CONFIG.M}
       >
         <Form form={form} layout="vertical">
           <Form.Item

@@ -43,6 +43,7 @@ import {
   useApplyMaterialCallWarehousePreview,
   useMaterialCallWarehousePreview,
 } from './MaterialCallWarehouseFields';
+import { MODAL_CONFIG } from '../../../../../../components/layout-templates';
 /** 与后端 issue_method_resolver.resolve_issue_method / is_pick_list_material 一致 */
 function resolveIssueMethod(issueMethod: unknown, sourceType: unknown): string {
   const im = String(issueMethod ?? '')
@@ -501,7 +502,7 @@ const WorkOrderMaterialCallModal: React.FC<{
       confirmLoading={submitting}
       onOk={() => handleSubmitCall()}
       destroyOnHidden
-      width={480}
+      width={MODAL_CONFIG.S}
       getContainer={() => document.body}
       /** 高于 Popover 浮层，避免被遮挡导致无法点击关闭 */
       zIndex={1200}
@@ -1879,7 +1880,7 @@ export const WorkOrderReadinessModal: React.FC<WorkOrderReadinessModalProps> = (
         open={open}
         onCancel={handleCloseMain}
         footer={null}
-        width={960}
+        width={MODAL_CONFIG.L}
         destroyOnHidden
         zIndex={1100}
         styles={{ body: { ...READINESS_MAIN_MODAL_BODY_STYLE } }}

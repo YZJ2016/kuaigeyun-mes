@@ -25,7 +25,7 @@ from apps.master_data.services.drawing_security import (
     DrawingSecurityService,
     normalize_security_level,
 )
-from core.utils.timezone_utils import coerce_business_datetime_to_utc, resolve_business_datetime, today_site_str
+from core.utils.timezone_utils import coerce_business_datetime_to_utc, resolve_business_datetime
 from infra.exceptions.exceptions import NotFoundError, ValidationError
 from infra.models.user import User
 
@@ -118,10 +118,12 @@ class DrawingLoanService:
 
     @staticmethod
     async def _next_code(tenant_id: int) -> str:
-        day = today_site_str().replace("-", "")
-        prefix = f"JY{day}"
-        count = await DrawingLoan.filter(tenant_id=tenant_id, code__startswith=prefix).count()
-        return f"{prefix}{count + 1:03d}"
+        from core.services.business.code_generation_service import CodeGenerationService
+
+        return await CodeGenerationService.generate_code(
+            tenant_id=tenant_id,
+            rule_code="DRAWING_LOAN_CODE",
+        )
 
     @staticmethod
     async def _get_or_404(tenant_id: int, loan_uuid: str) -> DrawingLoan:

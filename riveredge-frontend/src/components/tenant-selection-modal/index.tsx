@@ -10,6 +10,7 @@ import { Button, Modal, Radio, Space, Typography, Tag, theme } from 'antd';
 import { Building2 } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { MarkerTag } from '../../constants/statusBadges';
+import { MODAL_CONFIG } from '../layout-templates';
 
 const { Text } = Typography;
 
@@ -171,7 +172,7 @@ export default function TenantSelectionModal({
           if (confirming) return;
           onCancel();
         }}
-        width={520}
+        width={MODAL_CONFIG.S}
         closable={closable && !confirming}
         destroyOnHidden
         mask={{ closable: closable && !confirming }}
@@ -268,7 +269,7 @@ export default function TenantSelectionModal({
       open={open}
       onCancel={onCancel}
       footer={null}
-      width={500}
+      width={MODAL_CONFIG.S}
       closable={closable}
       destroyOnHidden
       mask={{ closable }}

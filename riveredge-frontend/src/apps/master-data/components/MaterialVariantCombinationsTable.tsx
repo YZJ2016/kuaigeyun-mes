@@ -34,6 +34,7 @@ import { DEFAULT_MATERIAL_BASE_UNIT } from '../constants/materialDefaults';
 import { MODAL_ISOLATE_POINTER_PROPS } from '../../../utils/modalEventIsolation';
 import { MODAL_NESTED_ABOVE_PARENT_OFFSET } from '../../../components/layout-templates/constants';
 import { getAntdModal } from '../../../utils/antdAppApis';
+import { MODAL_CONFIG } from '../../../components/layout-templates';
 const LazyUniImport = lazy(() =>
   import('../../../components/uni-import').then((m) => ({ default: m.UniImport })),
 );
@@ -880,7 +881,7 @@ export const MaterialVariantCombinationsTable: React.FC<MaterialVariantCombinati
         }}
         onOk={() => void handleAddSubmit()}
         destroyOnHidden
-        width={560}
+        width={MODAL_CONFIG.S}
         zIndex={addRowModalZIndex}
         maskProps={{ ...MODAL_ISOLATE_POINTER_PROPS }}
         wrapProps={{ ...MODAL_ISOLATE_POINTER_PROPS }}
@@ -913,7 +914,7 @@ export const MaterialVariantCombinationsTable: React.FC<MaterialVariantCombinati
             templateDocumentName={t('app.master-data.materials.variantComboImportTemplate', {
               defaultValue: '属性组合导入',
             })}
-            width={960}
+            width={MODAL_CONFIG.L}
             height={520}
           />
         </Suspense>

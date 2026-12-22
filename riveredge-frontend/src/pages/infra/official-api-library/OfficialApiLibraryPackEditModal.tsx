@@ -6,7 +6,8 @@ import React, { useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { App, Button, Form, Input, Select, Space } from 'antd';
 import { DeleteOutlined, PlusOutlined } from '@ant-design/icons';
-import { FormModalTemplate } from '../../../components/layout-templates';
+import {
+  MODAL_CONFIG, FormModalTemplate } from '../../../components/layout-templates';
 import {
   getOfficialApiLibraryAdminPack,
   updateOfficialApiLibraryAdminPack,
@@ -135,7 +136,7 @@ export const OfficialApiLibraryPackEditModal: React.FC<OfficialApiLibraryPackEdi
       onClose={onClose}
       form={form}
       grid={false}
-      width={920}
+      width={MODAL_CONFIG.L}
       loading={loading || saving}
       onFinish={handleFinish}
     >

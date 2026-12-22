@@ -15,7 +15,8 @@ import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import { UniTable } from '../../../../../components/uni-table';
 import { renderInlineMarkerTagGroup } from '../../../../../components/inline-marker-tag-preview';
-import { ListPageTemplate } from '../../../../../components/layout-templates';
+import {
+  MODAL_CONFIG, ListPageTemplate } from '../../../../../components/layout-templates';
 import {
   workOrderApi,
   schedulingConfigApi,
@@ -3435,7 +3436,7 @@ const SchedulingPage: React.FC = () => {
         open={missingSettingsModalOpen}
         destroyOnHidden
         title={t('app.kuaizhizao.scheduling.msg.missingSettingsTitle')}
-        width={960}
+        width={MODAL_CONFIG.L}
         onCancel={() => {
           setMissingSettingsModalOpen(false);
           setMissingSettingsProductByWo(new Map());
@@ -3683,7 +3684,7 @@ const SchedulingPage: React.FC = () => {
 
       <Modal
         title={t('app.kuaizhizao.scheduling.config.title')}
-        width={560}
+        width={MODAL_CONFIG.S}
         open={configDrawerOpen}
         onCancel={() => setConfigDrawerOpen(false)}
         footer={

@@ -14,6 +14,7 @@ import {
   testConnection,
   IntegrationConfigCreate,
 } from '../../../services/integrationConfig';
+import { MODAL_CONFIG } from '../../../components/layout-templates';
 
 export type ConnectionType = 'API' | 'Database';
 
@@ -267,7 +268,7 @@ const ConnectionWizard: React.FC<ConnectionWizardProps> = ({ open, onClose, onSu
       open={open}
       onCancel={handleClose}
       footer={null}
-      width={640}
+      width={MODAL_CONFIG.M}
       destroyOnHidden
     >
       <WizardTemplate

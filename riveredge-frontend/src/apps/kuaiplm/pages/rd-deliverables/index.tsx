@@ -26,6 +26,7 @@ import {
 import { buildDocumentAuditColumns } from '../../../kuaizhizao/pages/shared/documentAuditColumns';
 import { UNI_TABLE_MARKER_BADGE_COLUMN_DEFAULTS } from '../../../../utils/uniTableLayoutColumns';
 import {
+  MODAL_CONFIG,
   DetailDrawerTemplate,
   FormModalTemplate,
   ListPageTemplate,
@@ -775,7 +776,7 @@ const RdDeliverablesPage: React.FC = () => {
         footer={null}
         onCancel={() => setVersionOpen(false)}
         destroyOnHidden
-        width={820}
+        width={MODAL_CONFIG.L}
       >
         {!versionCanDownload ? (
           <Typography.Paragraph type="secondary">

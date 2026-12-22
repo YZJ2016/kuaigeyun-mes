@@ -2189,14 +2189,37 @@ const ReportingPage: React.FC = () => {
               </Card>
             </Col>
             <Col span={24} style={{ marginBottom: 12 }}>
-              <ReportableQuantityPanel
-                operation={reportSelectedOperation}
-                workOrderQuantity={Number(reportSelectedWorkOrder.quantity ?? 0) || 0}
-                operations={reportOperations}
-                workOrderId={reportWorkOrderId ?? undefined}
-                workOrder={reportSelectedWorkOrder}
-                unitContext={reportSelectedWorkOrder}
-              />
+              <style>{`
+                .reporting-quantity-preview-four-col > div {
+                  display: grid;
+                  grid-template-columns: repeat(4, minmax(0, 1fr));
+                  column-gap: 12px;
+                  row-gap: 8px;
+                }
+                .reporting-quantity-preview-four-col > div > .ant-row,
+                .reporting-quantity-preview-four-col > div > div {
+                  display: contents;
+                }
+                .reporting-quantity-preview-four-col .ant-col {
+                  flex: none !important;
+                  width: auto !important;
+                  max-width: none !important;
+                  min-width: 0 !important;
+                }
+                .reporting-quantity-preview-four-col .ant-typography {
+                  grid-column: 1 / -1;
+                }
+              `}</style>
+              <div className="reporting-quantity-preview-four-col">
+                <ReportableQuantityPanel
+                  operation={reportSelectedOperation}
+                  workOrderQuantity={Number(reportSelectedWorkOrder.quantity ?? 0) || 0}
+                  operations={reportOperations}
+                  workOrderId={reportWorkOrderId ?? undefined}
+                  workOrder={reportSelectedWorkOrder}
+                  unitContext={reportSelectedWorkOrder}
+                />
+              </div>
             </Col>
           </>
         ) : null}
@@ -2338,7 +2361,9 @@ const ReportingPage: React.FC = () => {
             </ProFormDependency>
           </>
         )}
-        <ReportingWorkTimeFields />
+        <ReportingWorkTimeFields
+          colProps={{ flex: '0 0 20%', style: { minWidth: 0 } }}
+        />
         <ReportingInboundWarehouseField
           isLastOperation={reportIsLastOperation}
           warehouseRequired={reportWarehouseRequired}

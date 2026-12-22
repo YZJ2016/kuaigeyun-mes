@@ -25,6 +25,7 @@ import {
   tenantBootstrapStepDescription,
   tenantBootstrapStepLabel,
 } from '../../utils/tenantInitI18n';
+import { MODAL_CONFIG } from '../layout-templates';
 
 type StepStatus = 'pending' | 'running' | 'success' | 'error';
 
@@ -218,7 +219,7 @@ const TenantBootstrapModal: React.FC = () => {
       cancelButtonProps={{ style: { display: 'none' } }}
       onOk={handleEnter}
       okButtonProps={{ disabled: running || ghostTenant }}
-      width={560}
+      width={MODAL_CONFIG.S}
       destroyOnHidden
     >
       <Typography.Paragraph type="secondary" style={{ marginBottom: 16 }}>

@@ -27,6 +27,7 @@ import {
   getMaterialBaseUnit,
   suggestRawMaterialName,
 } from '../utils/fabricationRawMaterial';
+import { MODAL_CONFIG } from '../../../components/layout-templates';
 
 export interface FabricationRawMaterialWizardProps {
   open: boolean;
@@ -209,7 +210,7 @@ const FabricationRawMaterialWizard: React.FC<FabricationRawMaterialWizardProps> 
       title={t('app.master-data.fabricationWizard.title')}
       open={open}
       onCancel={handleClose}
-      width={640}
+      width={MODAL_CONFIG.M}
       destroyOnHidden
       footer={
         <Space>

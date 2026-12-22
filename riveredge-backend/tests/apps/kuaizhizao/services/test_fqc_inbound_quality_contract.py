@@ -263,6 +263,9 @@ def test_fqc_push_inbound_preview_without_default_warehouse_remains_selectable()
     ), patch(
         "apps.kuaizhizao.services.inspection_policy_service._fqc_transferable_qualified_quantity",
         return_value=10,
+    ), patch(
+        "apps.kuaizhizao.services.work_order_inbound_bom_role.is_semi_finished_product_by_bom_role",
+        new=AsyncMock(return_value=False),
     ):
         result = asyncio.run(FinishedGoodsInspectionService().preview_push_to_inbound(1, 7))
 

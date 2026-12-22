@@ -404,6 +404,8 @@ class ReworkOrderFromWorkOrderRequest(BaseModel):
     rework_date: Optional[date] = Field(None, description="返工日期（没填取建单当天）")
     department_id: Optional[int] = Field(None, description="经办部门（没传取原工单生产部门，再没有取制单人所在部门）")
     remarks: Optional[str] = Field(None, description="备注")
+    attachments: Optional[List[dict]] = Field(None, description="附件列表")
+    source_inspection_id: Optional[int] = Field(None, description="来源成品检验单 ID")
     product_line_code: Optional[str] = Field(None, max_length=50, description="产品线代码")
     assigned_worker_ids: Optional[List[int]] = Field(None, description="创建时指派人员")
     assigned_worker_id: Optional[int] = Field(None, description="创建时主责人员")

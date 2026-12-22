@@ -14,7 +14,8 @@ import { AutoComplete, Button, Drawer, Form, Input, InputNumber, Modal, Select, 
 import type { DataNode, TreeProps } from 'antd/es/tree';
 import { useTranslation } from 'react-i18next';
 import { rowActionKind, rowActionLabelKeep } from '../../../../components/uni-action';
-import { TwoColumnLayout } from '../../../../components/layout-templates';
+import {
+  MODAL_CONFIG, TwoColumnLayout } from '../../../../components/layout-templates';
 import { LIST_PAGE_TABLE_SCROLL } from '../../../../components/layout-templates/constants';
 import { UniTable } from '../../../../components/uni-table';
 import { useResourcePermissions } from '../../../../hooks/useResourcePermissions';
@@ -1077,7 +1078,7 @@ const DevicesPage: React.FC = () => {
         </Form>
       </Modal>
 
-      <Modal open={batchOpen} title={t('app.kuaiiot.action.batchCreate')} onCancel={() => setBatchOpen(false)} onOk={handleBatchSubmit} width={720} destroyOnHidden>
+      <Modal open={batchOpen} title={t('app.kuaiiot.action.batchCreate')} onCancel={() => setBatchOpen(false)} onOk={handleBatchSubmit} width={MODAL_CONFIG.M} destroyOnHidden>
         <Form form={batchForm} layout="vertical">
           <Form.Item name="product_id" label={t('app.kuaiiot.field.product')} rules={[{ required: true }]}>
             <Select options={products.map((item) => ({ label: `${item.code} - ${item.name}`, value: item.id }))} />

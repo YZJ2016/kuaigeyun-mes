@@ -6,7 +6,7 @@ from datetime import date
 from typing import Any, Optional
 
 from apps.kuaicaiwu.models.fixed_asset import FaAsset, FaChange, FaDisposal
-from apps.kuaicaiwu.services.fa_core import generate_daily_code, model_to_dict, quantize_money, touch_updated
+from apps.kuaicaiwu.services.fa_core import generate_fa_rule_code, model_to_dict, quantize_money, touch_updated
 from apps.kuaicaiwu.services.finance_integration_hooks import record_finance_accounting_event
 from core.utils.timezone_utils import resolve_business_datetime
 from infra.exceptions.exceptions import BusinessLogicError, NotFoundError, ValidationError
@@ -43,7 +43,7 @@ class FaChangeService:
         after = dict(before)
         after_snapshot = data.get("after_snapshot") or {}
         after.update(after_snapshot)
-        code = await generate_daily_code(FaChange, tenant_id, "FAC", "change_code")
+        code = await generate_fa_rule_code(tenant_id, "FA_CHANGE_CODE")
         row = await FaChange.create(
             tenant_id=tenant_id,
             change_code=code,
@@ -114,7 +114,7 @@ class FaDisposalService:
             raise NotFoundError("资产不存在")
         if asset.status == "disposed":
             raise BusinessLogicError("资产已清理")
-        code = await generate_daily_code(FaDisposal, tenant_id, "FADP", "disposal_code")
+        code = await generate_fa_rule_code(tenant_id, "FA_DISPOSAL_CODE")
         row = await FaDisposal.create(
             tenant_id=tenant_id,
             disposal_code=code,

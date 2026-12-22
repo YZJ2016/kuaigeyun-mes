@@ -154,7 +154,6 @@ import {
   ROW_ACTIONS_STRIP_CLASS,
 } from '../uni-action'
 import { UNI_TABLE_STACKED_IDENTITY_CLASS } from './stackedPrimaryColumn'
-import { LIST_PAGE_TABLE_SCROLL, getViewportHeightExpr } from '../layout-templates/constants'
 import { shouldEnableUniTableBodyScrollY } from './uniTableScrollPolicy'
 import {
   buildCardViewGridStyle,
@@ -1686,9 +1685,10 @@ function UniTableCore<T extends Record<string, any> = Record<string, any>>({
   const [displayedBodyRowCount, setDisplayedBodyRowCount] = useState(0)
   const [containerLayoutWidth, setContainerLayoutWidth] = useState(0)
   const [fillViewportMeasuredScrollY, setFillViewportMeasuredScrollY] = useState<number | undefined>()
+  /** 列表页表体限高实测：表头下沿到分页上沿，与溢出判定同一口径 */
+  const [listPageMeasuredScrollY, setListPageMeasuredScrollY] = useState<number | undefined>()
   /** 表格浏览器全屏时的表体限高；非全屏为 undefined，沿用页面视口公式 */
   const [fullscreenMeasuredScrollY, setFullscreenMeasuredScrollY] = useState<number | undefined>()
-  const [listFixedSummaryChromePx, setListFixedSummaryChromePx] = useState(0)
   const [reportMeasuredScrollY, setReportMeasuredScrollY] = useState<number | undefined>()
   const reportMeasuredScrollYRef = React.useRef<number | undefined>(undefined)
   const tableSummaryProp = (restProps as { summary?: unknown }).summary
@@ -4163,15 +4163,8 @@ function UniTableCore<T extends Record<string, any> = Record<string, any>>({
     if (fillViewportBody && fillViewportMeasuredScrollY != null) {
       return fillViewportMeasuredScrollY
     }
-    const summaryExtraPx =
-      tableSummaryProp != null && !reportLayout ? listFixedSummaryChromePx : 0
-    const summaryScrollDeduction =
-      summaryExtraPx > 0 ? ` - ${summaryExtraPx}px` : ''
-    const offsetPx = statCardsCtx?.tableScrollOffsetPx
-    if (offsetPx != null) {
-      return getViewportHeightExpr(offsetPx + summaryExtraPx, { compensateHeaderInFullscreen: true })
-    }
-    return `calc(100vh - var(--uni-table-scroll-offset, ${LIST_PAGE_TABLE_SCROLL.DEFAULT_FALLBACK_OFFSET_PX}px)${summaryScrollDeduction} + (${LIST_PAGE_TABLE_SCROLL.HEADER_HEIGHT_PX}px - var(--header-height, ${LIST_PAGE_TABLE_SCROLL.HEADER_HEIGHT_PX}px)))`
+    // 列表与填高表体同一套实测：表头下沿到分页上沿，不再按视口固定扣减
+    return listPageMeasuredScrollY
   }, [
     fullscreenMeasuredScrollY,
     proTableBodyScrollYEnabled,
@@ -4179,9 +4172,7 @@ function UniTableCore<T extends Record<string, any> = Record<string, any>>({
     reportMeasuredScrollY,
     fillViewportBody,
     fillViewportMeasuredScrollY,
-    statCardsCtx?.tableScrollOffsetPx,
-    tableSummaryProp,
-    listFixedSummaryChromePx,
+    listPageMeasuredScrollY,
   ])
 
   useUniTableLayoutEffects({
@@ -4190,8 +4181,8 @@ function UniTableCore<T extends Record<string, any> = Record<string, any>>({
     fillViewportBody,
     proTableBodyScrollYEnabled,
     setFillViewportMeasuredScrollY,
+    setListPageMeasuredScrollY,
     setFullscreenMeasuredScrollY,
-    setListFixedSummaryChromePx,
     reportLayout,
     reportHasFixedSummary,
     reportMeasuredScrollYRef,
@@ -4382,6 +4373,7 @@ function UniTableCore<T extends Record<string, any> = Record<string, any>>({
   const memoizedUniSearch = React.useMemo(
     () => (
       <UniSearch
+        className="uni-table-search"
         beforeSearch={beforeSearchButtons}
         betweenFuzzyAndAdvanced={
           betweenFuzzyAndAdvancedButtons || (isMobile && gatedShowCreateButton && onCreate) ? (

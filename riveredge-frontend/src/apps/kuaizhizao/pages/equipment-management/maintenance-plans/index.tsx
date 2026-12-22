@@ -49,6 +49,7 @@ import DocumentAttachmentsField from '../../../components/DocumentAttachmentsFie
 import LineAttachmentsUpload from '../../../components/LineAttachmentsUpload';
 import { mapAttachmentsToUploadList, normalizeDocumentAttachments } from '../../../utils/documentAttachments';
 import { UniTable } from '../../../../../components/uni-table';
+import CodeField from '../../../../../components/code-field';
 import {
   DOCUMENT_DETAIL_PAGE_TITLE_STYLE,
   DetailDrawerTemplate,
@@ -115,6 +116,7 @@ function buildMaintenancePlanSubmitPayload(
   equipmentUuids: string[],
 ) {
   return {
+    plan_no: values.plan_no,
     plan_name: values.plan_name,
     plan_type: values.plan_type,
     maintenance_scheme_id: values.maintenance_scheme_id,
@@ -369,6 +371,7 @@ const MaintenancePlansPage: React.FC = () => {
         }
         formRef.current?.resetFields();
         formRef.current?.setFieldsValue({
+          plan_no: detail.plan_no,
           plan_name: detail.plan_name,
           plan_type: detail.plan_type,
           maintenance_scheme_id: detail.maintenance_scheme_id,
@@ -1003,6 +1006,17 @@ const MaintenancePlansPage: React.FC = () => {
   const renderMaintenancePlanFormFields = () => (
     <>
       <Row gutter={16}>
+        <Col span={12}>
+          <CodeField
+            pageCode="kuaizhizao-maintenance-plan"
+            name="plan_no"
+            label={t(`${P}.col.planNo`)}
+            required
+            autoGenerateOnCreate={!isEditPage}
+            documentId={isEditPage ? currentPlan?.id : undefined}
+            formRef={formRef}
+          />
+        </Col>
         <Col span={12}>
           <ProFormText
             name="plan_name"

@@ -177,6 +177,15 @@ const OutboundWorkOrderPullEntryPage: React.FC = () => {
   const fromMaterialCall = Number.isFinite(materialCallId) && materialCallId > 0;
   const navigate = useNavigate();
   const location = useLocation();
+  const selectedMaterialIds = useMemo(() => {
+    const raw =
+      location.state && typeof location.state === 'object'
+        ? (location.state as { selectedMaterialIds?: unknown }).selectedMaterialIds
+        : null;
+    if (!Array.isArray(raw)) return null;
+    const ids = raw.map((v) => Number(v)).filter((id) => Number.isFinite(id) && id > 0);
+    return ids.length ? ids : null;
+  }, [location.state]);
   const { message: messageApi } = App.useApp();
   const pickDepartmentHook = useOutboundPickDepartmentSelect();
   const operatorHook = useOutboundOperatorSelect({
@@ -901,7 +910,11 @@ const OutboundWorkOrderPullEntryPage: React.FC = () => {
             ? warehouseApi.materialCall.previewPushProductionPicking(materialCallId)
             : (workOrderApi.previewPushProductionPicking(woId) as Promise<PushPreviewResponse>),
         ]);
-        const previewItems = (previewRaw as { items?: typeof previewRaw.items })?.items ?? [];
+        const allPreviewItems = (previewRaw as { items?: typeof previewRaw.items })?.items ?? [];
+        const selectedIdSet = selectedMaterialIds?.length ? new Set(selectedMaterialIds) : null;
+        const previewItems = selectedIdSet
+          ? allPreviewItems.filter((row) => selectedIdSet.has(Number(row.item_id)))
+          : allPreviewItems;
         if (previewRaw?.has_blocking_issues && !previewItems.length) {
           messageApi.warning(
             (previewRaw as { blocking_reason?: string }).blocking_reason ||
@@ -1045,6 +1058,7 @@ const OutboundWorkOrderPullEntryPage: React.FC = () => {
     woId,
     materialCallId,
     fromMaterialCall,
+    selectedMaterialIds,
     leavePage,
     messageApi,
     t,

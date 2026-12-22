@@ -1954,7 +1954,7 @@ const ApplicationListPage: React.FC = () => {
         open={resetModalVisible}
         onCancel={() => setResetModalVisible(false)}
         footer={null}
-        width={560}
+        width={MODAL_CONFIG.S}
         destroyOnHidden
         styles={{ body: { maxHeight: '70vh', overflowY: 'auto' } }}
       >
@@ -2202,7 +2202,7 @@ const ApplicationListPage: React.FC = () => {
           setDedicatedBindingApp(null);
         }}
         footer={null}
-        width={720}
+        width={MODAL_CONFIG.M}
         destroyOnHidden
       >
         <Alert type="info" showIcon style={{ marginBottom: 16 }} title={t('pages.system.applications.dedicatedBindingHint')} />

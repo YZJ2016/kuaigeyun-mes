@@ -553,7 +553,7 @@ const ScriptListPage: React.FC = () => {
         open={executeModalVisible}
         onCancel={() => setExecuteModalVisible(false)}
         footer={null}
-        width={700}
+        width={MODAL_CONFIG.M}
       >
         <ProForm
           formRef={executeFormRef}

@@ -18,6 +18,7 @@ import dayjs from 'dayjs';
 import type { ColumnsType } from 'antd/es/table';
 import { renderDocumentStatusTag } from '../../../../../utils/documentLifecycleStatusTag';
 import { UniTable } from '../../../../../components/uni-table';
+import CodeField from '../../../../../components/code-field';
 import {
   DOCUMENT_DETAIL_PAGE_TITLE_STYLE,
   DocumentFormPageHeaderActions,
@@ -270,6 +271,7 @@ const MoldMaintenancesPage: React.FC = () => {
         await loadOptions();
         formRef.current?.resetFields();
         formRef.current?.setFieldsValue({
+          document_no: maintenanceDetail.document_no,
           mold_id: maintenanceDetail.mold_id,
           scheme_id: maintenanceDetail.scheme_id,
           maintenance_date: maintenanceDetail.maintenance_date
@@ -720,6 +722,17 @@ const MoldMaintenancesPage: React.FC = () => {
   const renderMoldMaintenanceFormFields = () => (
   <>
       <Row gutter={16}>
+        <Col span={12}>
+          <CodeField
+            pageCode="kuaizhizao-mold-maintenance"
+            name="document_no"
+            label={t(`${P}.col.documentNo`)}
+            required
+            autoGenerateOnCreate={!isEditPage}
+            documentId={isEditPage ? editRouteId : undefined}
+            formRef={formRef}
+          />
+        </Col>
         <Col span={12}>
           <ProFormSelect
             name="mold_id"

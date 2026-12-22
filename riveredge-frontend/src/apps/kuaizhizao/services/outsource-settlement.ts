@@ -104,6 +104,7 @@ export type OutsourceSettlementPayloadItem = {
 };
 
 export type OutsourceSettlementPayload = {
+  settlement_code?: string;
   supplier_id: number;
   business_date?: string;
   notes?: string;

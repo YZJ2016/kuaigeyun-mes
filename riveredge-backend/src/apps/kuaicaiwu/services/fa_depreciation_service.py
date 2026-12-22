@@ -15,7 +15,7 @@ from apps.kuaicaiwu.models.fixed_asset import (
 from apps.kuaicaiwu.services.fa_core import (
     compute_net_value,
     compute_period_depreciation,
-    generate_daily_code,
+    generate_fa_rule_code,
     model_to_dict,
     quantize_money,
     touch_updated,
@@ -64,9 +64,7 @@ class FaDepreciationService:
             await FaDepreciationRunLine.filter(tenant_id=tenant_id, run_id=draft.id).delete()
             run = draft
         else:
-            run_code = await generate_daily_code(
-                FaDepreciationRun, tenant_id, "FDR", "run_code"
-            )
+            run_code = await generate_fa_rule_code(tenant_id, "FA_DEPRECIATION_RUN_CODE")
             run = await FaDepreciationRun.create(
                 tenant_id=tenant_id,
                 run_code=run_code,
@@ -396,9 +394,7 @@ class FaAdjustmentService:
         )
         if not asset:
             raise NotFoundError("资产不存在")
-        code = await generate_daily_code(
-            FaDepreciationAdjustment, tenant_id, "FAD", "adjustment_code"
-        )
+        code = await generate_fa_rule_code(tenant_id, "FA_DEPRECIATION_ADJUSTMENT_CODE")
         row = await FaDepreciationAdjustment.create(
             tenant_id=tenant_id,
             adjustment_code=code,

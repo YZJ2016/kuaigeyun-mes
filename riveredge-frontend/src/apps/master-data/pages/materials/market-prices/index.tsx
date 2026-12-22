@@ -505,7 +505,7 @@ const MarketPricesPage: React.FC = () => {
         title={t('app.master-data.marketPrices.loadPreset')}
         open={presetOpen}
         onCancel={() => setPresetOpen(false)}
-        width={560}
+        width={MODAL_CONFIG.S}
         destroyOnHidden
         footer={[
           <Button key="cancel" onClick={() => setPresetOpen(false)}>

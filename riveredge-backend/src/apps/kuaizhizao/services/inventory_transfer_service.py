@@ -245,13 +245,23 @@ class InventoryTransferService(AppBaseService[InventoryTransfer]):
             if transfer_data.from_warehouse_id == transfer_data.to_warehouse_id and not allow_same:
                 raise ValidationError("调出仓库和调入仓库不能相同")
 
-            # 生成调拨单号
-            today = today_site_str()
-            code = await self.generate_code(
-                tenant_id=tenant_id,
-                code_type="INVENTORY_TRANSFER_CODE",
-                prefix=f"TR{today}"
-            )
+            # 前端按编号规则预填时优先使用；未传则服务端发号
+            code = (transfer_data.code or "").strip()
+            if code:
+                duplicate = await InventoryTransfer.filter(
+                    tenant_id=tenant_id,
+                    code=code,
+                    deleted_at__isnull=True,
+                ).first()
+                if duplicate:
+                    raise ValidationError(f"调拨单号已存在: {code}")
+            else:
+                today = today_site_str()
+                code = await self.generate_code(
+                    tenant_id=tenant_id,
+                    code_type="INVENTORY_TRANSFER_CODE",
+                    prefix=f"TR{today}"
+                )
 
             # 获取创建人信息
             user_info = await self.get_user_info(created_by)
@@ -426,6 +436,19 @@ class InventoryTransferService(AppBaseService[InventoryTransfer]):
             user_info = await self.get_user_info(updated_by)
 
             # 更新调拨单字段
+            if transfer_data.code is not None:
+                code = transfer_data.code.strip()
+                if not code:
+                    raise ValidationError("调拨单号不能为空")
+                if code != transfer.code:
+                    duplicate = await InventoryTransfer.filter(
+                        tenant_id=tenant_id,
+                        code=code,
+                        deleted_at__isnull=True,
+                    ).exclude(id=transfer_id).first()
+                    if duplicate:
+                        raise ValidationError(f"调拨单号已存在: {code}")
+                transfer.code = code
             if transfer_data.from_warehouse_id is not None:
                 transfer.from_warehouse_id = transfer_data.from_warehouse_id
             if transfer_data.from_warehouse_name is not None:

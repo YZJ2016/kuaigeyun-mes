@@ -16,6 +16,7 @@ import { App, Button, Col, Row, Space, Spin, Typography } from 'antd';
 import { ArrowLeftOutlined } from '@ant-design/icons';
 import dayjs from 'dayjs';
 import { UniTable } from '../../../../../components/uni-table';
+import CodeField from '../../../../../components/code-field';
 import {
   DOCUMENT_DETAIL_PAGE_TITLE_STYLE,
   DocumentFormPageHeaderActions,
@@ -264,6 +265,7 @@ const MoldBorrowsPage: React.FC = () => {
         await loadMoldOptions();
         formRef.current?.resetFields();
         formRef.current?.setFieldsValue({
+          document_no: borrowDetail.document_no,
           mold_id: borrowDetail.mold_id,
           work_order_id: borrowDetail.source_id,
           work_order_no: borrowDetail.source_no ?? borrowDetail.work_order_no,
@@ -590,6 +592,17 @@ const MoldBorrowsPage: React.FC = () => {
 
   const renderMoldBorrowFormFields = () => (
     <Row gutter={16}>
+      <Col span={12}>
+        <CodeField
+          pageCode="kuaizhizao-mold-borrow"
+          name="document_no"
+          label={t(`${P}.col.borrowNo`)}
+          required
+          autoGenerateOnCreate={!isEditPage}
+          documentId={isEditPage ? editRouteId : undefined}
+          formRef={formRef}
+        />
+      </Col>
       <Col span={24}>
         <ProFormSelect
           name="mold_id"

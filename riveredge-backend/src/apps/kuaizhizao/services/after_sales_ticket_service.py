@@ -4,7 +4,6 @@
 
 from __future__ import annotations
 
-import uuid
 from datetime import datetime
 from decimal import Decimal
 from typing import List, Optional, Sequence
@@ -42,7 +41,7 @@ from apps.kuaizhizao.services.document_action_policy.types import CAPABILITY_REA
 from apps.master_data.models.customer import Customer
 from apps.master_data.models.material import Material
 from core.services.authorization.data_scope_service import DataScopeService
-from core.utils.timezone_utils import resolve_business_datetime, today_site_str
+from core.utils.timezone_utils import resolve_business_datetime
 from infra.exceptions.exceptions import BusinessLogicError, NotFoundError, ValidationError
 from infra.models.user import User
 from loguru import logger
@@ -68,8 +67,13 @@ class AfterSalesTicketService:
     """售后服务工单业务逻辑"""
 
     @staticmethod
-    def _gen_ticket_code() -> str:
-        return f"SHFW{today_site_str()}{uuid.uuid4().hex[:6].upper()}"
+    async def _gen_ticket_code(tenant_id: int) -> str:
+        from core.services.business.code_generation_service import CodeGenerationService
+
+        return await CodeGenerationService.generate_code(
+            tenant_id=tenant_id,
+            rule_code="AFTER_SALES_TICKET_CODE",
+        )
 
     @staticmethod
     async def _load_customer(
@@ -372,11 +376,23 @@ class AfterSalesTicketService:
         did, dcode = await cls._resolve_sales_delivery(tenant_id, customer.id, data.sales_delivery_id)
         registered_at = resolve_business_datetime(data.registered_at)
         items_payload = data.items or []
+        ticket_code = (data.ticket_code or "").strip()
+        if ticket_code:
+            duplicate = await AfterSalesTicket.filter(
+                tenant_id=tenant_id,
+                ticket_code=ticket_code,
+                deleted_at__isnull=True,
+            ).first()
+            if duplicate:
+                raise ValidationError(f"工单编码已存在: {ticket_code}")
+        else:
+            # 发号在业务事务外：generate_code 独立事务占号，避免嵌套事务锁占用
+            ticket_code = await cls._gen_ticket_code(tenant_id)
 
         async with in_transaction():
             row_data = {
                 "tenant_id": tenant_id,
-                "ticket_code": cls._gen_ticket_code(),
+                "ticket_code": ticket_code,
                 "customer_id": customer.id,
                 "customer_name": customer.name,
                 "sales_order_id": sid,
@@ -418,6 +434,19 @@ class AfterSalesTicketService:
 
         dump = data.model_dump(exclude_unset=True)
         items_payload = dump.pop("items", None)
+        if "ticket_code" in dump:
+            ticket_code = (dump.get("ticket_code") or "").strip()
+            if not ticket_code:
+                raise ValidationError("工单编码不能为空")
+            if ticket_code != row.ticket_code:
+                duplicate = await AfterSalesTicket.filter(
+                    tenant_id=tenant_id,
+                    ticket_code=ticket_code,
+                    deleted_at__isnull=True,
+                ).exclude(id=ticket_id).first()
+                if duplicate:
+                    raise ValidationError(f"工单编码已存在: {ticket_code}")
+            dump["ticket_code"] = ticket_code
         if "request_type" in dump and dump["request_type"] is not None:
             dump["request_type"] = cls._validate_request_type(dump["request_type"])
         if "status" in dump and dump["status"] is not None:

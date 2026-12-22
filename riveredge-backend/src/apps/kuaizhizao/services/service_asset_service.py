@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import calendar
-import uuid
 from datetime import datetime
 from typing import List, Optional, Sequence
 
@@ -22,7 +21,7 @@ from apps.kuaizhizao.schemas.after_sales_service import (
 )
 from apps.master_data.models.customer import Customer
 from apps.master_data.models.material import Material
-from core.utils.timezone_utils import resolve_business_datetime, today_site_str
+from core.utils.timezone_utils import resolve_business_datetime
 from infra.exceptions.exceptions import NotFoundError, ValidationError
 from infra.models.user import User
 
@@ -31,8 +30,13 @@ DEFAULT_WARRANTY_MONTHS = 12
 
 class ServiceAssetService:
     @staticmethod
-    def _gen_asset_code() -> str:
-        return f"ZJDA{today_site_str()}{uuid.uuid4().hex[:6].upper()}"
+    async def _gen_asset_code(tenant_id: int) -> str:
+        from core.services.business.code_generation_service import CodeGenerationService
+
+        return await CodeGenerationService.generate_code(
+            tenant_id=tenant_id,
+            rule_code="SERVICE_ASSET_CODE",
+        )
 
     @staticmethod
     def _add_months(dt: datetime, months: int) -> datetime:
@@ -149,9 +153,20 @@ class ServiceAssetService:
                 raise ValidationError(f"安装执行单不存在: {data.install_execution_id}")
             ie_id, ie_code = ie.id, ie.job_code
 
+        asset_code = (data.asset_code or "").strip()
+        if asset_code:
+            existing = await ServiceAsset.filter(
+                tenant_id=tenant_id,
+                asset_code=asset_code,
+                deleted_at__isnull=True,
+            ).first()
+            if existing:
+                raise ValidationError(f"资产编码已存在: {asset_code}")
+        else:
+            asset_code = await cls._gen_asset_code(tenant_id)
         payload = {
             "tenant_id": tenant_id,
-            "asset_code": cls._gen_asset_code(),
+            "asset_code": asset_code,
             "customer_id": customer.id,
             "customer_name": customer.name,
             "material_id": mid,
@@ -279,6 +294,19 @@ class ServiceAssetService:
             raise NotFoundError(f"装机档案不存在: {asset_id}")
 
         dump = data.model_dump(exclude_unset=True)
+        if "asset_code" in dump:
+            asset_code = (dump.get("asset_code") or "").strip()
+            if not asset_code:
+                raise ValidationError("资产编码不能为空")
+            if asset_code != row.asset_code:
+                existing = await ServiceAsset.filter(
+                    tenant_id=tenant_id,
+                    asset_code=asset_code,
+                    deleted_at__isnull=True,
+                ).exclude(id=asset_id).first()
+                if existing:
+                    raise ValidationError(f"资产编码已存在: {asset_code}")
+            dump["asset_code"] = asset_code
         if "status" in dump and dump["status"] is not None:
             dump["status"] = cls._validate_status(dump["status"])
         if "material_id" in dump:

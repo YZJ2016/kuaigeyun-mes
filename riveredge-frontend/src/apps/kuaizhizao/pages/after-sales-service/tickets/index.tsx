@@ -21,7 +21,8 @@ import {
 } from '@ant-design/icons';
 import { useTranslation } from 'react-i18next';
 import { UniTable, type UniTableRequestMeta } from '../../../../../components/uni-table';
-import { DetailDrawerActions, ListPageTemplate } from '../../../../../components/layout-templates';
+import {
+  MODAL_CONFIG, DetailDrawerActions, ListPageTemplate } from '../../../../../components/layout-templates';
 import { getApiErrorMessage } from '../../../../../utils/errorHandler';
 import { rowActionKind, rowActionLabelKeep } from '../../../../../components/uni-action';
 import { ActionConfirmPopconfirm } from '../../../../../components/action-confirm';
@@ -97,6 +98,7 @@ const RETURN_VISIT_RESOURCE = 'kuaizhizao:customer-return-visit';
 type PullSalesOrderCandidate = {
   id: number;
   order_code?: string;
+  customer_id?: number;
   customer_name?: string;
   status?: string;
   review_status?: string;
@@ -111,7 +113,9 @@ type PullSalesOrderCandidate = {
 type PullSalesDeliveryCandidate = {
   id: number;
   delivery_code?: string;
+  customer_id?: number;
   customer_name?: string;
+  sales_order_id?: number;
   sales_order_code?: string;
   status?: string;
   review_status?: string;
@@ -645,6 +649,7 @@ const AfterSalesTicketsPage: React.FC = () => {
           .map((order: any) => ({
             id: Number(order.id),
             order_code: order.order_code,
+            customer_id: order.customer_id != null ? Number(order.customer_id) : undefined,
             customer_name: order.customer_name,
             status: order.status,
             review_status: order.review_status,
@@ -662,22 +667,29 @@ const AfterSalesTicketsPage: React.FC = () => {
         return { data: [], total: 0 };
       }
     },
-    onConfirm: async (keys) => {
-      const selectedIds = keys.map((k) => Number(k)).filter((id) => id > 0);
-      if (!selectedIds.length) {
+    onConfirm: async (_keys, selectedRows) => {
+      // spec 489：取单确认只带入第一张来源打开新建表单，保存才落库
+      const selected = (selectedRows || []).filter((row) => Number(row?.id) > 0);
+      if (!selected.length) {
         message.warning(t('app.kuaizhizao.afterSalesTicket.selectSalesOrder'));
         return;
       }
-      try {
-        for (const selectedId of selectedIds) {
-          await afterSalesTicketApi.pullFromSalesOrder({ sales_order_id: selectedId });
-        }
-        message.success(t('app.kuaizhizao.afterSalesTicket.pullSuccess'));
-        pullFromSalesOrderQuery.closeModal();
-        reloadTable();
-      } catch (e: any) {
-        message.error(e?.message || t('app.kuaizhizao.afterSalesTicket.pullFailed'));
+      if (selected.length > 1) {
+        message.info(t('components.uniPullQuery.multiSelectedFirstOnly'));
       }
+      const row = selected[0];
+      if (!row.customer_id) {
+        message.error(t('app.kuaizhizao.afterSalesTicket.pullFailed'));
+        return;
+      }
+      pullFromSalesOrderQuery.closeModal();
+      setEditing(null);
+      setPreset({
+        customer_id: Number(row.customer_id),
+        sales_order_id: row.id,
+        sales_order_code: row.order_code,
+      });
+      setModalOpen(true);
     },
   });
 
@@ -707,7 +719,9 @@ const AfterSalesTicketsPage: React.FC = () => {
           .map((row: any) => ({
             id: Number(row.id),
             delivery_code: row.delivery_code,
+            customer_id: row.customer_id != null ? Number(row.customer_id) : undefined,
             customer_name: row.customer_name,
+            sales_order_id: row.sales_order_id != null ? Number(row.sales_order_id) : undefined,
             sales_order_code: row.sales_order_code,
             status: row.status,
             review_status: row.review_status,
@@ -726,22 +740,31 @@ const AfterSalesTicketsPage: React.FC = () => {
         return { data: [], total: 0 };
       }
     },
-    onConfirm: async (keys) => {
-      const selectedIds = keys.map((k) => Number(k)).filter((id) => id > 0);
-      if (!selectedIds.length) {
+    onConfirm: async (_keys, selectedRows) => {
+      // spec 489：取单确认只带入第一张来源打开新建表单，保存才落库
+      const selected = (selectedRows || []).filter((row) => Number(row?.id) > 0);
+      if (!selected.length) {
         message.warning(t('app.kuaizhizao.afterSalesTicket.selectSalesDelivery'));
         return;
       }
-      try {
-        for (const selectedId of selectedIds) {
-          await afterSalesTicketApi.pullFromSalesDelivery({ sales_delivery_id: selectedId });
-        }
-        message.success(t('app.kuaizhizao.afterSalesTicket.pullSuccess'));
-        pullFromSalesDeliveryQuery.closeModal();
-        reloadTable();
-      } catch (e: any) {
-        message.error(e?.message || t('app.kuaizhizao.afterSalesTicket.pullFailed'));
+      if (selected.length > 1) {
+        message.info(t('components.uniPullQuery.multiSelectedFirstOnly'));
       }
+      const row = selected[0];
+      if (!row.customer_id) {
+        message.error(t('app.kuaizhizao.afterSalesTicket.pullFailed'));
+        return;
+      }
+      pullFromSalesDeliveryQuery.closeModal();
+      setEditing(null);
+      setPreset({
+        customer_id: Number(row.customer_id),
+        sales_order_id: row.sales_order_id,
+        sales_order_code: row.sales_order_code,
+        sales_delivery_id: row.id,
+        sales_delivery_code: row.delivery_code,
+      });
+      setModalOpen(true);
     },
   });
 
@@ -1489,7 +1512,7 @@ const AfterSalesTicketsPage: React.FC = () => {
         okButtonProps={{
           disabled: Boolean(pushPreview?.has_blocking_issues) || pushLoading,
         }}
-        width={860}
+        width={MODAL_CONFIG.L}
         destroyOnHidden
       >
         {pushPreview?.message ? (

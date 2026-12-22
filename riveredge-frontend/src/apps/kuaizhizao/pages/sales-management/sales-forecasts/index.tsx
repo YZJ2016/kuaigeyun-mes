@@ -37,6 +37,7 @@ import {
 } from '../../../../../hooks/useDocumentCapabilities'
 import { useKuaizhizaoPrintModal } from '../../../hooks/useKuaizhizaoPrintModal'
 import {
+  MODAL_CONFIG,
   ListPageTemplate,
   DetailDrawerSection,
   DocumentFormPageLayout,
@@ -2311,7 +2312,7 @@ export default function SalesForecastsPage() {
       <Modal
         title={t('app.kuaizhizao.salesForecast.matrixTitle')}
         open={matrixModalVisible}
-        width={980}
+        width={MODAL_CONFIG.L}
         onCancel={() => setMatrixModalVisible(false)}
         onOk={applyMatrixEntry}
         okText={t('app.kuaizhizao.salesForecast.matrixApplyOk')}
@@ -2950,7 +2951,7 @@ export default function SalesForecastsPage() {
       <Modal
         title={t('app.kuaizhizao.salesOrder.pushPreviewTitle')}
         open={pushPreviewOpen}
-        width={1100}
+        width={MODAL_CONFIG.XL}
         onCancel={resetPushPreviewModal}
         okText={t('app.kuaizhizao.salesOrder.confirmPush')}
         cancelText={t('common.cancel')}

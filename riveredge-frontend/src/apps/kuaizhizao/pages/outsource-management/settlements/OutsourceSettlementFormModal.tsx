@@ -9,6 +9,7 @@ import { SupplierSelectDropdown } from '../../../../master-data/components/Suppl
 import type { Supplier } from '../../../../master-data/types/supply-chain';
 import { formatApiErrorDetail } from '../../../../../services/api';
 import { coerceFormDate, toApiDateString } from '../../../../../utils/formDate';
+import CodeField from '../../../../../components/code-field';
 import {
   outsourceSettlementApi,
   type OutsourceSettleableReceipt,
@@ -103,6 +104,7 @@ const OutsourceSettlementFormModal: React.FC<OutsourceSettlementFormModalProps> 
     if (editing) {
       const biz = editing.business_date ? coerceFormDate(editing.business_date) : null;
       return {
+        settlement_code: editing.settlement_code,
         supplier_id: editing.supplier_id,
         supplier_name: editing.supplier_name,
         business_date: biz?.isValid() ? biz : null,
@@ -172,6 +174,7 @@ const OutsourceSettlementFormModal: React.FC<OutsourceSettlementFormModalProps> 
       deduction_basis_amount: Number(row.deduction_amount),
     }));
     const payload: OutsourceSettlementPayload = {
+      settlement_code: (values.settlement_code as string) || undefined,
       supplier_id: Number(values.supplier_id),
       business_date: businessDateRaw?.isValid() ? toApiDateString(businessDateRaw) : undefined,
       notes: (values.notes as string) || undefined,
@@ -186,6 +189,7 @@ const OutsourceSettlementFormModal: React.FC<OutsourceSettlementFormModalProps> 
       if (editing) {
         const updateBody = isCreditAuto
           ? {
+              settlement_code: payload.settlement_code,
               business_date: payload.business_date,
               notes: payload.notes,
             }
@@ -208,7 +212,17 @@ const OutsourceSettlementFormModal: React.FC<OutsourceSettlementFormModalProps> 
   const formBody = (
     <>
       <Row gutter={16}>
-        <Col span={8}>
+        <Col span={6}>
+          <CodeField
+            pageCode="kuaizhizao-outsource-settlement"
+            name="settlement_code"
+            required
+            formRef={formRef}
+            documentId={editing?.id}
+            autoGenerateOnCreate={!editing}
+          />
+        </Col>
+        <Col span={6}>
           <Form.Item name="supplier_name" hidden>
             <Input />
           </Form.Item>
@@ -231,7 +245,7 @@ const OutsourceSettlementFormModal: React.FC<OutsourceSettlementFormModalProps> 
             />
           </Form.Item>
         </Col>
-        <Col span={8}>
+        <Col span={6}>
           <Form.Item
             name="business_date"
             label={t('app.kuaizhizao.outsourceManagement.settlement.field.businessDate')}
@@ -244,7 +258,7 @@ const OutsourceSettlementFormModal: React.FC<OutsourceSettlementFormModalProps> 
             />
           </Form.Item>
         </Col>
-        <Col span={8}>
+        <Col span={6}>
           <Form.Item name="notes" label={t('common.remark')}>
             <Input.TextArea rows={1} />
           </Form.Item>

@@ -17,13 +17,12 @@ import {
   type ReceiptNotice,
   type ReceiptNoticeNotifyPreviewResponse,
 } from '../../../services/receipt-notice';
-import { useInvalidateMenuBadgeCounts } from '../../../../../hooks/useInvalidateMenuBadgeCounts';
 import { setCustomPageTitle, removeCustomPageTitle } from '../../../../../utils/customPageTitle';
 import { formatQuantity } from '../../../../../utils/format';
 import {
   INBOUND_LIST_PATH,
   inboundReceiptNoticeEntryPath,
-  purchaseReceiptHubEditPath,
+  purchaseReceiptCreatePath,
 } from './inboundPaths';
 import { navigateLeavingPullEntry, pullEntryTabKey } from '../shared/pullEntryCloseTab';
 import { resolveKuaizhizaoDocumentAction } from '../../../constants/documentActionRegistry';
@@ -41,13 +40,18 @@ const InboundReceiptNoticePullEntryPage: React.FC = () => {
     t,
     'purchase_receipt.pull_from_receipt_notice',
   );
-  const invalidateMenuBadgeCounts = useInvalidateMenuBadgeCounts();
   const initRef = useRef(false);
 
   const [loading, setLoading] = useState(true);
   const [submitting, setSubmitting] = useState(false);
   const [notice, setNotice] = useState<ReceiptNotice | null>(null);
   const [preview, setPreview] = useState<ReceiptNoticeNotifyPreviewResponse | null>(null);
+  const selectedItemIds = useMemo(() => {
+    const raw = (location.state as { selectedItemIds?: unknown } | null)?.selectedItemIds;
+    if (!Array.isArray(raw)) return null;
+    const ids = raw.map((v) => Number(v)).filter((v) => Number.isFinite(v) && v > 0);
+    return ids.length ? ids : null;
+  }, [location.state]);
 
   const pagePath =
     Number.isFinite(noticeId) && noticeId > 0 ? inboundReceiptNoticeEntryPath(noticeId) : INBOUND_LIST_PATH;
@@ -99,7 +103,16 @@ const InboundReceiptNoticePullEntryPage: React.FC = () => {
           return;
         }
         setNotice(noticeRaw);
-        setPreview(previewRaw);
+        const scopedPreview =
+          selectedItemIds?.length && Array.isArray(previewRaw?.items)
+            ? {
+                ...previewRaw,
+                items: previewRaw.items.filter((item) =>
+                  selectedItemIds.includes(Number(item.item_id)),
+                ),
+              }
+            : previewRaw;
+        setPreview(scopedPreview);
       } catch (error: unknown) {
         messageApi.error(getApiErrorMessage(error, t('app.kuaizhizao.receiptNotice.notifyPreviewFailed')));
         leavePage();
@@ -107,7 +120,7 @@ const InboundReceiptNoticePullEntryPage: React.FC = () => {
         setLoading(false);
       }
     })();
-  }, [noticeId, leavePage, messageApi, t]);
+  }, [noticeId, leavePage, messageApi, selectedItemIds, t]);
 
   const previewColumns = useMemo(
     () => [
@@ -157,28 +170,68 @@ const InboundReceiptNoticePullEntryPage: React.FC = () => {
 
   const handleConfirm = async () => {
     if (!notice?.id || !preview || preview.has_blocking_issues) return;
+    const purchaseOrderId = Number(notice.purchase_order_id);
+    if (!(purchaseOrderId > 0)) {
+      messageApi.error(t('app.kuaizhizao.warehouseInbound.entry.purchase.noReceiptId'));
+      return;
+    }
+    const noticeItemById = new Map(
+      (notice.items ?? [])
+        .map((item) => [Number(item.id), item] as const)
+        .filter(([id]) => Number.isFinite(id) && id > 0),
+    );
+    const quantities: Record<number, number> = {};
+    const auxQuantities: Record<number, number> = {};
+    const lineWh: Record<number, number> = {};
+    const receiptNoticeItemByPoItem: Record<number, number> = {};
+    let duplicatedPoLine = false;
+    for (const row of preview.items ?? []) {
+      const noticeItemId = Number(row.item_id);
+      const poItemId = Number(row.purchase_order_item_id);
+      const qty = Number(row.max_push_quantity ?? row.quantity ?? 0);
+      if (!(noticeItemId > 0) || !(poItemId > 0) || !(qty > 0)) continue;
+      if (receiptNoticeItemByPoItem[poItemId] != null) {
+        duplicatedPoLine = true;
+        continue;
+      }
+      quantities[poItemId] = qty;
+      receiptNoticeItemByPoItem[poItemId] = noticeItemId;
+      const sourceItem = noticeItemById.get(noticeItemId);
+      const whId = Number(sourceItem?.warehouse_id ?? notice.warehouse_id ?? 0);
+      if (whId > 0) lineWh[poItemId] = whId;
+      const auxQty = Number(sourceItem?.aux_quantity ?? 0);
+      if (auxQty > 0) auxQuantities[poItemId] = auxQty;
+    }
+    if (!Object.keys(quantities).length) {
+      messageApi.warning(t('app.kuaizhizao.warehouseInbound.pull.receiptNotice.selectLinesFirst'));
+      return;
+    }
+    if (duplicatedPoLine) {
+      messageApi.info(t('components.uniPullQuery.multiSelectedFirstOnly'));
+    }
     setSubmitting(true);
     try {
-      const res = (await receiptNoticeApi.notify(String(notice.id))) as ReceiptNotice;
-      const receiptId = res?.purchase_receipt_id;
-      if (receiptId == null) {
-        messageApi.error(t('app.kuaizhizao.warehouseInbound.entry.purchase.noReceiptId'));
-        return;
-      }
-      invalidateMenuBadgeCounts();
-      messageApi.success(
-        res?.purchase_receipt_code
-          ? t('app.kuaizhizao.receiptNotice.notifySuccessWithDraft', { receiptCode: res.purchase_receipt_code })
-          : t('app.kuaizhizao.receiptNotice.notifySuccess'),
-      );
-      const hubEditPath = purchaseReceiptHubEditPath(Number(receiptId));
       navigateLeavingPullEntry(
         navigate,
-        hubEditPath,
+        purchaseReceiptCreatePath(INBOUND_LIST_PATH),
         pullEntryTabKey(location.pathname, location.search),
+        {
+          purchaseReceiptPoCompose: {
+            purchaseOrderId,
+            purchaseOrderIds: [purchaseOrderId],
+            quantities,
+            auxQuantities,
+            receiptNoticeItemByPoItem,
+            batchNumbers: {},
+            lineWh,
+            lineLoc: {},
+            lineLocCode: {},
+            lineSerials: {},
+            notes: String(notice.notes ?? '').trim() || undefined,
+            attachments: notice.attachments ?? [],
+          },
+        },
       );
-    } catch (error: unknown) {
-      messageApi.error(getApiErrorMessage(error, t('app.kuaizhizao.shipmentNotice.notifyFailed')));
     } finally {
       setSubmitting(false);
     }

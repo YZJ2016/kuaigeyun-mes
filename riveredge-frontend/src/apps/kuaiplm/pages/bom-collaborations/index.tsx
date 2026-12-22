@@ -36,6 +36,7 @@ import { UniTable } from '../../../../components/uni-table';
 import { UniTableDetail } from '../../../../components/uni-table-detail';
 import { rowActionKind } from '../../../../components/uni-action';
 import {
+  MODAL_CONFIG,
   DetailDrawerSection,
   DetailDrawerTemplate,
   FormModalTemplate,
@@ -796,7 +797,7 @@ const BomCollaborationsPage: React.FC = () => {
         }}
         formRef={formRef}
         grid={false}
-        width={960}
+        width={MODAL_CONFIG.L}
         initialValues={
           editing
             ? {

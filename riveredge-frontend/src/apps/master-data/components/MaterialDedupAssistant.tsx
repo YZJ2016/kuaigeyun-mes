@@ -35,6 +35,7 @@ import {
   parseMaterialDedupCustomFieldCode,
   type MaterialDedupMatchItem,
 } from '../types/materialDedup'
+import { MODAL_CONFIG } from '../../../components/layout-templates';
 
 const MATERIAL_FORM_ANCHOR = "[data-smart-suggestion-anchor='material-form']"
 
@@ -228,7 +229,7 @@ export function MaterialDedupConfigTrigger({
         onOk={() => void handleSave()}
         confirmLoading={saving}
         destroyOnHidden
-        width={520}
+        width={MODAL_CONFIG.S}
       >
         <Alert
           type="info"

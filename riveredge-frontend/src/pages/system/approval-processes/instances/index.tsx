@@ -1,168 +1,50 @@
 /**
- * 审批实例管理列表页面
- * 
- * 用于查看和管理组织内的审批实例。
- * 支持审批实例的查看、提交审批、审批操作等功能。
+ * 组织审批记录列表页面（只读）
+ *
+ * 只查看组织中已经发生的审批；发起与办理在业务单据或我的任务（19-50）。
  */
 
 import React, { useRef, useState, useMemo } from 'react';
 import { useTranslation } from 'react-i18next';
-import { ActionType, ProColumns, ProFormText, ProFormTextArea, ProFormItem, ProDescriptionsItemProps } from '@ant-design/pro-components';
-import SafeProFormSelect from '../../../../components/safe-pro-form-select';
-import { App, Button, Input, Space, Tag, Tooltip, Typography } from 'antd';
+import { ActionType, ProColumns, ProDescriptionsItemProps } from '@ant-design/pro-components';
+import { App, Button, Space, Tag, Typography } from 'antd';
 import { alignProColumns, GLOBAL_DOC_LIST_FIELD_RANK } from '../../../../apps/kuaizhizao/pages/sales-management/shared/documentFieldAlignment';
 import { renderSystemStatusTag } from '../../utils/systemListPresentation';
-import { EyeOutlined, CheckOutlined, CloseOutlined, StopOutlined, SwapOutlined } from '@ant-design/icons';
-import { useGlobalStore } from '../../../../stores';
+import { EyeOutlined, BarChartOutlined } from '@ant-design/icons';
 import { UniTable } from '../../../../components/uni-table';
-import { FormModalTemplate, ListPageTemplate, MODAL_CONFIG } from '../../../../components/layout-templates';
+import { ListPageTemplate } from '../../../../components/layout-templates';
 import { SystemMasterDetailDrawer } from '../../shared/systemMasterDetailDrawer';
 import { getApiErrorMessage } from '../../../../utils/errorHandler';
 import { theme } from 'antd';
-import { useCurrentUser } from '../../../../hooks/useCurrentUser';
 import {
   getApprovalInstanceList,
   getApprovalInstanceByUuid,
-  createApprovalInstance,
-  performApprovalAction,
-  batchPerformApprovalActions,
   ApprovalInstance,
   ApprovalInstanceListParams,
-  CreateApprovalInstanceData,
-  ApprovalInstanceActionData,
 } from '../../../../services/approvalInstance';
-import { getApprovalProcessList } from '../../../../services/approvalProcess';
-import { rowActionKind, rowActionLabelKeep } from '../../../../components/uni-action';
+import { rowActionKind } from '../../../../components/uni-action';
 import { fetchAllListItems } from '../../../../utils/fetchAllListPages';
 import { resolveApprovalInstanceListFilter } from '../../../../utils/systemUniTableListFilters';
 import { downloadRecordsAsXlsx } from '../../../../utils/exportRecordsXlsx';
 import { formatDateBySiteSetting, todaySiteDateString } from '../../../../utils/format';
 import { buildListPageHelpViewConfig } from '../../../../components/page-help-wiki';
 
-const { TextArea } = Input;
-
 /**
- * 审批实例管理列表页面组件
+ * 组织审批记录列表页面组件
  */
 const ApprovalInstanceListPage: React.FC = () => {
   const { t } = useTranslation();
   const { message: messageApi } = App.useApp();
   const { token: themeToken } = theme.useToken();
-  const currentUser = useCurrentUser();
   const actionRef = useRef<ActionType>(null);
   const [tableData, setTableData] = useState<ApprovalInstance[]>([]);
-  
-  // Modal 相关状态（提交审批）
-  const [submitModalVisible, setSubmitModalVisible] = useState(false);
-  const [submitFormLoading, setSubmitFormLoading] = useState(false);
-  
-  // Modal 相关状态（审批操作）
-  const [actionModalVisible, setActionModalVisible] = useState(false);
-  const [actionFormLoading, setActionFormLoading] = useState(false);
-  const [currentInstanceUuid, setCurrentInstanceUuid] = useState<string | null>(null);
-  const [actionType, setActionType] = useState<'approve' | 'reject' | 'cancel' | 'transfer'>('approve');
-  
+
   // Drawer 相关状态（详情查看）
   const [drawerVisible, setDrawerVisible] = useState(false);
   const [detailData, setDetailData] = useState<ApprovalInstance | null>(null);
   const [detailLoading, setDetailLoading] = useState(false);
   const [detailError, setDetailError] = useState<string | null>(null);
   const detailRetryUuidRef = useRef<string | null>(null);
-  const [selectedRowKeys, setSelectedRowKeys] = useState<string[]>([]);
-  const [batchLoading, setBatchLoading] = useState(false);
-
-  /**
-   * 处理提交审批
-   */
-  const handleSubmit = () => {
-    setSubmitModalVisible(true);
-  };
-
-  /**
-   * 处理提交审批表单
-   */
-  const handleSubmitForm = async (values: any): Promise<void> => {
-    try {
-      setSubmitFormLoading(true);
-      
-      const data: CreateApprovalInstanceData = {
-        process_uuid: values.process_uuid,
-        title: values.title,
-        content: values.content,
-        data: values.data ? JSON.parse(values.data) : undefined,
-      };
-      
-      await createApprovalInstance(data);
-      messageApi.success(t('pages.system.approvalInstances.submitSuccess'));
-      setSubmitModalVisible(false);
-      actionRef.current?.reload();
-    } catch (error: any) {
-      messageApi.error(error.message || t('pages.system.approvalInstances.submitFailed'));
-      throw error;
-    } finally {
-      setSubmitFormLoading(false);
-    }
-  };
-
-  /**
-   * 处理审批操作
-   */
-  const handleAction = (record: ApprovalInstance, action: 'approve' | 'reject' | 'cancel' | 'transfer') => {
-    setCurrentInstanceUuid(record.uuid);
-    setActionType(action);
-    setActionModalVisible(true);
-  };
-
-  const handleActionForm = async (values: any): Promise<void> => {
-    if (!currentInstanceUuid) return;
-    
-    try {
-      setActionFormLoading(true);
-      
-      const actionData: ApprovalInstanceActionData = {
-        action: actionType,
-        comment: values.comment,
-        transfer_to_user_id: actionType === 'transfer' ? values.transfer_to_user_id : undefined,
-      };
-      
-      await performApprovalAction(currentInstanceUuid, actionData);
-      messageApi.success(t('pages.system.approvalInstances.actionSuccess'));
-      setActionModalVisible(false);
-      actionRef.current?.reload();
-    } catch (error: any) {
-      messageApi.error(error.message || t('common.operationFailed'));
-      throw error;
-    } finally {
-      setActionFormLoading(false);
-    }
-  };
-
-  const handleBatchApproval = async (action: 'approve' | 'reject') => {
-    if (selectedRowKeys.length === 0) {
-      messageApi.warning('请先选择待审批事项');
-      return;
-    }
-    try {
-      setBatchLoading(true);
-      const result = await batchPerformApprovalActions({
-        instance_uuids: selectedRowKeys,
-        action,
-      });
-      if (result.failure_count > 0) {
-        messageApi.warning(
-          `批量${action === 'approve' ? '通过' : '驳回'}完成：成功 ${result.success_count} 条，失败 ${result.failure_count} 条`,
-        );
-      } else {
-        messageApi.success(`批量${action === 'approve' ? '通过' : '驳回'}成功 ${result.success_count} 条`);
-      }
-      setSelectedRowKeys([]);
-      actionRef.current?.reload();
-    } catch (error: any) {
-      messageApi.error(error?.message || '批量审批失败');
-    } finally {
-      setBatchLoading(false);
-    }
-  };
 
   /**
    * 处理查看详情
@@ -277,69 +159,15 @@ const ApprovalInstanceListPage: React.FC = () => {
       key: 'action',
       fixed: 'right',
       hideInSearch: true,
-      render: (_, record) => {
-        const actions: React.ReactNode[] = [
-          <Button
-            key="view"
-            {...rowActionKind('read')}
-            onClick={() => handleView(record)}
-          />,
-        ];
-
-        if (record.status === 'pending') {
-          const isCurrentApprover =
-            currentUser?.id != null &&
-            (record.has_my_pending_task === true ||
-              record.current_approver_id === currentUser.id);
-          if (isCurrentApprover) {
-            actions.push(
-              <Button
-                key="approve"
-                {...rowActionKind('approve')}
-                {...rowActionLabelKeep()}
-                onClick={() => handleAction(record, 'approve')}
-              >
-                {t('pages.system.approvalInstances.approve')}
-              </Button>,
-              <Button
-                key="reject"
-                {...rowActionKind('reject')}
-                {...rowActionLabelKeep()}
-                onClick={() => handleAction(record, 'reject')}
-              >
-                {t('pages.system.approvalInstances.reject')}
-              </Button>,
-              <Button
-                key="transfer"
-                {...rowActionKind('assign')}
-                {...rowActionLabelKeep()}
-                onClick={() => handleAction(record, 'transfer')}
-              >
-                {t('pages.system.approvalInstances.transfer')}
-              </Button>,
-            );
-          }
-          const isSubmitter = currentUser?.id != null && record.submitter_id === currentUser.id;
-          if (isSubmitter) {
-            actions.push(
-              <Tooltip key="cancel-tt" title={t('pages.system.approvalInstances.cancelOnlySubmitter')}>
-                <Button
-                  key="cancel"
-                  {...rowActionKind('revoke')}
-                  {...rowActionLabelKeep()}
-                  onClick={() => handleAction(record, 'cancel')}
-                >
-                  {t('common.cancel')}
-                </Button>
-              </Tooltip>,
-            );
-          }
-        }
-
-        return actions;
-      },
+      render: (_, record) => [
+        <Button
+          key="view"
+          {...rowActionKind('read')}
+          onClick={() => handleView(record)}
+        />,
+      ],
     },
-  ], GLOBAL_DOC_LIST_FIELD_RANK), [t, currentUser?.id, handleAction, handleView]);
+  ], GLOBAL_DOC_LIST_FIELD_RANK), [t, handleView]);
 
 
   /**
@@ -511,7 +339,11 @@ const ApprovalInstanceListPage: React.FC = () => {
             const skip = (current - 1) * pageSize;
             const limit = pageSize;
             
-            const filter = resolveApprovalInstanceListFilter(searchFormValues);
+            // 组织审批记录不含个人任务（19-51）
+            const filter = {
+              ...resolveApprovalInstanceListFilter(searchFormValues),
+              exclude_personal: true,
+            };
             const listParams: ApprovalInstanceListParams = {
               skip,
               limit,
@@ -549,28 +381,18 @@ const ApprovalInstanceListPage: React.FC = () => {
             };
           }}
           rowKey="uuid"
-          rowSelection={{
-            selectedRowKeys,
-            onChange: (keys) => setSelectedRowKeys(keys as string[]),
-            getCheckboxProps: (record) => ({
-              disabled: record.status !== 'pending',
-            }),
-          }}
           showAdvancedSearch={true}
-          toolBarActionsAfterDelete={[
+          toolBarRender={() => [
             <Button
-              key="batch-approve"
-              icon={<CheckOutlined />}
-              loading={batchLoading}
-              disabled={selectedRowKeys.length === 0}
-              onClick={() => void handleBatchApproval('approve')}
+              key="refresh"
+              icon={<BarChartOutlined />}
+              onClick={() => {
+                actionRef.current?.reload();
+              }}
             >
-              {t('pages.system.approvalInstances.batchApprove')}
+              {t('pages.system.approvalInstances.refreshStats')}
             </Button>,
           ]}
-          showCreateButton
-          createButtonText={t('pages.system.approvalInstances.createButton')}
-          onCreate={handleSubmit}
           showImportButton={false}
           showExportButton={true}
           onExport={async (type, keys, pageData) => {
@@ -609,82 +431,6 @@ const ApprovalInstanceListPage: React.FC = () => {
           }}
         />
       </ListPageTemplate>
-
-      {/* 提交审批 Modal */}
-      <FormModalTemplate
-        title={t('pages.system.approvalInstances.submitModalTitle')}
-        open={submitModalVisible}
-        onClose={() => setSubmitModalVisible(false)}
-        onFinish={handleSubmitForm}
-        loading={submitFormLoading}
-        width={MODAL_CONFIG.SMALL_WIDTH}
-      >
-        <SafeProFormSelect
-          name="process_uuid"
-          label={t('pages.system.approvalInstances.processLabel')}
-          rules={[{ required: true, message: t('pages.system.approvalInstances.processRequired') }]}
-          request={async () => {
-            const processes = await getApprovalProcessList({ is_active: true });
-            return processes.map((p) => ({
-              label: p.name,
-              value: p.uuid,
-            }));
-          }}
-        />
-        <ProFormText
-          name="title"
-          label={t('pages.system.approvalInstances.title')}
-          rules={[{ required: true, message: t('pages.system.approvalInstances.titleRequired') }]}
-        />
-        <ProFormTextArea
-          name="content"
-          label={t('pages.system.approvalInstances.contentLabel')}
-          fieldProps={{
-            rows: 4,
-          }}
-        />
-        <ProFormItem
-          name="data"
-          label={t('pages.system.approvalInstances.dataLabel')}
-        >
-          <TextArea
-            rows={6}
-            placeholder='{"key": "value"}'
-          />
-        </ProFormItem>
-      </FormModalTemplate>
-
-      {/* 审批操作 Modal */}
-      <FormModalTemplate
-        title={
-          actionType === 'approve' ? t('pages.system.approvalInstances.modalApproveTitle') :
-          actionType === 'reject' ? t('pages.system.approvalInstances.modalRejectTitle') :
-          actionType === 'cancel' ? t('pages.system.approvalInstances.modalCancelTitle') :
-          t('pages.system.approvalInstances.modalTransferTitle')
-        }
-        open={actionModalVisible}
-        onClose={() => setActionModalVisible(false)}
-        onFinish={handleActionForm}
-        loading={actionFormLoading}
-        width={MODAL_CONFIG.SMALL_WIDTH}
-      >
-        {actionType === 'transfer' && (
-          <ProFormText
-            name="transfer_to_user_id"
-            label={t('pages.system.approvalInstances.transferTargetLabel')}
-            rules={[{ required: true, message: t('pages.system.approvalInstances.transferTargetRequired') }]}
-          />
-        )}
-        <ProFormTextArea
-          name="comment"
-          label={actionType === 'reject' ? t('pages.system.approvalInstances.commentLabelReject') : t('pages.system.approvalInstances.commentLabel')}
-          rules={actionType === 'reject' ? [{ required: true, message: t('pages.system.approvalInstances.commentRequiredWhenReject') }] : undefined}
-          fieldProps={{
-            rows: 4,
-            placeholder: actionType === 'reject' ? t('pages.system.approvalInstances.commentPlaceholderReject') : undefined,
-          }}
-        />
-      </FormModalTemplate>
 
       {/* 详情 Drawer */}
       <SystemMasterDetailDrawer

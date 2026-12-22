@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import uuid
 from typing import Optional
 
 from tortoise.expressions import Q
@@ -24,7 +23,7 @@ from apps.kuaizhizao.schemas.after_sales_service import (
     ServiceDispatchUpdate,
 )
 from apps.master_data.models.customer import Customer
-from core.utils.timezone_utils import resolve_business_datetime, today_site_str
+from core.utils.timezone_utils import resolve_business_datetime
 from infra.exceptions.exceptions import BusinessLogicError, NotFoundError, ValidationError
 from infra.models.user import User
 
@@ -39,8 +38,13 @@ DISPATCH_STATUS_FLOW = {
 
 class ServiceDispatchService:
     @staticmethod
-    def _gen_dispatch_code() -> str:
-        return f"FWPG{today_site_str()}{uuid.uuid4().hex[:6].upper()}"
+    async def _gen_dispatch_code(tenant_id: int) -> str:
+        from core.services.business.code_generation_service import CodeGenerationService
+
+        return await CodeGenerationService.generate_code(
+            tenant_id=tenant_id,
+            rule_code="SERVICE_DISPATCH_ORDER_CODE",
+        )
 
     @classmethod
     async def _transition(cls, row: ServiceDispatchOrder, target: str) -> None:
@@ -112,9 +116,20 @@ class ServiceDispatchService:
         ).exclude(status="已取消").first()
         if existing:
             raise BusinessLogicError(f"该来源已有未取消派工: {existing.dispatch_code}")
+        dispatch_code = (data.dispatch_code or "").strip()
+        if dispatch_code:
+            duplicate = await ServiceDispatchOrder.filter(
+                tenant_id=tenant_id,
+                dispatch_code=dispatch_code,
+                deleted_at__isnull=True,
+            ).first()
+            if duplicate:
+                raise ValidationError(f"派工单号已存在: {dispatch_code}")
+        else:
+            dispatch_code = await cls._gen_dispatch_code(tenant_id)
         payload = {
             "tenant_id": tenant_id,
-            "dispatch_code": cls._gen_dispatch_code(),
+            "dispatch_code": dispatch_code,
             "customer_id": customer.id,
             "customer_name": customer.name,
             "source_type": source_type,
@@ -207,6 +222,19 @@ class ServiceDispatchService:
             raise ValidationError("已完工或已取消的派工单不可编辑")
 
         dump = data.model_dump(exclude_unset=True)
+        if "dispatch_code" in dump:
+            dispatch_code = (dump.get("dispatch_code") or "").strip()
+            if not dispatch_code:
+                raise ValidationError("派工单号不能为空")
+            if dispatch_code != row.dispatch_code:
+                duplicate = await ServiceDispatchOrder.filter(
+                    tenant_id=tenant_id,
+                    dispatch_code=dispatch_code,
+                    deleted_at__isnull=True,
+                ).exclude(id=dispatch_id).first()
+                if duplicate:
+                    raise ValidationError(f"派工单号已存在: {dispatch_code}")
+            dump["dispatch_code"] = dispatch_code
         for field in ("engineer_name", "site_address", "notes"):
             if field in dump and dump[field] is not None:
                 dump[field] = str(dump[field]).strip() or None

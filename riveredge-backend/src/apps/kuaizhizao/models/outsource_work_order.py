@@ -508,8 +508,9 @@ class OutsourceMaterialReceipt(BaseModel):
     received_by = fields.IntField(null=True, description="收货人ID")
     received_by_name = fields.CharField(max_length=100, null=True, description="收货人姓名")
 
-    # 备注
+    # 备注与附件
     remarks = fields.TextField(null=True, description="备注")
+    attachments = fields.JSONField(null=True, description="附件列表")
 
     # 创建更新信息
 
@@ -568,6 +569,7 @@ class OutsourceMaterialReturn(BaseModel):
     returned_by = fields.IntField(null=True, description="退料人ID")
     returned_by_name = fields.CharField(max_length=100, null=True, description="退料人姓名")
     remarks = fields.TextField(null=True, description="备注")
+    attachments = fields.JSONField(null=True, description="附件列表")
     deleted_at = fields.DatetimeField(null=True, description="删除时间")
 
     def __str__(self):
@@ -616,6 +618,7 @@ class OutsourceProductReturn(BaseModel):
     credit_settlement_id = fields.IntField(null=True, description="自动生成的红字委外结算单ID")
     finance_offset_applied = fields.BooleanField(default=False, description="是否已触发应付冲减")
     remarks = fields.TextField(null=True, description="备注")
+    attachments = fields.JSONField(null=True, description="附件列表")
     deleted_at = fields.DatetimeField(null=True, description="删除时间")
 
     def __str__(self):

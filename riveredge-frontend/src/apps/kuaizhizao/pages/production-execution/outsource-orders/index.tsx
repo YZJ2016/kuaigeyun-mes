@@ -45,15 +45,6 @@ import {
   UniPullQueryModal,
   useUniPullQuery,
 } from '../../../../../components/uni-pull-query';
-import { useOptionalLinkedDocumentDetail } from '../../../../../components/linked-document-detail';
-import {
-  OutsourceOrderProgressButtons,
-  OutsourceOrderRegisterReceiptModal,
-  appendOutsourceOrderProgressRowActions,
-  useOutsourceOrderProgressHandlers,
-  type OutsourceOrderProgressRecord,
-} from '../../../components/OutsourceOrderProgressKit';
-import { OutsourceOrderProcessIssueModal } from '../../../components/OutsourceOrderProcessIssueModal';
 import { UniDropdown } from '../../../../../components/uni-dropdown';
 import {
   ListPageTemplate,
@@ -477,6 +468,7 @@ export const OutsourceOrdersTable: React.FC = () => {
         planned_start_date: toApiDateTimeString(values.planned_start_date),
         planned_end_date: toApiDateTimeString(values.planned_end_date),
         remarks: values.remarks,
+        attachments: normalizeDocumentAttachments(values.attachments),
       })) as OutsourceOrder;
       messageApi.success(t('app.kuaizhizao.outsourceOrder.createSuccess'));
       setCreateModalVisible(false);

@@ -4,7 +4,7 @@
  * 与以下配对，页面层不得再手写 scroll.y 或分散判断：
  * - `components/uni-table/index.tsx`（注入 scroll.y / natural-height class）
  * - `components/uni-table/uni-table.less`（natural / scrollY 唯一 CSS 控制面）
- * - `layout-templates/constants.ts`（`getListPageTableScrollOffsetPx` 视口扣减）
+ * 列表页表体限高唯一走实测（表头下沿到分页上沿），不再按视口固定扣减。
  */
 
 export interface UniTableScrollPolicyInput {
@@ -64,7 +64,6 @@ export function shouldEnableUniTableBodyScrollY(input: UniTableScrollPolicyInput
   return !shouldUseUniTableNaturalHeight(input)
 }
 
-const VIEWPORT_SCROLL_MEASURE_BOTTOM_GAP_PX = 16
 const VIEWPORT_SCROLL_MIN_AVAILABLE_PX = 80
 /** 分页尚未挂载时的占位（mini 行高 + margin-block 16×2） */
 const FILL_VIEWPORT_PAGINATION_BLOCK_FALLBACK_PX = 56
@@ -163,28 +162,50 @@ export function measureTableFixedSummaryChromePx(root: HTMLElement | null): numb
   return measureElementHeight(root.querySelector('.ant-table-summary'))
 }
 
+/**
+ * 列表页表体可用高度唯一实测口径：视口高度 - 表头下沿位置 - 分页块（含 margin） - 吸底合计。
+ * 溢出判定与 scroll.y 限高共用同一数值，几像素级的口径差是 natural ↔ scroll.y 振荡的根源。
+ * 分页 margin-bottom 即规范下边距，不再叠加额外 gap（与 fillViewport 计分一致）。
+ */
+function measureViewportAvailableBodyHeightPx(root: HTMLElement): number | undefined {
+  if (typeof window === 'undefined') return undefined
+  const tableWrapper = root.querySelector('.ant-table-wrapper') as HTMLElement | null
+  if (!tableWrapper) return undefined
+
+  // 限高后 antd 拆出 .ant-table-header；natural 单表只有 .ant-table-thead，两者取其一
+  const header = (root.querySelector('.ant-table-header') ??
+    root.querySelector('.ant-table-thead')) as HTMLElement | null
+  const headerBottom =
+    header?.getBoundingClientRect().bottom ?? tableWrapper.getBoundingClientRect().top
+  const pager = root.querySelector('.ant-table-pagination') as HTMLElement | null
+  const pagerBlock = pager
+    ? measureElementBlockHeight(pager)
+    : FILL_VIEWPORT_PAGINATION_BLOCK_FALLBACK_PX
+  const summaryHeight = measureTableFixedSummaryChromePx(root)
+  return window.innerHeight - headerBottom - pagerBlock - summaryHeight
+}
+
+/**
+ * 列表页（非 fillViewport / 非报表）表体 scroll.y 实测值：
+ * 表头下沿到分页上沿的剩余空间一次算准，替代按视口固定扣减的 calc(100vh - offset)。
+ */
+export function measureListPageTableBodyScrollY(root: HTMLElement | null): number | undefined {
+  if (!root) return undefined
+  const available = measureViewportAvailableBodyHeightPx(root)
+  if (available == null) return undefined
+  return Math.max(VIEWPORT_SCROLL_MIN_AVAILABLE_PX, Math.floor(available))
+}
+
 export function measureTableBodyOverflowsViewport(root: HTMLElement | null): boolean {
   if (!root || typeof window === 'undefined') return false
-  const tableWrapper = root.querySelector('.ant-table-wrapper')
-  if (!tableWrapper) return false
 
   const scrollBody = root.querySelector('.ant-table-body') as HTMLElement | null
   const tbody = (scrollBody?.querySelector('.ant-table-tbody') ??
     root.querySelector('.ant-table-tbody')) as HTMLElement | null
   if (!tbody) return false
 
-  const pager = root.querySelector('.ant-table-pagination') as HTMLElement | null
-  const header = root.querySelector('.ant-table-thead') as HTMLElement | null
-  const headerBottom =
-    header?.getBoundingClientRect().bottom ?? tableWrapper.getBoundingClientRect().top
-  const pagerHeight = pager?.offsetHeight ?? 56
-  const summaryHeight = measureTableFixedSummaryChromePx(root)
-  const available =
-    window.innerHeight -
-    headerBottom -
-    pagerHeight -
-    summaryHeight -
-    VIEWPORT_SCROLL_MEASURE_BOTTOM_GAP_PX
+  const available = measureViewportAvailableBodyHeightPx(root)
+  if (available == null || available <= VIEWPORT_SCROLL_MIN_AVAILABLE_PX) return false
   const content = scrollBody ? scrollBody.scrollHeight : tbody.scrollHeight
-  return content > available && available > VIEWPORT_SCROLL_MIN_AVAILABLE_PX
+  return content > available
 }

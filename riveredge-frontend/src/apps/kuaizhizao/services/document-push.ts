@@ -3,6 +3,33 @@
  */
 import { apiRequest } from '../../../services/api';
 
+/**
+ * 下推 / 取单跨页新建表单预填交接（仅存内存，take 一次性消费）。
+ * 确认后只打开目标新建页并带出原单数据，点保存才落库；取消或返回不留草稿。
+ */
+const CREATE_FORM_PREFILL_STORE = new Map<string, Record<string, unknown>>();
+
+export function setCreateFormPrefill(key: string, values: Record<string, unknown>): void {
+  CREATE_FORM_PREFILL_STORE.set(key, values);
+}
+
+export function takeCreateFormPrefill(key: string): Record<string, unknown> | null {
+  const values = CREATE_FORM_PREFILL_STORE.get(key);
+  if (values != null) CREATE_FORM_PREFILL_STORE.delete(key);
+  return values ?? null;
+}
+
+/** 收货通知新建页预填 key */
+export const RECEIPT_NOTICE_CREATE_PREFILL_KEY = 'kuaizhizao.receipt-notice.create';
+/** 发货通知新建页预填 key */
+export const SHIPMENT_NOTICE_CREATE_PREFILL_KEY = 'kuaizhizao.shipment-notice.create';
+/** 采购退货新建页预填 key */
+export const PURCHASE_RETURN_CREATE_PREFILL_KEY = 'kuaizhizao.purchase-return.create';
+/** 销售退货新建页预填 key */
+export const SALES_RETURN_CREATE_PREFILL_KEY = 'kuaizhizao.sales-return.create';
+/** 送货单新建页预填 key */
+export const DELIVERY_NOTE_CREATE_PREFILL_KEY = 'kuaizhizao.delivery-note.create';
+
 export interface DocumentPushProfile {
   source_type: string;
   target_profile: string;

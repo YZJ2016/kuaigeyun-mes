@@ -32,6 +32,7 @@ import {
   type FundTransferCopySeedState,
 } from './fundTransferPaths';
 import { UniTable } from '../../../../../components/uni-table';
+import CodeField from '../../../../../components/code-field';
 import { UniTableStackedPrimaryCell } from '../../../../../components/uni-table/stackedPrimaryColumn';
 import { ActionConfirmPopconfirm } from '../../../../../components/action-confirm';
 import {
@@ -796,6 +797,7 @@ const FundTransfersPage: React.FC = () => {
 
   const handleSubmit = async (values: Record<string, unknown>) => {
     const payload = {
+      transfer_code: pickSearchString(values.transfer_code),
       transfer_date: toApiDateString(values.transfer_date as dayjs.Dayjs | string),
       transfer_type: values.transfer_type as FundTransferType,
       amount: Number(values.amount),
@@ -917,6 +919,16 @@ const FundTransfersPage: React.FC = () => {
 
   const fundTransferFormFields = (
     <Row gutter={16}>
+      <Col span={12}>
+        <CodeField
+          pageCode="kuaicaiwu-finance-fund-transfer"
+          name="transfer_code"
+          required
+          formRef={fundTransferFormRef}
+          documentId={isEditPage ? editRouteId : null}
+          autoGenerateOnCreate={!isEditPage}
+        />
+      </Col>
       <Col span={12}>
         <ProFormDatePicker
           name="transfer_date"

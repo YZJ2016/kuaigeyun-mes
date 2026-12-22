@@ -53,6 +53,7 @@ import type {
   SceneInstanceUpdatePayload,
 } from '../../types/operations';
 import '../../ops.less';
+import { MODAL_CONFIG } from '../../../../components/layout-templates';
 
 /** 服务端 capability_tags 白名单，须与
  * riveredge-backend/src/apps/kuaiai/services/agent_scene_service.py
@@ -602,7 +603,7 @@ const AgentLibraryPage: React.FC = () => {
           onOk={() => void submitEdit()}
           confirmLoading={submitting}
           destroyOnHidden
-          width={560}
+          width={MODAL_CONFIG.S}
         >
           <Form form={editForm} layout="vertical" preserve={false}>
             <Form.Item
@@ -716,7 +717,7 @@ const AgentLibraryPage: React.FC = () => {
           onOk={() => void submitClone()}
           confirmLoading={submitting}
           destroyOnHidden
-          width={560}
+          width={MODAL_CONFIG.S}
         >
           <Alert
             style={{ marginBottom: 12 }}

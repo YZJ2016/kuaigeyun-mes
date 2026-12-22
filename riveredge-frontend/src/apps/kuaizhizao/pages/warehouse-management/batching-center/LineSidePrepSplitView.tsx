@@ -12,10 +12,11 @@ import { batchingOrderApi } from '../../../services/batching-order'
 import { normalizeWarehouseListResponse } from '../../../utils/warehouseListCore'
 import BatchingTaskQueue, { type BatchingTaskRow } from './BatchingTaskQueue'
 import type { MaterialCenterDetailRequest } from './materialCenterDetail'
-import { useBatchingPullFromWorkOrder } from './useBatchingPullFromWorkOrder'
 
 type Props = {
   onCreate?: () => void
+  /** 备料建议「生成」：预览后打开新建窗口预填，保存才生成（spec 488，不再即时创建） */
+  onGenerateFromWorkOrder?: (workOrderId: number) => void
   onOpenDetail?: (request: MaterialCenterDetailRequest) => void
   canRead?: boolean
   /** 父级新建/取单成功后递增，驱动右栏备料单列表重载 */
@@ -41,6 +42,7 @@ function canPullBatchingFromSuggestion(row: BatchingTaskRow): boolean {
 
 const LineSidePrepSplitView: React.FC<Props> = ({
   onCreate,
+  onGenerateFromWorkOrder,
   onOpenDetail,
   canRead = true,
   listReloadKey: parentListReloadKey = 0,
@@ -106,23 +108,13 @@ const LineSidePrepSplitView: React.FC<Props> = ({
     onRefreshBatchingList?.()
   }, [keyword, loadSuggestions, onRefreshBatchingList])
 
-  const { pullFromWorkOrder, lineSideWarehouseModal } = useBatchingPullFromWorkOrder({
-    onSuccess: refreshAll,
-  })
-
   const handleGenerate = async (row: BatchingTaskRow) => {
-    if (!row.work_order_id) return
+    if (!row.work_order_id || !onGenerateFromWorkOrder) return
     const key = itemKey(row)
     setGeneratingKey(key)
     try {
-      await pullFromWorkOrder({
-        work_order_id: Number(row.work_order_id),
-        allow_existing_draft: true,
-      })
-    } catch (e: unknown) {
-      messageApi.error(
-        (e as Error)?.message || t('app.kuaizhizao.batchingCenter.generateBatchingFailed'),
-      )
+      // 预览 + 新建窗口预填由父页处理；保存成功后会经 onRefreshBatchingList 刷新
+      await onGenerateFromWorkOrder(Number(row.work_order_id))
     } finally {
       setGeneratingKey((current) => (current === key ? null : current))
     }
@@ -291,6 +283,7 @@ const LineSidePrepSplitView: React.FC<Props> = ({
     <BatchingTaskQueue
       taskType="batching_draft"
       onCreate={onCreate}
+      onGenerateFromWorkOrder={onGenerateFromWorkOrder}
       listReloadKey={listReloadKey}
       onTasksChanged={() => void refreshAll()}
       onOpenDetail={onOpenDetail}
@@ -319,7 +312,6 @@ const LineSidePrepSplitView: React.FC<Props> = ({
         footer: <span>{suggestions.length}</span>,
       }}
       />
-      {lineSideWarehouseModal}
     </>
   )
 }

@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { App, Button, Input, Modal, Space, Table, Typography } from 'antd';
 import { useTranslation } from 'react-i18next';
 import { packingBindingApi } from '../../../services/packing-binding';
+import { MODAL_CONFIG } from '../../../../../components/layout-templates';
 
 export type PackingScanSessionSource = {
   source_type: 'sales_delivery' | 'finished_goods_receipt';
@@ -122,7 +123,7 @@ export function PackingBindingScanSessionModal({ open, source, onClose, onComple
       title={t('app.kuaizhizao.packingBinding.sessionTitle')}
       open={open}
       onCancel={onClose}
-      width={720}
+      width={MODAL_CONFIG.M}
       footer={null}
       destroyOnHidden
     >

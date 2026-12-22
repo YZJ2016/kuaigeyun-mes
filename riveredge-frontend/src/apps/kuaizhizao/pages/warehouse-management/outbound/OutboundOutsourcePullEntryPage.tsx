@@ -17,6 +17,7 @@ import {
   Space,
   Spin,
   Typography,
+  type UploadFile,
 } from 'antd';
 import { ArrowLeftOutlined } from '@ant-design/icons';
 import { type Dayjs } from 'dayjs';
@@ -25,15 +26,18 @@ import {
   DocumentFormPageLayout,
   PAGE_SPACING,
 } from '../../../../../components/layout-templates';
+import { UniTableDetailHeader } from '../../../../../components/uni-table-detail/UniTableDetail';
 import { warehouseApi as masterWarehouseApi } from '../../../../master-data/services/warehouse';
 import { outsourceMaterialIssueApi, outsourceWorkOrderApi } from '../../../services/production';
 import { useInvalidateMenuBadgeCounts } from '../../../../../hooks/useInvalidateMenuBadgeCounts';
 import { setCustomPageTitle, removeCustomPageTitle } from '../../../../../utils/customPageTitle';
 import { toApiBusinessDocumentDateTime } from '../../../../../utils/formDate';
 import OutsourceIssueFormContent, {
+  OutsourceIssueWorkOrderInfoPanel,
   type OutsourceIssueLine,
 } from '../../../components/OutsourceIssueFormContent';
 import {
+  OutboundEntryAttachmentsSection,
   OutboundEntryOperatorField,
   OutboundEntryRemarksSection,
   ReadOnlyFormValue,
@@ -65,6 +69,7 @@ import {
   loadConfirmPreviewMaterialMeta,
   type ConfirmPreviewMaterialMeta,
 } from '../inbound/inboundItemTracking';
+import { normalizeDocumentAttachments } from '../../../utils/documentAttachments';
 
 const OutboundOutsourcePullEntryPage: React.FC = () => {
   const { t } = useTranslation();
@@ -91,6 +96,7 @@ const OutboundOutsourcePullEntryPage: React.FC = () => {
   const [stockByMaterialWh, setStockByMaterialWh] = useState<Record<number, Record<number, number>>>({});
   const [stockByWhStatus, setStockByWhStatus] = useState<'idle' | 'loading' | 'ready'>('idle');
   const [notes, setNotes] = useState('');
+  const [attachments, setAttachments] = useState<UploadFile[]>([]);
   const [issueTime, setIssueTime] = useState<Dayjs | null>(null);
   const [issueLines, setIssueLines] = useState<OutsourceIssueLine[]>([]);
   const [previewMessage, setPreviewMessage] = useState<string | null>(null);
@@ -98,6 +104,16 @@ const OutboundOutsourcePullEntryPage: React.FC = () => {
   const { bindSnapshot, persistNow, clearDraft, applyDraftOnce } = usePullEntryFormDraft(
     'kuaizhizao:outbound-outsource-pull',
   );
+
+  const selectedMaterialIds = useMemo(() => {
+    const raw =
+      location.state && typeof location.state === 'object'
+        ? (location.state as { selectedMaterialIds?: unknown }).selectedMaterialIds
+        : null;
+    if (!Array.isArray(raw)) return null;
+    const ids = raw.map((v) => Number(v)).filter((id) => Number.isFinite(id) && id > 0);
+    return ids.length ? ids : null;
+  }, [location.state]);
 
   const listPath = useMemo(() => resolveOutboundListPath(location.pathname), [location.pathname]);
   const pagePath =
@@ -232,7 +248,13 @@ const OutboundOutsourcePullEntryPage: React.FC = () => {
           (preview?.allow_manual_lines ?? preview?.data?.allow_manual_lines) !== false,
         );
         const rawLines = preview?.lines ?? preview?.data?.lines ?? [];
-        const mappedLines = rawLines.map((line: Record<string, unknown>) => {
+        const selectedIdSet = selectedMaterialIds?.length ? new Set(selectedMaterialIds) : null;
+        const filteredRawLines = selectedIdSet
+          ? rawLines.filter((line: Record<string, unknown>) =>
+              selectedIdSet.has(Number(line.materialId ?? line.material_id)),
+            )
+          : rawLines;
+        const mappedLines = filteredRawLines.map((line: Record<string, unknown>) => {
           const materialId = Number(line.materialId ?? line.material_id);
           const pending = Number(line.pendingQuantity ?? line.pending_quantity ?? 0);
           return {
@@ -290,7 +312,7 @@ const OutboundOutsourcePullEntryPage: React.FC = () => {
         setLoading(false);
       }
     })();
-  }, [woId, leavePage, messageApi, t, applyDraftOnce, operatorHook.restoreReceiver]);
+  }, [woId, leavePage, messageApi, t, applyDraftOnce, operatorHook.restoreReceiver, selectedMaterialIds]);
 
   const ensureBatchOptionsForLine = useCallback(async (materialId: number, warehouseId: number) => {
     setBatchLoadingMaterialId(materialId);
@@ -383,6 +405,9 @@ const OutboundOutsourcePullEntryPage: React.FC = () => {
         issued_by: operatorHook.receiverId,
         issued_by_name: operatorHook.receiverName.trim() || undefined,
         remarks: notes.trim() || undefined,
+        attachments: normalizeDocumentAttachments(
+          attachments as Parameters<typeof normalizeDocumentAttachments>[0],
+        ),
         lines: activeLines.flatMap((line) => {
           const whId = Number(line.warehouseId);
           const whOpt = warehouseOptions.find((o) => o.value === whId)!;
@@ -452,28 +477,14 @@ const OutboundOutsourcePullEntryPage: React.FC = () => {
         <Card styles={{ body: { padding: PAGE_SPACING.PADDING } }}>
           {workOrder && (
             <Form layout="vertical" requiredMark={false}>
+              <OutsourceIssueWorkOrderInfoPanel workOrder={workOrder} />
               <Row gutter={16}>
-                <Col xs={24} sm={12} lg={6}>
+                <Col xs={24} sm={12} lg={{ flex: '20%' }}>
                   <Form.Item label={t('app.kuaizhizao.warehouseOutbound.field.outboundType')}>
                     <ReadOnlyFormValue value={getOutboundIssueTypeLabel(t, 'outsource_issue')} />
                   </Form.Item>
                 </Col>
-                <Col xs={24} sm={12} lg={6}>
-                  <Form.Item label={t('app.kuaizhizao.warehouseOutbound.entry.outsourceCode')}>
-                    <ReadOnlyFormValue value={woCode} />
-                  </Form.Item>
-                </Col>
-                <Col xs={24} sm={12} lg={6}>
-                  <Form.Item label={t('app.kuaizhizao.warehouseOutbound.entry.product')}>
-                    <ReadOnlyFormValue value={String(workOrder.product_name ?? workOrder.productName ?? '')} />
-                  </Form.Item>
-                </Col>
-                <Col xs={24} sm={12} lg={6}>
-                  <Form.Item label={t('app.kuaizhizao.warehouseOutbound.entry.outsourceSupplier')}>
-                    <ReadOnlyFormValue value={String(workOrder.supplier_name ?? workOrder.supplierName ?? '')} />
-                  </Form.Item>
-                </Col>
-                <Col xs={24} sm={12} lg={6}>
+                <Col xs={24} sm={12} lg={{ flex: '20%' }}>
                   <Form.Item label={t('app.kuaizhizao.warehouseOutbound.field.documentDate')}>
                     <DatePicker
                       style={{ width: '100%' }}
@@ -482,7 +493,7 @@ const OutboundOutsourcePullEntryPage: React.FC = () => {
                     />
                   </Form.Item>
                 </Col>
-                <Col xs={24} sm={12} lg={6}>
+                <Col xs={24} sm={12} lg={{ flex: '20%' }}>
                   <OutboundEntryOperatorField hook={operatorHook} />
                 </Col>
               </Row>
@@ -504,10 +515,22 @@ const OutboundOutsourcePullEntryPage: React.FC = () => {
                 batchOptionsByMaterialId={batchOptionsByMaterialId}
                 batchLoadingMaterialId={batchLoadingMaterialId}
                 onEnsureBatchOptions={ensureBatchOptionsForLine}
+                hideWorkOrderInfo
               />
               <Row gutter={16} style={{ marginTop: 16 }}>
                 <Col xs={24}>
+                  <UniTableDetailHeader title={t('common.remark')} />
                   <OutboundEntryRemarksSection value={notes} onChange={setNotes} />
+                </Col>
+              </Row>
+              <Row gutter={16} style={{ marginTop: 16 }}>
+                <Col xs={24}>
+                  <UniTableDetailHeader title={t('app.uniDetail.sectionAttachments')} />
+                  <OutboundEntryAttachmentsSection
+                    category="outsource_material_issue_attachments"
+                    fileList={attachments}
+                    onChange={setAttachments}
+                  />
                 </Col>
               </Row>
             </Form>

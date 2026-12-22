@@ -130,6 +130,7 @@ class FundTransferService(AppBaseService[FundTransfer]):
         *,
         transfer_date: date,
         transfer_type: str,
+        transfer_code: Optional[str] = None,
         amount: Decimal,
         from_bank_account_id: Optional[int] = None,
         to_bank_account_id: Optional[int] = None,
@@ -162,7 +163,16 @@ class FundTransferService(AppBaseService[FundTransfer]):
             to_bank_account_id=to_bank_account_id,
             currency=currency,
         )
-        transfer_code = await allocate_fund_transfer_code(tenant_id)
+        requested_code = (transfer_code or "").strip()
+        if requested_code:
+            duplicate = await FundTransfer.filter(
+                tenant_id=tenant_id,
+                transfer_code=requested_code,
+                deleted_at__isnull=True,
+            ).first()
+            if duplicate:
+                raise ValidationError(f"资金调拨单号已存在: {requested_code}")
+        transfer_code = requested_code or await allocate_fund_transfer_code(tenant_id)
         payload: dict[str, Any] = {
             "tenant_id": tenant_id,
             "uuid": str(uuid.uuid4()),
@@ -206,6 +216,20 @@ class FundTransferService(AppBaseService[FundTransfer]):
 
         assert_fund_transfer_review_editable(row)
 
+        requested_code = None
+        if "transfer_code" in data:
+            requested_code = (data.get("transfer_code") or "").strip()
+            if not requested_code:
+                raise ValidationError("资金调拨单号不能为空")
+            if requested_code != row.transfer_code:
+                duplicate = await FundTransfer.filter(
+                    tenant_id=tenant_id,
+                    transfer_code=requested_code,
+                    deleted_at__isnull=True,
+                ).exclude(id=row.id).first()
+                if duplicate:
+                    raise ValidationError(f"资金调拨单号已存在: {requested_code}")
+
         transfer_type = str(data.get("transfer_type", row.transfer_type) or row.transfer_type)
         from_id = data.get("from_bank_account_id", row.from_bank_account_id)
         to_id = data.get("to_bank_account_id", row.to_bank_account_id)
@@ -229,6 +253,7 @@ class FundTransferService(AppBaseService[FundTransfer]):
             currency=data.get("currency", row.currency),
         )
         update_fields = {
+            **({"transfer_code": requested_code} if requested_code is not None else {}),
             "transfer_date": data.get("transfer_date", row.transfer_date),
             "transfer_type": self.normalize_transfer_type(transfer_type),
             "from_bank_account_id": from_id,

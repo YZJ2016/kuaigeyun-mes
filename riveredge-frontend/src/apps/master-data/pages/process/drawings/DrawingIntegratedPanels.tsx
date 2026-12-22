@@ -128,7 +128,7 @@ export const DrawingWhereUsedModal: React.FC<DrawingWhereUsedModalProps> = ({
           {t('common.close')}
         </Button>
       }
-      width={720}
+      width={MODAL_CONFIG.M}
       destroyOnHidden
     >
       {loading ? (

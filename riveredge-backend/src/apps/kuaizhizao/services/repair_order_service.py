@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import uuid
 from decimal import Decimal
 from typing import List, Optional, Sequence
 
@@ -25,15 +24,20 @@ from apps.kuaizhizao.schemas.after_sales_service import (
 )
 from apps.master_data.models.customer import Customer
 from apps.master_data.models.material import Material
-from core.utils.timezone_utils import resolve_business_datetime, today_site_str
+from core.utils.timezone_utils import resolve_business_datetime
 from infra.exceptions.exceptions import BusinessLogicError, NotFoundError, ValidationError
 from infra.models.user import User
 
 
 class RepairOrderService:
     @staticmethod
-    def _gen_order_code() -> str:
-        return f"WXD{today_site_str()}{uuid.uuid4().hex[:6].upper()}"
+    async def _gen_order_code(tenant_id: int) -> str:
+        from core.services.business.code_generation_service import CodeGenerationService
+
+        return await CodeGenerationService.generate_code(
+            tenant_id=tenant_id,
+            rule_code="REPAIR_ORDER_CODE",
+        )
 
     @staticmethod
     def _validate_repair_mode(value: str) -> str:
@@ -242,10 +246,21 @@ class RepairOrderService:
                 raise BusinessLogicError(f"该工单已存在维修单: {existing.order_code}")
             ticket_id, ticket_code = ticket.id, ticket.ticket_code
 
+        order_code = (data.order_code or "").strip()
+        if order_code:
+            existing = await RepairOrder.filter(
+                tenant_id=tenant_id,
+                order_code=order_code,
+                deleted_at__isnull=True,
+            ).first()
+            if existing:
+                raise ValidationError(f"维修单号已存在: {order_code}")
+        else:
+            order_code = await cls._gen_order_code(tenant_id)
         async with in_transaction():
             payload = {
                 "tenant_id": tenant_id,
-                "order_code": cls._gen_order_code(),
+                "order_code": order_code,
                 "customer_id": customer.id,
                 "customer_name": customer.name,
                 "after_sales_ticket_id": ticket_id,
@@ -352,6 +367,19 @@ class RepairOrderService:
 
         dump = data.model_dump(exclude_unset=True)
         items_payload = dump.pop("items", None)
+        if "order_code" in dump:
+            order_code = (dump.get("order_code") or "").strip()
+            if not order_code:
+                raise ValidationError("维修单号不能为空")
+            if order_code != row.order_code:
+                existing = await RepairOrder.filter(
+                    tenant_id=tenant_id,
+                    order_code=order_code,
+                    deleted_at__isnull=True,
+                ).exclude(id=order_id).first()
+                if existing:
+                    raise ValidationError(f"维修单号已存在: {order_code}")
+            dump["order_code"] = order_code
         if "repair_mode" in dump and dump["repair_mode"] is not None:
             dump["repair_mode"] = cls._validate_repair_mode(dump["repair_mode"])
         if "warranty_status" in dump and dump["warranty_status"] is not None:

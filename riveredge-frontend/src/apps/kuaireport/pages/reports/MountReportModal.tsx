@@ -10,6 +10,7 @@ import type { MenuTree } from '../../../../services/menu';
 import { getNavigationMenuTree } from '../../../../services/menu';
 import { NAVIGATION_MENU_TREE_QUERY_KEY } from '../../../../hooks/useNavigationMenuTreeQuery';
 import { clearReportMount, getReportMount, mountReport } from './api';
+import { MODAL_CONFIG } from '../../../../components/layout-templates';
 
 const SELF_MADE_NAMES = ['app.kuaireport.menu.selfMadeReports', '自制报表'];
 
@@ -149,7 +150,7 @@ export function MountReportModal({
       open={report != null}
       onCancel={() => onClose(false)}
       destroyOnHidden
-      width={640}
+      width={MODAL_CONFIG.M}
       footer={[
         <Button key="clear" danger disabled={!mounted} loading={saving} onClick={() => void onClear()}>
           清除挂载

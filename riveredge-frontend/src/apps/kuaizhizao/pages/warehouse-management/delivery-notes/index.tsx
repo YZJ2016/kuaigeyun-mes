@@ -42,6 +42,7 @@ import {
   WAREHOUSE_DETAIL_TABLE_STYLES,
 } from '../../../../../components/layout-templates';
 import { useLeaveFormTab } from '../../../../../components/uni-tabs/navigateClosingTab';
+import CodeField from '../../../../../components/code-field';
 import { useSubmitShortcut } from '../../../../../hooks/useSubmitShortcut';
 import {
   DELIVERY_NOTE_LIST_PATH,
@@ -56,6 +57,10 @@ import { UniPullCreateToolbar } from '../../../../../components/uni-pull';
 import { UniPullQueryModal, isPullableScope, renderPullCapabilityTag, renderPullOpenLineAuxQtyCell, useUniPullQuery } from '../../../../../components/uni-pull-query';
 import { UniTableDetailHeader } from '../../../../../components/uni-table-detail/UniTableDetail';
 import { deliveryNoticeApi, type DeliveryNoticePullLine } from '../../../services/delivery-notice';
+import {
+  DELIVERY_NOTE_CREATE_PREFILL_KEY,
+  takeCreateFormPrefill,
+} from '../../../services/document-push';
 import {
   formatVariantAttributesSummary,
   parseVariantAttributesValue,
@@ -214,6 +219,8 @@ const DeliveryNotesPage: React.FC = () => {
   const editingDeliveryNoticeId = isEditPage ? editRouteId : null;
   const leaveDeliveryNoteFormPage = useLeaveFormTab(DELIVERY_NOTE_LIST_PATH);
   const formPageInitRef = useRef<string | null>(null);
+  // 取单确认后暂存新建页预填数据，仅由新建初始化消费一次
+  const pendingCreateFormValuesRef = useRef<Record<string, unknown> | null>(null);
   const editLoadGenRef = useRef(0);
   const [formSubmitting, setFormSubmitting] = useState(false);
   const { openPrint, PrintModal } = useKuaizhizaoPrintModal();
@@ -590,6 +597,7 @@ const DeliveryNotesPage: React.FC = () => {
         }));
         const fieldFormValues = await loadDeliveryNoticeFormFieldValues(noticeId);
         formRef.current?.setFieldsValue({
+          notice_code: detail.notice_code,
           sales_delivery_id: detail.sales_delivery_id,
           sales_delivery_code: detail.sales_delivery_code,
           sales_order_id: detail.sales_order_id,
@@ -896,6 +904,9 @@ const DeliveryNotesPage: React.FC = () => {
 
   /** 参考销售订单：先打开弹窗，再执行其他逻辑 */
   const handleCreate = () => {
+    // 手工新建不消费取单预填，避免误带入旧来源数据
+    pendingCreateFormValuesRef.current = null;
+    takeCreateFormPrefill(DELIVERY_NOTE_CREATE_PREFILL_KEY);
     navigate(deliveryNoteCreatePath());
   };
 
@@ -910,6 +921,13 @@ const DeliveryNotesPage: React.FC = () => {
     formPageInitRef.current = initKey;
     resetDeliveryNoticeFormFieldValues();
     formRef.current?.resetFields();
+    const pending =
+      pendingCreateFormValuesRef.current ?? takeCreateFormPrefill(DELIVERY_NOTE_CREATE_PREFILL_KEY);
+    if (pending) {
+      pendingCreateFormValuesRef.current = null;
+      formRef.current?.setFieldsValue(pending);
+      return;
+    }
     formRef.current?.setFieldsValue({ items: [defaultDeliveryItem] });
   }, [isCreatePage, isFormPage, resetDeliveryNoticeFormFieldValues]);
 
@@ -980,36 +998,47 @@ const DeliveryNotesPage: React.FC = () => {
     },
     isRowDisabled: (record) => !isPullLineSelectable(record),
     onConfirm: async (_keys, rows) => {
-      const selectedIds = rows
-        .filter((row) => isPullLineSelectable(row))
+      const selectable = rows.filter((row) => isPullLineSelectable(row));
+      const selectedIds = selectable
         .map((row) => Number(row.id))
         .filter((id) => id > 0);
       if (!selectedIds.length) {
         messageApi.warning(t('app.kuaizhizao.deliveryNote.pull.selectLinesFirst'));
         return;
       }
-      try {
-        const res = await deliveryNoticeApi.pullFromSalesDeliveryItems(selectedIds);
-        messageApi.success(
-          res.message ||
-            t('app.kuaizhizao.shipmentNotice.createFromSourceSuccess', {
-              source: pullFromSalesDeliveryAction.sourceLabel,
-              target: pullFromSalesDeliveryAction.targetLabel,
-            }),
-        );
-        pullFromSalesDeliveryQuery.closeModal();
-        invalidateMenuBadgeCounts();
-    actionRef.current?.reload();
-      } catch (error: unknown) {
-        messageApi.error(
-          getApiErrorMessage(
-            error,
-            t('app.kuaizhizao.shipmentNotice.createFromSourceFailed', {
-              source: pullFromSalesDeliveryAction.sourceLabel,
-              target: pullFromSalesDeliveryAction.targetLabel,
-            }),
-          ),
-        );
+      // 取单只打开新建页并带出原单数据，点保存才落库；跨多张来源单时先开第一张，其余再次取单
+      const firstSourceDeliveryId = Number(selectable[0]?.sales_delivery_id ?? 0);
+      const firstRows =
+        firstSourceDeliveryId > 0
+          ? selectable.filter((row) => Number(row.sales_delivery_id) === firstSourceDeliveryId)
+          : selectable;
+      pendingCreateFormValuesRef.current = {
+        customer_id: firstRows[0]?.customer_id,
+        sales_delivery_id: firstSourceDeliveryId > 0 ? firstSourceDeliveryId : undefined,
+        sales_delivery_code: firstRows[0]?.delivery_code,
+        items: firstRows.map((row) => ({
+          delivery_item_id: Number(row.id),
+          material_id: row.material_id,
+          material_code: row.material_code || '',
+          material_name: row.material_name || '',
+          material_spec: row.material_spec ?? undefined,
+          material_model: row.material_model ?? undefined,
+          partner_material_code: row.partner_material_code ?? undefined,
+          partner_material_name: row.partner_material_name ?? undefined,
+          material_unit: row.unit || '',
+          notice_quantity: Number(row.remaining_quantity ?? row.suggested_quantity ?? 0) || 0,
+          is_gift: Boolean(row.is_gift),
+          variant_attributes: parseVariantAttributesValue(row.variant_attributes),
+          aux_quantity:
+            row.remaining_aux_quantity != null ? Number(row.remaining_aux_quantity) : undefined,
+          aux_unit: row.aux_unit ?? undefined,
+        })),
+      };
+      pullFromSalesDeliveryQuery.closeModal();
+      formPageInitRef.current = null;
+      navigate(deliveryNoteCreatePath());
+      if (new Set(selectable.map((row) => Number(row.sales_delivery_id))).size > 1) {
+        messageApi.info(t('components.uniPullQuery.multiSelectedFirstOnly'));
       }
     },
   });
@@ -1028,6 +1057,7 @@ const DeliveryNotesPage: React.FC = () => {
     }
     try {
       const created = await deliveryNoticeApi.create({
+        notice_code: String(standardValues.notice_code ?? '').trim() || undefined,
         customer_id: standardValues.customer_id,
         customer_name: cust.name || cust.customer_name || cust.code,
         customer_contact: standardValues.customer_contact,
@@ -1094,6 +1124,7 @@ const DeliveryNotesPage: React.FC = () => {
     const cust = customerList.find((c: any) => (c.id ?? c.customer_id) === standardValues.customer_id);
     try {
       await deliveryNoticeApi.update(editingDeliveryNoticeId.toString(), {
+        notice_code: String(standardValues.notice_code ?? '').trim() || undefined,
         customer_id: standardValues.customer_id,
         customer_name: cust?.name || cust?.customer_name || standardValues.customer_name,
         customer_contact: standardValues.customer_contact,
@@ -1236,7 +1267,18 @@ const DeliveryNotesPage: React.FC = () => {
   const renderForm = (activeFormRef: React.RefObject<any>, onFinish: (values: any) => Promise<void>) => (
     <>
       <Row gutter={16}>
-        <Col span={12}>
+        <Col span={8}>
+          <CodeField
+            pageCode="kuaizhizao-delivery-notice"
+            name="notice_code"
+            label={t('app.kuaizhizao.deliveryNote.field.noticeCode')}
+            required
+            autoGenerateOnCreate={!isEditPage}
+            documentId={isEditPage ? editRouteId : undefined}
+            formRef={activeFormRef}
+          />
+        </Col>
+        <Col span={8}>
           <ProFormItem name="customer_id" label={t('app.kuaizhizao.deliveryNote.field.customer')} rules={[{ required: true }]}>
             <Select
               placeholder={t('app.kuaizhizao.deliveryNote.field.selectCustomer')}
@@ -1248,7 +1290,7 @@ const DeliveryNotesPage: React.FC = () => {
             />
           </ProFormItem>
         </Col>
-        <Col span={12}>
+        <Col span={8}>
           <ProFormItem name="customer_contact" label={t('app.kuaizhizao.deliveryNote.field.contact')}>
             <Input placeholder={t('app.kuaizhizao.deliveryNote.field.contact')} />
           </ProFormItem>

@@ -33,6 +33,7 @@ import {
   DocumentFormPageLayout,
 } from '../../../../../components/layout-templates';
 import { useLeaveFormTab } from '../../../../../components/uni-tabs/navigateClosingTab';
+import CodeField from '../../../../../components/code-field';
 import { setCustomPageTitle, removeCustomPageTitle } from '../../../../../utils/customPageTitle';
 import { useSubmitShortcut } from '../../../../../hooks/useSubmitShortcut';
 import {
@@ -174,6 +175,12 @@ const defaultLineItem = {
 };
 
 export type ProductionReceiptBlankKind = 'finished_goods' | 'semi_finished_goods';
+
+type ProductionInboundNoticeCompose = {
+  items?: Array<Record<string, unknown>>;
+  notes?: string;
+  attachments?: unknown[];
+};
 
 const createFormSeed = {
   receipt_time: dayjs(),
@@ -385,6 +392,11 @@ export const FinishedGoodsReceiptCreateModal: React.FC = () => {
   const editingId =
     !isCreatePage && editRouteId != null && Number.isFinite(editRouteId) && editRouteId > 0
       ? editRouteId
+      : null;
+  const noticeCompose =
+    isCreatePage && location.state && typeof location.state === 'object'
+      ? ((location.state as { productionInboundNoticeCompose?: ProductionInboundNoticeCompose })
+          .productionInboundNoticeCompose ?? null)
       : null;
   const formMountKey = isCreatePage ? `create-${receiptKind}` : `edit-${receiptKind}-${editingId ?? 0}`;
   const formRef = useRef<ProFormInstance>();
@@ -650,6 +662,76 @@ export const FinishedGoodsReceiptCreateModal: React.FC = () => {
 
     if (!editingId) {
       resetForm();
+      const composeItems = Array.isArray(noticeCompose?.items) ? noticeCompose.items : [];
+      if (composeItems.length) {
+        setFormLoading(true);
+        void (async () => {
+          try {
+            let items = await Promise.all(
+              composeItems.map(async (source) => {
+                const materialId = positiveId(source.material_id) ?? 0;
+                const material =
+                  materialId > 0 ? await fetchMaterialForUnitSelectCache(materialId) : null;
+                const line: Record<string, unknown> = {
+                  ...defaultLineItem,
+                  ...source,
+                  material_id: materialId > 0 ? materialId : undefined,
+                  material_spec: resolveDocumentLineMaterialSpec(source, material ?? undefined),
+                  material_model: resolveDocumentLineMaterialModel(source, material ?? undefined),
+                  material_unit:
+                    String(source.material_unit ?? '').trim() ||
+                    (material ? resolveMaterialScenarioUnit(material, 'production') : '个'),
+                  receipt_quantity: Number(source.receipt_quantity) || 0,
+                  work_order_id: positiveId(source.work_order_id) ?? undefined,
+                  production_inbound_notice_item_id:
+                    positiveId(source.production_inbound_notice_item_id) ?? undefined,
+                  production_date: coerceFormDate(source.production_date) ?? undefined,
+                  expiry_date: coerceFormDate(source.expiry_date) ?? undefined,
+                  batch_managed: material
+                    ? isMaterialBatchEntryEnabled(trackingFlags, material.batchManaged)
+                    : false,
+                  serial_managed: material
+                    ? isMaterialSerialEntryEnabled(trackingFlags, material.serialManaged)
+                    : false,
+                };
+                if (!(Number(line.warehouse_id) > 0)) {
+                  const primaryWh = material ? resolvePrimaryDefaultWarehouse(material) : null;
+                  if (primaryWh) {
+                    line.warehouse_id = primaryWh.id;
+                    line.warehouse_name = primaryWh.name;
+                  }
+                }
+                return line;
+              }),
+            );
+            items = (await enrichInboundFormItemsTracking(items)) as typeof items;
+            if (cancelled) return;
+            const validItems = items.filter((row) => positiveId(row.material_id) != null);
+            formRef.current?.setFieldsValue({
+              notes: String(noticeCompose?.notes ?? '').trim() || '',
+              attachments: mapAttachmentsToUploadList(noticeCompose?.attachments),
+              items: validItems.length ? validItems : [{ ...defaultLineItem }],
+            });
+            await Promise.all(
+              validItems.map(async (row, index) => {
+                const materialId = Number(row.material_id);
+                if (!(materialId > 0)) return;
+                const material = await fetchMaterialForUnitSelectCache(materialId);
+                if (cancelled || !material) return;
+                await syncLineMaterialTracking(index, material);
+              }),
+            );
+          } catch (error: unknown) {
+            if (!cancelled) {
+              messageApi.error(
+                getApiErrorMessage(error, t('app.kuaizhizao.warehouseInbound.msg.loadDetailFailed')),
+              );
+            }
+          } finally {
+            if (!cancelled) setFormLoading(false);
+          }
+        })();
+      }
       return () => {
         cancelled = true;
       };
@@ -718,6 +800,7 @@ export const FinishedGoodsReceiptCreateModal: React.FC = () => {
           name: String(detail.department_name ?? ''),
         });
         formRef.current?.setFieldsValue({
+          receipt_code: String(detail.receipt_code ?? ''),
           receiver_id: receiverEmpty ? defaultPerson.id : detailReceiverId,
           receiver_name: receiverEmpty ? defaultPerson.name : detailReceiverName,
           department_id: detailDepartmentId ?? undefined,
@@ -761,6 +844,7 @@ export const FinishedGoodsReceiptCreateModal: React.FC = () => {
     isCreatePage,
     loadActiveFormFieldValues,
     messageApi,
+    noticeCompose,
     receiptKind,
     resetForm,
     syncLineMaterialTracking,
@@ -1504,6 +1588,7 @@ export const FinishedGoodsReceiptCreateModal: React.FC = () => {
     const formDepartmentId = positiveId(standardValues.department_id);
 
     const payload = {
+      receipt_code: String(standardValues.receipt_code ?? '').trim() || undefined,
       warehouse_id: headerWhId,
       warehouse_name: headerWhName,
       status: '待入库',
@@ -1686,8 +1771,24 @@ export const FinishedGoodsReceiptCreateModal: React.FC = () => {
           initialValues={editingId ? undefined : createInitialValues}
         >
       <DocumentDetailTableStyles />
-      <Row gutter={16}>
-        <Col span={8}>
+      {/* 一行 5 格：编码居首；不足五格按单格宽，不用空列凑数 */}
+      <Row gutter={16} wrap={false}>
+        <Col flex="0 0 20%" style={{ minWidth: 0 }}>
+          <CodeField
+            pageCode={
+              receiptKind === 'semi_finished_goods'
+                ? 'kuaizhizao-warehouse-semi-finished-inbound'
+                : 'kuaizhizao-warehouse-finished-goods-inbound'
+            }
+            name="receipt_code"
+            label={t('app.kuaizhizao.warehouseInbound.field.receiptCode')}
+            required
+            autoGenerateOnCreate={!editingId}
+            documentId={editingId ?? undefined}
+            formRef={formRef}
+          />
+        </Col>
+        <Col flex="0 0 20%" style={{ minWidth: 0 }}>
           <UserPickField
             name="receiver_id"
             nameField="receiver_name"
@@ -1697,7 +1798,7 @@ export const FinishedGoodsReceiptCreateModal: React.FC = () => {
             loading={usersLoading}
           />
         </Col>
-        <Col span={8}>
+        <Col flex="0 0 20%" style={{ minWidth: 0 }}>
           <ProFormItem
             name="department_id"
             label={t('app.kuaizhizao.warehouseCommon.fieldDepartment')}
@@ -1714,7 +1815,7 @@ export const FinishedGoodsReceiptCreateModal: React.FC = () => {
             />
           </ProFormItem>
         </Col>
-        <Col span={8}>
+        <Col flex="0 0 20%" style={{ minWidth: 0 }}>
           <ProFormDatePicker
             name="receipt_time"
             label={t('app.kuaizhizao.warehouseInbound.field.receiptDate')}
@@ -1727,6 +1828,8 @@ export const FinishedGoodsReceiptCreateModal: React.FC = () => {
             fieldProps={{ style: { width: '100%' } }}
           />
         </Col>
+      </Row>
+      <Row gutter={16}>
         <CustomFieldsFormSection
           customFields={activeFormCustomFields}
           customFieldValues={activeFormCustomFieldValues}

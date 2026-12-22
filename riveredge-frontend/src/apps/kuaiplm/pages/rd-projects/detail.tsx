@@ -57,7 +57,8 @@ import { useLeaveFormTab } from '../../../../components/uni-tabs/navigateClosing
 import { useTranslation } from 'react-i18next';
 import { useResourcePermissions } from '../../../../hooks/useResourcePermissions';
 import { useAuditRequired } from '../../../../hooks/useAuditRequired';
-import { ListPageTemplate, FormModalTemplate, ProjectWorkbenchToolbar } from '../../../../components/layout-templates';
+import {
+  MODAL_CONFIG, ListPageTemplate, FormModalTemplate, ProjectWorkbenchToolbar } from '../../../../components/layout-templates';
 import { ActionConfirmPopconfirm } from '../../../../components/action-confirm';
 import { UniUserSelect } from '../../../../components/uni-user-select';
 import { resolveUserDisplay, type User } from '../../../../services/user';
@@ -1669,7 +1670,7 @@ const RdProjectDetailPage: React.FC = () => {
           setVersionCanDownloadHistory(false);
         }}
         destroyOnHidden
-        width={820}
+        width={MODAL_CONFIG.L}
       >
         {versionAudience ? (
           <Typography.Paragraph type="secondary">

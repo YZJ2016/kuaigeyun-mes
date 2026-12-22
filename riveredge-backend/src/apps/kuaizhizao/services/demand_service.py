@@ -152,11 +152,22 @@ class DemandService(AppBaseService[Demand]):
             # 获取用户信息
             user_info = await self.get_user_info(created_by)
             
-            # 生成需求编码
-            code = await self._generate_demand_code(
-                tenant_id, 
-                demand_data.demand_type
-            )
+            # 需求编码：前端按编号规则预填时采用传入值并校验租户内唯一，否则服务端发号
+            provided_code = (getattr(demand_data, 'demand_code', None) or '').strip()
+            if provided_code:
+                existing = await Demand.filter(
+                    tenant_id=tenant_id,
+                    demand_code=provided_code,
+                    deleted_at__isnull=True,
+                ).exists()
+                if existing:
+                    raise ValidationError(f"需求编码已存在: {provided_code}")
+                code = provided_code
+            else:
+                code = await self._generate_demand_code(
+                    tenant_id,
+                    demand_data.demand_type
+                )
             
             # 准备创建数据
             create_data = demand_data.model_dump(

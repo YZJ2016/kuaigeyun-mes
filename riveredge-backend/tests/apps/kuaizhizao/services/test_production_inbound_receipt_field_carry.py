@@ -853,6 +853,13 @@ def _fg_create_env(stack: ExitStack, *, materials: Optional[Dict[int, Any]] = No
         return created["header"]
 
     stack.enter_context(patch.object(ws.FinishedGoodsReceipt, "create", new=_create))
+    stack.enter_context(
+        patch.object(
+            notice_svc,
+            "validate_production_inbound_notice_receipt_items",
+            new=AsyncMock(),
+        )
+    )
     stack.enter_context(patch.object(ws.WorkOrder, "get_or_none", new=AsyncMock(return_value=None)))
     bulk = _bulk_create_into(created)
     stack.enter_context(patch.object(ws.FinishedGoodsReceiptItem, "bulk_create", new=bulk))
@@ -970,6 +977,13 @@ def test_fg_update_keeps_line_work_order_and_notice_back_link():
             )
         )
         rows = _AppliedRows([head])
+        stack.enter_context(
+            patch.object(
+                notice_svc,
+                "validate_production_inbound_notice_receipt_items",
+                new=AsyncMock(),
+            )
+        )
         stack.enter_context(patch.object(ws.FinishedGoodsReceipt, "filter", new=lambda *a, **k: rows))
         stack.enter_context(patch.object(ws.FinishedGoodsReceiptItem, "filter", new=lambda *a, **k: _Rows([])))
         created: Dict[str, Any] = {}

@@ -56,6 +56,7 @@ export type FundTransferListParams = {
 };
 
 export type FundTransferCreateData = {
+  transfer_code?: string;
   transfer_date: string;
   transfer_type: FundTransferType;
   amount: number;

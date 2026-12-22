@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import uuid
 from decimal import Decimal
 from typing import Dict, List, Optional, Sequence
 
@@ -47,15 +46,20 @@ from apps.kuaizhizao.utils.outsource_settlement_helpers import (
     receipt_base_qty,
 )
 from apps.master_data.models.supplier import Supplier
-from core.utils.timezone_utils import resolve_business_datetime, today_site_str, to_api_isoformat
+from core.utils.timezone_utils import resolve_business_datetime, to_api_isoformat
 from infra.exceptions.exceptions import BusinessLogicError, NotFoundError, ValidationError
 from infra.models.user import User
 
 
 class OutsourceSettlementService:
     @staticmethod
-    def _gen_settlement_code() -> str:
-        return f"WWJS{today_site_str()}{uuid.uuid4().hex[:6].upper()}"
+    async def _gen_settlement_code(tenant_id: int) -> str:
+        from core.services.business.code_generation_service import CodeGenerationService
+
+        return await CodeGenerationService.generate_code(
+            tenant_id=tenant_id,
+            rule_code="OUTSOURCE_SETTLEMENT_CODE",
+        )
 
     @classmethod
     async def _load_supplier(cls, tenant_id: int, supplier_id: int) -> Supplier:
@@ -566,10 +570,21 @@ class OutsourceSettlementService:
         supplier = await cls._load_supplier(tenant_id, data.supplier_id)
         normalized = await cls._normalize_items(tenant_id, supplier.id, data.items)
         total = cls._calc_total(normalized)
+        settlement_code = (data.settlement_code or "").strip()
+        if settlement_code:
+            duplicate = await OutsourceSettlement.filter(
+                tenant_id=tenant_id,
+                settlement_code=settlement_code,
+                deleted_at__isnull=True,
+            ).first()
+            if duplicate:
+                raise ValidationError(f"委外结算单号已存在: {settlement_code}")
+        else:
+            settlement_code = await cls._gen_settlement_code(tenant_id)
         async with in_transaction():
             payload = {
                 "tenant_id": tenant_id,
-                "settlement_code": cls._gen_settlement_code(),
+                "settlement_code": settlement_code,
                 "supplier_id": supplier.id,
                 "supplier_code": supplier.code,
                 "supplier_name": supplier.name,
@@ -648,9 +663,23 @@ class OutsourceSettlementService:
             raise NotFoundError(f"委外结算单不存在: {settlement_id}")
         if row.status != "草稿":
             raise ValidationError("仅草稿状态可编辑")
+        incoming_code = (data.settlement_code or "").strip() if data.settlement_code is not None else None
+        if incoming_code is not None:
+            if not incoming_code:
+                raise ValidationError("委外结算单号不能为空")
+            if incoming_code != row.settlement_code:
+                duplicate = await OutsourceSettlement.filter(
+                    tenant_id=tenant_id,
+                    settlement_code=incoming_code,
+                    deleted_at__isnull=True,
+                ).exclude(id=settlement_id).first()
+                if duplicate:
+                    raise ValidationError(f"委外结算单号已存在: {incoming_code}")
         if getattr(row, "settlement_kind", "normal") == SETTLEMENT_KIND_CREDIT and getattr(row, "auto_generated", False):
             dump = data.model_dump(exclude_unset=True)
             allowed = {}
+            if "settlement_code" in dump:
+                allowed["settlement_code"] = incoming_code
             if "business_date" in dump:
                 allowed["business_date"] = dump["business_date"]
             if "notes" in dump:
@@ -665,6 +694,8 @@ class OutsourceSettlementService:
 
         dump = data.model_dump(exclude_unset=True)
         items_payload = dump.pop("items", None)
+        if "settlement_code" in dump:
+            dump["settlement_code"] = incoming_code
         if "notes" in dump:
             dump["notes"] = (dump.get("notes") or "").strip() or None
         async with in_transaction():

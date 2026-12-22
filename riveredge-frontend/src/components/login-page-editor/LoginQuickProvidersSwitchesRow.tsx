@@ -3,6 +3,7 @@ import { Button, Form, Input, Modal, Space, Switch, Typography } from 'antd';
 import { SettingOutlined } from '@ant-design/icons';
 import { useTranslation } from 'react-i18next';
 import { LOGIN_QUICK_PROVIDER_IDS, type LoginQuickProviderId } from '../../constants/loginQuickProviders';
+import { MODAL_CONFIG } from '../layout-templates';
 
 const PROVIDER_LABEL_KEYS: Record<LoginQuickProviderId, string> = {
   gitee: 'pages.infra.platform.loginQuickProviderGitee',
@@ -77,7 +78,7 @@ const LoginQuickProvidersSwitchesRow: React.FC<LoginQuickProvidersSwitchesRowPro
           cancelButtonProps={{ style: { display: 'none' } }}
           destroyOnHidden={false}
           forceRender
-          width={560}
+          width={MODAL_CONFIG.S}
           mask={{ closable: true }}
         >
           <Typography.Paragraph type="secondary" style={{ marginBottom: 16, fontSize: 12 }}>

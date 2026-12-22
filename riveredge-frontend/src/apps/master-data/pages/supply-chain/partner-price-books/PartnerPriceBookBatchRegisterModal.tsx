@@ -1002,7 +1002,7 @@ export const PartnerPriceBookBatchRegisterModal: React.FC<PartnerPriceBookBatchR
           setPartnerTierEditIndex(null);
         }}
         destroyOnHidden
-        width={640}
+        width={MODAL_CONFIG.M}
       >
         {tierEditIndex != null ? (
           <PartnerPriceTierLinesEditor name={['lines', tierEditIndex, 'tierPrices']} />
@@ -1025,7 +1025,7 @@ export const PartnerPriceBookBatchRegisterModal: React.FC<PartnerPriceBookBatchR
         }}
         onOk={() => appendPartners(partnerPickerIds)}
         destroyOnHidden
-        width={480}
+        width={MODAL_CONFIG.S}
       >
         <UniDropdown
           mode="multiple"
@@ -1049,7 +1049,7 @@ export const PartnerPriceBookBatchRegisterModal: React.FC<PartnerPriceBookBatchR
         onCancel={() => setConflictOpen(false)}
         footer={null}
         destroyOnHidden
-        width={560}
+        width={MODAL_CONFIG.S}
       >
         <Typography.Paragraph type="secondary">
           {t('app.master-data.priceBook.bulkConflictHint', { count: conflicts.length })}

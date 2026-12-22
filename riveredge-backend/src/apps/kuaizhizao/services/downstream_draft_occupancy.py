@@ -529,6 +529,8 @@ async def query_occupied_purchase_receipt_aux_qty_by_notice_item_ids(
 async def query_occupied_sales_delivery_qty_by_notice_item_ids(
     tenant_id: int,
     notice_item_ids: List[int],
+    *,
+    exclude_delivery_id: Optional[int] = None,
 ) -> dict[int, Decimal]:
     """发货通知行被未作废销售出库占用的数量（待出库与已出库都计入）。"""
     from apps.kuaizhizao.models.sales_delivery import SalesDelivery
@@ -560,6 +562,8 @@ async def query_occupied_sales_delivery_qty_by_notice_item_ids(
         delivery_id = int(row.get("delivery_id") or 0)
         if notice_item_id <= 0 or delivery_id not in occupying_ids:
             continue
+        if exclude_delivery_id is not None and delivery_id == int(exclude_delivery_id):
+            continue
         qty = Decimal(str(row.get("delivery_quantity") or 0))
         if qty <= 0:
             continue
@@ -569,6 +573,8 @@ async def query_occupied_sales_delivery_qty_by_notice_item_ids(
 async def query_occupied_sales_delivery_aux_qty_by_notice_item_ids(
     tenant_id: int,
     notice_item_ids: List[int],
+    *,
+    exclude_delivery_id: Optional[int] = None,
 ) -> dict[int, Decimal]:
     """发货通知行被未作废销售出库占用的副数量。"""
     from apps.kuaizhizao.models.sales_delivery import SalesDelivery
@@ -599,6 +605,8 @@ async def query_occupied_sales_delivery_aux_qty_by_notice_item_ids(
         notice_item_id = int(row.get("shipment_notice_item_id") or 0)
         delivery_id = int(row.get("delivery_id") or 0)
         if notice_item_id <= 0 or delivery_id not in occupying_ids:
+            continue
+        if exclude_delivery_id is not None and delivery_id == int(exclude_delivery_id):
             continue
         qty = Decimal(str(row.get("aux_quantity") or 0))
         if qty <= 0:

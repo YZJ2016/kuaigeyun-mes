@@ -70,7 +70,7 @@ import {
   DetailDrawerSection,
 } from '../../../../../components/layout-templates';
 import { DocumentDetailTableStyles } from '../../../components/document-detail-table/documentDetailTable';
-import { SALES_FORM_ROW_GUTTER, salesFormEqualColSpans } from '../../sales-management/shared/salesFormLayout';
+import { SALES_FORM_ROW_GUTTER } from '../../sales-management/shared/salesFormLayout';
 import { useLeaveFormTab } from '../../../../../components/uni-tabs/navigateClosingTab';
 import { useSubmitShortcut } from '../../../../../hooks/useSubmitShortcut';
 import {
@@ -210,9 +210,10 @@ const PAYMENT_APPLICATION_LIST_PATH = '/apps/kuaizhizao/purchase-management/paym
 const PAYMENT_APPLICATION_CREATE_PATH = `${PAYMENT_APPLICATION_LIST_PATH}/new`;
 const paymentApplicationEditPath = (id: number) => `${PAYMENT_APPLICATION_LIST_PATH}/${id}/edit`;
 
-const PAYMENT_APPLICATION_FORM_FIFTH_SPANS = salesFormEqualColSpans(5);
-const paymentApplicationFifthCol = (slotIndex: number) => ({
-  span: PAYMENT_APPLICATION_FORM_FIFTH_SPANS[slotIndex],
+/** 五等分单格；末行不足五项时不补空列、不拉宽 */
+const paymentApplicationFifthCol = (_slotIndex: number) => ({
+  flex: '0 0 20%',
+  style: { minWidth: 0 },
 });
 
 /** 详情明细列宽：来源类型最长「其他费用支出」，来源单号按采购单号整段展示 */
@@ -1138,6 +1139,7 @@ const PaymentApplicationsPage: React.FC = () => {
         formRef.current?.resetFields();
         setApplicantDeptMembershipUuids(null);
         formRef.current?.setFieldsValue({
+          applicationCode: full.applicationCode,
           supplierId: full.supplierId,
           department_id: full.departmentId,
           applicantId: full.applicantId ?? undefined,
@@ -1635,6 +1637,9 @@ const PaymentApplicationsPage: React.FC = () => {
       resolveDepartmentName,
     );
     const payload = {
+      ...(editId
+        ? {}
+        : { applicationCode: String(values.applicationCode ?? '').trim() || undefined }),
       supplierId: values.supplierId,
       supplierName: supplier?.name ?? values.supplierName,
       applicantId: values.applicantId ?? undefined,
@@ -1940,8 +1945,17 @@ const PaymentApplicationsPage: React.FC = () => {
         <DetailDrawerSection titleAccent title={t('app.uniDetail.sectionBasic')}>
         <div className="document-form-untitled-groups">
           <div className="document-form-untitled-group">
-        <Row gutter={SALES_FORM_ROW_GUTTER} wrap={false}>
+        <Row gutter={[SALES_FORM_ROW_GUTTER, SALES_FORM_ROW_GUTTER]}>
           <Col {...paymentApplicationFifthCol(0)}>
+            <ProFormText
+              name="applicationCode"
+              label={t('app.kuaizhizao.paymentApplication.applicationCode')}
+              disabled={editId != null}
+              placeholder={editId != null ? undefined : t('common.autoCodePlaceholder')}
+              fieldProps={{ maxLength: 50 }}
+            />
+          </Col>
+          <Col {...paymentApplicationFifthCol(1)}>
             <ProFormSelect
               name="supplierId"
               label={t('app.kuaizhizao.paymentApplication.supplierName')}
@@ -1980,8 +1994,6 @@ const PaymentApplicationsPage: React.FC = () => {
               options={paymentMethodOptions}
             />
           </Col>
-        </Row>
-        <Row gutter={SALES_FORM_ROW_GUTTER} wrap={false}>
           <Col {...paymentApplicationFifthCol(0)}>
             <EquipmentPersonSelect
               uuidFieldName="applicantUuid"
@@ -2018,14 +2030,11 @@ const PaymentApplicationsPage: React.FC = () => {
               loading={departmentOptionsLoading}
             />
           </Col>
-        </Row>
         <ProFormDependency name={['paymentMethod']}>
           {({ paymentMethod: method }) => {
             const hidePayee = hidesSupplierPayeeAccount(method);
-            const kindCol = hidePayee ? paymentApplicationFifthCol(2) : paymentApplicationFifthCol(3);
-            const voucherCol = hidePayee ? paymentApplicationFifthCol(3) : paymentApplicationFifthCol(4);
             return (
-              <Row gutter={SALES_FORM_ROW_GUTTER} wrap={false}>
+              <>
                 <Col {...paymentApplicationFifthCol(0)}>
                   <ProFormSelect
                     name="invoiceStatus"
@@ -2047,7 +2056,7 @@ const PaymentApplicationsPage: React.FC = () => {
                     <PaymentApplicationSupplierPayeeSection />
                   </Col>
                 ) : null}
-                <Col {...kindCol}>
+                <Col {...paymentApplicationFifthCol(0)}>
                   <ProFormItem
                     name="applicationKind"
                     label={t('app.kuaizhizao.paymentApplication.applicationKind')}
@@ -2088,18 +2097,17 @@ const PaymentApplicationsPage: React.FC = () => {
                     />
                   </ProFormItem>
                 </Col>
-                <Col {...voucherCol}>
+                <Col {...paymentApplicationFifthCol(0)}>
                   <ProFormSwitch
                     name="requirePaymentVoucher"
                     label={t('app.kuaizhizao.paymentApplication.requirePaymentVoucher')}
                     tooltip={t('app.kuaizhizao.paymentApplication.requirePaymentVoucherHint')}
                   />
                 </Col>
-              </Row>
+              </>
             );
           }}
         </ProFormDependency>
-        <Row gutter={SALES_FORM_ROW_GUTTER} wrap={false}>
           <Col {...paymentApplicationFifthCol(0)}>
             <ProFormSelect
               name="currency"
@@ -2156,24 +2164,22 @@ const PaymentApplicationsPage: React.FC = () => {
               fieldProps={{ maxLength: 200 }}
             />
           </Col>
-        </Row>
         <ProFormDependency name={['paymentMethod']}>
           {({ paymentMethod: method }) =>
             method === EMPLOYEE_ADVANCE_PAYMENT_METHOD ? (
-              <Row gutter={SALES_FORM_ROW_GUTTER} wrap={false}>
-                <Col {...paymentApplicationFifthCol(0)}>
-                  <PaymentAdvancePayeeField
-                    methodField="paymentMethod"
-                    payeeIdField="advancePayeeId"
-                    payeeNameField="advancePayeeName"
-                    hostResource={KUAIZHIZAO_DOC_HOST.paymentApplication}
-                    colProps={false}
-                  />
-                </Col>
-              </Row>
+              <Col {...paymentApplicationFifthCol(0)}>
+                <PaymentAdvancePayeeField
+                  methodField="paymentMethod"
+                  payeeIdField="advancePayeeId"
+                  payeeNameField="advancePayeeName"
+                  hostResource={KUAIZHIZAO_DOC_HOST.paymentApplication}
+                  colProps={false}
+                />
+              </Col>
             ) : null
           }
         </ProFormDependency>
+        </Row>
           </div>
           <div className="document-form-untitled-group">
             <Row gutter={SALES_FORM_ROW_GUTTER}>

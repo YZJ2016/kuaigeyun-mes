@@ -13,6 +13,7 @@ import {
   type ReportingSyncHistoryItem,
 } from '../../../services/reporting';
 import { formatDateTimeBySiteSetting } from '../../../../../utils/format';
+import { MODAL_CONFIG } from '../../../../../components/layout-templates';
 
 interface ReportingSyncHistoryModalProps {
   open: boolean;
@@ -174,7 +175,7 @@ export const ReportingSyncHistoryModal: React.FC<ReportingSyncHistoryModalProps>
       open={open}
       onCancel={onClose}
       footer={null}
-      width={1100}
+      width={MODAL_CONFIG.XL}
       destroyOnHidden={false}
     >
       <Space orientation="vertical" size={12} style={{ width: '100%' }}>

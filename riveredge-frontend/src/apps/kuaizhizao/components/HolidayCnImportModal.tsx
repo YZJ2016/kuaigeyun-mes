@@ -9,6 +9,7 @@ import dayjs, { type Dayjs } from 'dayjs';
 import { ThemedSegmented } from '../../../components/themed-segmented';
 import { holidayApi } from '../services/performance';
 import type { HolidayCnRestMode } from '../types/performance';
+import { MODAL_CONFIG } from '../../../components/layout-templates';
 
 const WEEKDAY_VALUES = [0, 1, 2, 3, 4, 5, 6] as const;
 
@@ -107,7 +108,7 @@ export const HolidayCnImportModal: React.FC<HolidayCnImportModalProps> = ({
       okText={t('app.kuaizhizao.performance.holidays.importCn.ok')}
       cancelText={t('common.cancel')}
       destroyOnHidden
-      width={520}
+      width={MODAL_CONFIG.S}
     >
       <Typography.Paragraph type="secondary" style={{ marginBottom: 16 }}>
         {t('app.kuaizhizao.performance.holidays.importCn.hint')}

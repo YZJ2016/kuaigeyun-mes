@@ -4,7 +4,6 @@
 
 from __future__ import annotations
 
-import uuid
 from decimal import Decimal
 from typing import List, Optional, Sequence
 
@@ -45,7 +44,7 @@ from apps.kuaizhizao.services.document_action_policy.install_execution import (
 )
 from apps.master_data.models.customer import Customer
 from core.services.authorization.data_scope_service import DataScopeService
-from core.utils.timezone_utils import resolve_business_datetime, today_site_str
+from core.utils.timezone_utils import resolve_business_datetime
 from infra.exceptions.exceptions import NotFoundError, ValidationError
 from infra.models.user import User
 from loguru import logger
@@ -71,8 +70,13 @@ class InstallExecutionService:
     """安装执行业务逻辑"""
 
     @staticmethod
-    def _gen_job_code() -> str:
-        return f"AZZX{today_site_str()}{uuid.uuid4().hex[:6].upper()}"
+    async def _gen_job_code(tenant_id: int) -> str:
+        from core.services.business.code_generation_service import CodeGenerationService
+
+        return await CodeGenerationService.generate_code(
+            tenant_id=tenant_id,
+            rule_code="INSTALL_EXECUTION_JOB_CODE",
+        )
 
     @staticmethod
     def _validate_supply_source(value: str) -> str:
@@ -467,10 +471,11 @@ class InstallExecutionService:
             tenant_id, data.packing_binding_id, sd_id
         )
 
+        job_code = await cls._gen_job_code(tenant_id)
         async with in_transaction():
             payload = {
                 "tenant_id": tenant_id,
-                "job_code": cls._gen_job_code(),
+                "job_code": job_code,
                 "customer_id": customer.id,
                 "customer_name": customer.name,
                 "sales_order_id": so_id,

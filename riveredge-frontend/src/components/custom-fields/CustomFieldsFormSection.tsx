@@ -415,7 +415,7 @@ export const CustomFieldsFormSection: React.FC<CustomFieldsFormSectionProps> = (
                 return (
                   <Col
                     key={field.uuid}
-                    flex="1 1 0"
+                    flex="0 0 20%"
                     style={{ minWidth: 0 }}
                     className={CUSTOM_FIELD_FORM_CLASS_NAMES.fieldCol}
                   >
@@ -423,9 +423,6 @@ export const CustomFieldsFormSection: React.FC<CustomFieldsFormSectionProps> = (
                   </Col>
                 );
               })}
-              {Array.from({ length: 5 - rowFields.length }, (_, padIdx) => (
-                <Col key={`pad-${rowIdx}-${padIdx}`} flex="1 1 0" style={{ minWidth: 0 }} aria-hidden />
-              ))}
             </Row>
           );
         })}

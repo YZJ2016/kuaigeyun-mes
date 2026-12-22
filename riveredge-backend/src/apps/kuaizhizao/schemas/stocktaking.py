@@ -43,6 +43,7 @@ class StocktakingCreate(StocktakingBase):
     warehouse_name 可省略，后端按 warehouse_id 从主数据解析。
     """
     warehouse_name: Optional[str] = Field(None, description="仓库名称（可省略，后端按 warehouse_id 解析）")
+    code: Optional[str] = Field(None, max_length=50, description="盘点单号（可选，不提供则按编号规则生成）")
 
 
 class StocktakingUpdate(BaseModel):
@@ -53,6 +54,7 @@ class StocktakingUpdate(BaseModel):
     """
     model_config = ConfigDict(from_attributes=True)
 
+    code: Optional[str] = Field(None, max_length=50, description="盘点单号")
     warehouse_id: Optional[int] = Field(None, description="仓库ID")
     warehouse_name: Optional[str] = Field(None, description="仓库名称")
     department_id: Optional[int] = Field(None, description="部门ID（显式传空即清空）")

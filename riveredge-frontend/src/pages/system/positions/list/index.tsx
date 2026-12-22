@@ -17,7 +17,8 @@ import { UNI_TABLE_MARKER_BADGE_COLUMN_DEFAULTS } from '../../../../utils/uniTab
 import { masterCrudCreatedUpdatedSnakeColumns } from '../../../../apps/master-data/utils/materialListCore';
 import { UniTable } from '../../../../components/uni-table';
 import { toolbarLoadPresetIcon } from '../../../../components/uni-table/toolbarActionSpec';
-import { ListPageTemplate } from '../../../../components/layout-templates';
+import {
+  MODAL_CONFIG, ListPageTemplate } from '../../../../components/layout-templates';
 import { getApiErrorMessage } from '../../../../utils/errorHandler';
 import { buildDetailDrawerEditExtra } from '../../../../apps/kuaizhizao/pages/equipment-management/shared/equipmentMasterDataDetail';
 import { SystemMasterDetailDrawer } from '../../shared/systemMasterDetailDrawer';
@@ -410,7 +411,7 @@ const PositionListPage: React.FC = () => {
         title={t('field.position.loadPreset')}
         open={presetModalVisible}
         onCancel={() => setPresetModalVisible(false)}
-        width={560}
+        width={MODAL_CONFIG.S}
         destroyOnHidden
         footer={[
           <Button {...rowActionKind('revoke')} key="cancel" onClick={() => setPresetModalVisible(false)}>

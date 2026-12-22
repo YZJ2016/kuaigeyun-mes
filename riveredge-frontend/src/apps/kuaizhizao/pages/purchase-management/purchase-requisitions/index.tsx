@@ -3257,21 +3257,17 @@ const PurchaseRequisitionsPage: React.FC = () => {
                   })}
                 />
               </Col>
-            </Row>
-          </div>
-          {showRequisitionNameField ? (
-            <div className="document-form-untitled-group">
-              <Row gutter={SALES_FORM_ROW_GUTTER}>
-                <Col span={12}>
+              {showRequisitionNameField ? (
+                <Col {...purchaseRequisitionFifthCol(1)}>
                   <ProFormText
                     name="requisition_name"
                     label={t('app.kuaizhizao.purchaseRequisition.form.name')}
                     placeholder={t('app.kuaizhizao.purchaseRequisition.form.namePlaceholder')}
                   />
                 </Col>
-              </Row>
-            </div>
-          ) : null}
+              ) : null}
+            </Row>
+          </div>
         </div>
       </DetailDrawerSection>
 
@@ -4274,7 +4270,7 @@ const PurchaseRequisitionsPage: React.FC = () => {
         title={pushToInquiryAction.label}
         open={pushInquiryPreviewOpen}
         destroyOnHidden
-        width={1100}
+        width={MODAL_CONFIG.XL}
         onCancel={resetPushInquiryPreviewModal}
         okText={pushToInquiryAction.label}
         cancelText={t('common.cancel')}

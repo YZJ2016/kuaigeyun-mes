@@ -16,6 +16,7 @@ import { ArrowLeftOutlined } from '@ant-design/icons';
 import dayjs from 'dayjs';
 import { EQUIPMENT_DATE_FIELD_PROPS } from '../../../utils/equipmentFormFieldProps';
 import { UniTable } from '../../../../../components/uni-table';
+import CodeField from '../../../../../components/code-field';
 import {
   DOCUMENT_DETAIL_PAGE_TITLE_STYLE,
   DocumentFormPageHeaderActions,
@@ -240,6 +241,7 @@ const MoldReturnsPage: React.FC = () => {
         await loadBorrowOptions();
         formRef.current?.resetFields();
         formRef.current?.setFieldsValue({
+          document_no: returnDetail.document_no,
           borrow_id: returnDetail.borrow_id,
           mold_id: returnDetail.mold_id,
           return_date: returnDetail.return_date ? dayjs(returnDetail.return_date) : dayjs(),
@@ -501,6 +503,17 @@ const MoldReturnsPage: React.FC = () => {
 
   const renderMoldReturnFormFields = () => (
     <Row gutter={16}>
+      <Col span={12}>
+        <CodeField
+          pageCode="kuaizhizao-mold-return"
+          name="document_no"
+          label={t(`${P}.col.returnNo`)}
+          required
+          autoGenerateOnCreate={!isEditPage}
+          documentId={isEditPage ? editRouteId : undefined}
+          formRef={formRef}
+        />
+      </Col>
       <Col span={24}>
         <ProFormSelect
           name="borrow_id"

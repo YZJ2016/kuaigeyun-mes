@@ -13,6 +13,7 @@ import {
 } from '../../../services/training';
 import { buildOaApprovalStatusEnum, buildTrainingPlanTypeOptions } from '../../../utils/oaFormEnums';
 import { useResourcePermissions } from '../../../../../hooks/useResourcePermissions';
+import { MODAL_CONFIG } from '../../../../../components/layout-templates';
 
 const TrainingPlansPage: React.FC = () => {
   const { t } = useTranslation();
@@ -112,7 +113,7 @@ const TrainingPlansPage: React.FC = () => {
         title={t('core.extensionHost.trainingAnnualPlanSchema.modalTitle')}
         open={schemaOpen}
         destroyOnHidden
-        width={760}
+        width={MODAL_CONFIG.M}
         footer={null}
         onCancel={() => setSchemaOpen(false)}
       >

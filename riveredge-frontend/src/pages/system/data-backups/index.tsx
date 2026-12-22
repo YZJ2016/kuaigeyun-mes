@@ -1261,7 +1261,7 @@ const DataBackupsPage: React.FC = () => {
         okText={t('common.confirm')}
         cancelText={t('common.cancel')}
         destroyOnHidden
-        width={520}
+        width={MODAL_CONFIG.S}
       >
         <div style={{ marginBottom: 16 }}>
           <p>{restoreBackupRecord?.source_type === 'uploaded' ? t('pages.system.dataBackups.restoreUploadedConfirmContent') : t('pages.system.dataBackups.restoreConfirmContent')}</p>

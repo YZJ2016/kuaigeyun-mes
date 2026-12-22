@@ -128,6 +128,8 @@ const BOM_LIST_PATH = '/apps/master-data/process/engineering-bom';
 const BOM_CREATE_PATH = `${BOM_LIST_PATH}/new`;
 const BOM_LIST_COLUMN_PERSISTENCE_ID = 'apps.master-data.pages.materials.bom.layout-v10';
 const BOM_FORM_COL_FLEX = { flex: '1 1 0', style: { minWidth: 0 } } as const;
+/** 末行不足五项时仍固定为第一行五等分的一格 */
+const BOM_FORM_COL_FLEX_FIFTH = { flex: '0 0 20%', style: { minWidth: 0 } } as const;
 const BOM_LIST_VIEW_TYPES = ['productBom', 'semiProductBom', 'allBom'] as const;
 type BomListViewType = (typeof BOM_LIST_VIEW_TYPES)[number];
 
@@ -4095,7 +4097,7 @@ const BOMPage: React.FC = () => {
             </Col>
           </Row>
             <Row gutter={16} wrap={false} style={{ marginTop: 0 }}>
-              <Col {...BOM_FORM_COL_FLEX}>
+              <Col {...BOM_FORM_COL_FLEX_FIFTH}>
                 <UniWarehouseSelect
                   name="materialWarehouseId"
                   label={t('app.master-data.bom.materialWarehouse')}
@@ -4104,7 +4106,7 @@ const BOMPage: React.FC = () => {
                   allowClear
                 />
               </Col>
-              <Col {...BOM_FORM_COL_FLEX}>
+              <Col {...BOM_FORM_COL_FLEX_FIFTH}>
                 <ProFormSelect
                   name="manufacturingDepartmentId"
                   label={t('app.master-data.bom.manufacturingDepartment')}
@@ -4115,14 +4117,14 @@ const BOMPage: React.FC = () => {
                   fieldProps={{ optionFilterProp: 'label' }}
                 />
               </Col>
-              <Col {...BOM_FORM_COL_FLEX}>
+              <Col {...BOM_FORM_COL_FLEX_FIFTH}>
                 <ProFormDateTimePicker
                   name="effectiveDate"
                   label={t('app.master-data.bom.effectiveDateLabel')}
                   fieldProps={{ style: { width: '100%' } }}
                 />
               </Col>
-              <Col {...BOM_FORM_COL_FLEX}>
+              <Col {...BOM_FORM_COL_FLEX_FIFTH}>
                 <ProFormDateTimePicker
                   name="expiryDate"
                   label={t('app.master-data.bom.expiryDateLabel')}
@@ -4135,14 +4137,13 @@ const BOMPage: React.FC = () => {
                   })}
                 />
               </Col>
-              <Col {...BOM_FORM_COL_FLEX} aria-hidden />
             </Row>
           </div>
         </div>
         <CustomFieldsFormSection
           customFields={bomFormCustomFields}
           customFieldValues={bomFormCustomFieldValues}
-          gridColumns={4}
+          gridColumns={5}
         />
       </DetailDrawerSection>
 
@@ -5824,7 +5825,7 @@ const BOMPage: React.FC = () => {
           quantityFormRef.current?.resetFields();
         }}
         footer={null}
-        width={900}
+        width={MODAL_CONFIG.L}
       >
         <ProForm
           formRef={quantityFormRef}
@@ -5991,7 +5992,7 @@ const BOMPage: React.FC = () => {
             {t('common.close')}
           </Button>,
         ]}
-        width={900}
+        width={MODAL_CONFIG.L}
       >
         <div style={{ marginBottom: 12 }}>
           <Space wrap>

@@ -730,7 +730,7 @@ export const AssemblyTemplatesTab: React.FC = () => {
                 </Button>,
               ]
         }
-        width={720}
+        width={MODAL_CONFIG.M}
       >
         <Table<TemplateItem>
           size="small"

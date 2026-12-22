@@ -5,7 +5,8 @@ import { App, Button, DatePicker, Form, Input, Modal, Rate, Select } from 'antd'
 import dayjs from 'dayjs';
 import { useTranslation } from 'react-i18next';
 import { rowActionKind, rowActionLabelKeep } from '../../../../../components/uni-action';
-import { DetailDrawerActions, ListPageTemplate } from '../../../../../components/layout-templates';
+import {
+  MODAL_CONFIG, DetailDrawerActions, ListPageTemplate } from '../../../../../components/layout-templates';
 import {
   CustomFieldsDetailSection,
   CustomFieldsFormSection,
@@ -454,7 +455,7 @@ const ReturnVisitsPage: React.FC = () => {
           }
         }}
         destroyOnHidden
-        width={720}
+        width={MODAL_CONFIG.M}
       >
         <Form form={form} layout="vertical">
           <Form.Item name="customer_name" hidden>
@@ -595,7 +596,7 @@ const ReturnVisitsPage: React.FC = () => {
         confirmLoading={completeSubmitting}
         onOk={() => executeComplete()}
         destroyOnHidden
-        width={520}
+        width={MODAL_CONFIG.S}
       >
         <Form form={completeForm} layout="vertical">
           <Form.Item

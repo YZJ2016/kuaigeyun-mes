@@ -4,7 +4,8 @@ import { Button, Form, Input, InputNumber, Modal, Select, Space, Typography, mes
 import { MinusCircleOutlined, PlusOutlined } from '@ant-design/icons';
 import { useTranslation } from 'react-i18next';
 import { rowActionKind } from '../../../../components/uni-action';
-import { ListPageTemplate } from '../../../../components/layout-templates';
+import {
+  MODAL_CONFIG, ListPageTemplate } from '../../../../components/layout-templates';
 import { UniTable } from '../../../../components/uni-table';
 import { useResourcePermissions } from '../../../../hooks/useResourcePermissions';
 import { alignProColumns, GLOBAL_DOC_LIST_FIELD_RANK } from '../../../kuaizhizao/pages/sales-management/shared/documentFieldAlignment';
@@ -234,7 +235,7 @@ const ProductsPage: React.FC = () => {
 
       <Modal
         open={open}
-        width={880}
+        width={MODAL_CONFIG.L}
         title={editing ? t('common.edit') : t('common.create')}
         onCancel={() => setOpen(false)}
         onOk={handleSubmit}

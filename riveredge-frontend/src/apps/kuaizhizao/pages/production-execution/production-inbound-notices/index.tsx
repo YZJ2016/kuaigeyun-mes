@@ -8,7 +8,7 @@ import { ProForm } from '@ant-design/pro-components';
 import { App, Button, Modal, Space, Spin, Typography } from 'antd';
 import { ArrowLeftOutlined, PlusOutlined, SendOutlined } from '@ant-design/icons';
 import { useTranslation } from 'react-i18next';
-import { useLocation, useNavigate } from 'react-router-dom';
+import { useLocation, useNavigate, useSearchParams } from 'react-router-dom';
 import dayjs from 'dayjs';
 import { UniTable } from '../../../../../components/uni-table';
 import {
@@ -94,7 +94,14 @@ export default function ProductionInboundNoticesPage() {
   const { message: messageApi, modal: modalApi } = App.useApp();
   const navigate = useNavigate();
   const location = useLocation();
+  const [searchParams] = useSearchParams();
   const isCreatePage = location.pathname.endsWith('/production-inbound-notices/new');
+  const createWorkOrderIdFromRoute = useMemo(() => {
+    if (!isCreatePage) return null;
+    const raw = searchParams.get('work_order_id');
+    const id = Number(raw);
+    return Number.isFinite(id) && id > 0 ? id : null;
+  }, [isCreatePage, searchParams]);
   const editRouteMatch = location.pathname.match(/\/production-inbound-notices\/(\d+)\/edit$/);
   const editRouteId = editRouteMatch ? Number(editRouteMatch[1]) : null;
   const isEditPage = editRouteId != null && Number.isFinite(editRouteId) && editRouteId > 0;
@@ -219,17 +226,55 @@ export default function ProductionInboundNoticesPage() {
     [leaveFormPage, messageApi, t],
   );
 
+  const prefillCreateFromWorkOrder = useCallback(
+    async (workOrderId: number) => {
+      setFormPageLoading(true);
+      try {
+        const wo = (await workOrderApi.get(String(workOrderId))) as Record<string, unknown>;
+        createFormRef.current?.setFieldsValue({
+          work_order_id: workOrderId,
+          work_order_code: String(wo.code ?? wo.order_code ?? ''),
+          product_name: String(wo.product_name ?? ''),
+          workshop_name: String(wo.workshop_name ?? ''),
+          items: [
+            {
+              ...defaultProductionInboundNoticeItem,
+              material_id: Number(wo.product_id) || undefined,
+              material_code: String(wo.product_code ?? ''),
+              material_name: String(wo.product_name ?? ''),
+              material_unit: String(wo.product_unit ?? '件') || '件',
+              notice_quantity: 1,
+              receipt_kind: 'finished_goods',
+            },
+          ],
+        });
+      } catch (e: unknown) {
+        messageApi.error(getApiErrorMessage(e, t('common.loadFailed')));
+        leaveFormPage();
+      } finally {
+        setFormPageLoading(false);
+      }
+    },
+    [leaveFormPage, messageApi, t],
+  );
+
   useEffect(() => {
     if (!isFormPage) {
       formPageInitRef.current = null;
       return;
     }
     if (isCreatePage) {
-      const initKey = 'create';
+      const initKey = `create-${createWorkOrderIdFromRoute ?? 'manual'}`;
       if (formPageInitRef.current === initKey) return;
       formPageInitRef.current = initKey;
       createFormRef.current?.resetFields();
-      createFormRef.current?.setFieldsValue({ items: [defaultProductionInboundNoticeItem] });
+      createFormRef.current?.setFieldsValue({
+        work_order_id: createWorkOrderIdFromRoute ?? undefined,
+        items: [defaultProductionInboundNoticeItem],
+      });
+      if (createWorkOrderIdFromRoute != null) {
+        void prefillCreateFromWorkOrder(createWorkOrderIdFromRoute);
+      }
       return;
     }
     if (!isEditPage || !editRouteId) return;
@@ -241,7 +286,15 @@ export default function ProductionInboundNoticesPage() {
       await loadEditForm(editRouteId);
       if (editLoadGenRef.current !== gen) return;
     })();
-  }, [editRouteId, isCreatePage, isEditPage, isFormPage, loadEditForm]);
+  }, [
+    createWorkOrderIdFromRoute,
+    editRouteId,
+    isCreatePage,
+    isEditPage,
+    isFormPage,
+    loadEditForm,
+    prefillCreateFromWorkOrder,
+  ]);
 
   const mapFormItems = (items: unknown[]) =>
     items
@@ -375,20 +428,11 @@ export default function ProductionInboundNoticesPage() {
         messageApi.warning(t('app.kuaizhizao.productionInboundNotice.form.selectWorkOrder'));
         return;
       }
-      try {
-        for (const id of ids) {
-          await productionInboundNoticeApi.createFromWorkOrder({ work_order_id: id });
-        }
-        messageApi.success(
-          t('app.kuaizhizao.productionInboundNotice.createFromWorkOrderSuccess', { count: ids.length }),
-        );
-        pullFromWorkOrderQuery.closeModal();
-        resetAfterBatch();
-      } catch (e: unknown) {
-        messageApi.error(
-          getApiErrorMessage(e, t('app.kuaizhizao.productionInboundNotice.createFromWorkOrderFailed')),
-        );
+      if (ids.length > 1) {
+        messageApi.info(t('components.uniPullQuery.multiSelectedFirstOnly'));
       }
+      pullFromWorkOrderQuery.closeModal();
+      navigate(`${CREATE_PATH}?work_order_id=${ids[0]}`);
     },
   });
 
@@ -814,7 +858,9 @@ export default function ProductionInboundNoticesPage() {
               <ProductionInboundNoticeFormFields
                 formRef={isCreatePage ? createFormRef : editFormRef}
                 isCreatePage={isCreatePage}
-                formKey={isCreatePage ? 'create' : `edit-${editRouteId ?? 0}`}
+                formKey={isCreatePage ? `create-${createWorkOrderIdFromRoute ?? 'manual'}` : `edit-${editRouteId ?? 0}`}
+                lockWorkOrderSelection={isCreatePage && createWorkOrderIdFromRoute != null}
+                documentId={isEditPage ? editRouteId : undefined}
               />
             </ProForm>
           </div>

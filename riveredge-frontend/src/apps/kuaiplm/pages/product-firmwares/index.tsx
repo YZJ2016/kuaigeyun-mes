@@ -25,6 +25,7 @@ import {
 } from '../../../../components/uni-action';
 import { ThemedSegmented } from '../../../../components/themed-segmented';
 import {
+  MODAL_CONFIG,
   DetailDrawerTemplate,
   FormModalTemplate,
   ListPageTemplate,
@@ -641,7 +642,7 @@ const ProductFirmwaresPage: React.FC = () => {
         }}
         formRef={formRef}
         grid={false}
-        width={960}
+        width={MODAL_CONFIG.L}
         initialValues={
           editing
             ? {

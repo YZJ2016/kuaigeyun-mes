@@ -94,6 +94,23 @@ class SemiFinishedGoodsReceiptService(AppBaseService[SemiFinishedGoodsReceipt]):
             )
         if items is None:
             items = getattr(receipt_data, "items", None) or []
+        if any(int(getattr(item, "production_inbound_notice_item_id", 0) or 0) > 0 for item in items):
+            from apps.kuaizhizao.services.production_inbound_notice_service import (
+                validate_production_inbound_notice_receipt_items,
+            )
+
+            await validate_production_inbound_notice_receipt_items(
+                tenant_id,
+                items,
+                receipt_kind="semi_finished_goods",
+            )
+        if any(int(getattr(item, "quality_inspection_id", 0) or 0) > 0 for item in items):
+            from apps.kuaizhizao.services.quality_service import FinishedGoodsInspectionService
+
+            await FinishedGoodsInspectionService().validate_receipt_items_for_push_inbound(
+                tenant_id,
+                items,
+            )
         total_quantity = sum(item.receipt_quantity for item in items) if items else 0
 
         raw_wo_id = getattr(receipt_data, "work_order_id", None)
@@ -393,6 +410,22 @@ class SemiFinishedGoodsReceiptService(AppBaseService[SemiFinishedGoodsReceipt]):
                 await SemiFinishedGoodsReceiptItem.filter(
                     tenant_id=tenant_id, receipt_id=receipt_id
                 ).delete()
+                if any(
+                    int(getattr(item, "production_inbound_notice_item_id", 0) or 0) > 0
+                    for item in items
+                ):
+                    from apps.kuaizhizao.services.production_inbound_notice_service import (
+                        validate_production_inbound_notice_receipt_items,
+                    )
+
+                    # 同一事务内先移除本单旧明细再复校，避免本单既有占用误算；
+                    # 校验失败随事务回滚，不会留下空明细单。
+                    await validate_production_inbound_notice_receipt_items(
+                        tenant_id,
+                        items,
+                        receipt_kind="semi_finished_goods",
+                        require_pullable_source=False,
+                    )
                 location_required, _ = await _get_warehouse_policy_flags(tenant_id)
                 from apps.kuaizhizao.services.warehouse_service import (
                     _canonical_material_unit,

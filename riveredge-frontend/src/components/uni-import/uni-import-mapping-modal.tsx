@@ -8,6 +8,7 @@ import {
   isImportYearPreambleFirstCell,
   type ColumnMapping,
 } from './apply-import-mapping';
+import { MODAL_CONFIG } from '../layout-templates';
 
 export interface UniImportMappingModalProps {
   open: boolean;
@@ -104,7 +105,7 @@ export const UniImportMappingModal: React.FC<UniImportMappingModalProps> = ({
       title={t('components.uniImport.mappingModalTitle')}
       open={open}
       onCancel={onCancel}
-      width={720}
+      width={MODAL_CONFIG.M}
       destroyOnHidden
       footer={
         <Space style={{ width: '100%', justifyContent: 'space-between' }}>

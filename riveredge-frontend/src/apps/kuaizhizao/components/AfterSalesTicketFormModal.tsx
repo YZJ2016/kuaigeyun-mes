@@ -26,6 +26,7 @@ import { FormModalTemplate, MODAL_CONFIG } from '../../../components/layout-temp
 import { CustomFieldsFormSection } from '../../../components/custom-fields';
 import { UniDropdown } from '../../../components/uni-dropdown';
 import { UniTableDetail } from '../../../components/uni-table-detail';
+import CodeField from '../../../components/code-field';
 import { useCustomFields } from '../../../hooks/useCustomFields';
 import {
   DOCUMENT_DETAIL_COL_WIDTH,
@@ -127,6 +128,8 @@ export type AfterSalesTicketPreset = {
   customer_id: number;
   sales_order_id?: number;
   sales_order_code?: string;
+  sales_delivery_id?: number;
+  sales_delivery_code?: string;
 };
 
 export interface AfterSalesTicketFormModalProps {
@@ -201,6 +204,7 @@ export const AfterSalesTicketFormModal: React.FC<AfterSalesTicketFormModalProps>
           : null;
       prevSalesOrderIdRef.current = soId;
       form.setFieldsValue({
+        ticket_code: editing.ticket_code,
         customer_id: editing.customer_id,
         request_type: editing.request_type,
         status: editing.status,
@@ -536,6 +540,7 @@ export const AfterSalesTicketFormModal: React.FC<AfterSalesTicketFormModalProps>
     }
     const { customData, standardValues } = extractFormValues(v, form);
     const payload = {
+      ticket_code: standardValues.ticket_code ?? v.ticket_code,
       request_type: standardValues.request_type ?? v.request_type,
       content: String(standardValues.content ?? v.content ?? '').trim(),
       registered_at: registered,
@@ -551,11 +556,16 @@ export const AfterSalesTicketFormModal: React.FC<AfterSalesTicketFormModalProps>
         message.success(t('common.saveSuccess'));
       } else {
         const created = await afterSalesTicketApi.create({
+          ticket_code: payload.ticket_code,
           customer_id: customerId,
           request_type: payload.request_type,
           content: payload.content,
           registered_at: payload.registered_at,
           sales_order_id: payload.sales_order_id,
+          sales_delivery_id:
+            preset?.sales_delivery_id != null && Number(preset.sales_delivery_id) > 0
+              ? Number(preset.sales_delivery_id)
+              : undefined,
           items: payload.items,
         });
         savedId = created?.id;
@@ -592,6 +602,15 @@ export const AfterSalesTicketFormModal: React.FC<AfterSalesTicketFormModalProps>
         form={form}
       >
         <Row gutter={16}>
+          <Col xs={24} md={12}>
+            <CodeField
+              pageCode="kuaizhizao-after-sales-ticket"
+              name="ticket_code"
+              required
+              documentId={editing?.id}
+              autoGenerateOnCreate={!editing}
+            />
+          </Col>
           <Col xs={24} md={12}>
             <Form.Item
               name="customer_id"
@@ -720,7 +739,7 @@ export const AfterSalesTicketFormModal: React.FC<AfterSalesTicketFormModalProps>
         }}
         onOk={confirmSalesOrderItemPicker}
         okButtonProps={{ disabled: selectedSourceItemKeys.length === 0 }}
-        width={860}
+        width={MODAL_CONFIG.L}
         destroyOnHidden
         zIndex={1100}
       >

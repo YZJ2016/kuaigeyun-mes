@@ -6,7 +6,8 @@ import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { App, Input } from 'antd';
 import { LockOutlined } from '@ant-design/icons';
-import { FormModalTemplate } from '../../../../components/layout-templates';
+import {
+  MODAL_CONFIG, FormModalTemplate } from '../../../../components/layout-templates';
 import { unlockPrivateVault } from '../../../../services/privateFileVault';
 
 export interface PrivateVaultUnlockModalProps {
@@ -65,7 +66,7 @@ export default function PrivateVaultUnlockModal({
       onFinish={handleFinish}
       loading={submitting}
       submitText={configured ? t('pages.system.files.privateVault.unlockButton') : t('pages.system.files.privateVault.setupButton')}
-      width={480}
+      width={MODAL_CONFIG.S}
     >
       {!configured ? (
         <p style={{ marginBottom: 16 }}>{t('pages.system.files.privateVault.notConfiguredHint')}</p>

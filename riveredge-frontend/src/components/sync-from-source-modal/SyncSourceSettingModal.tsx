@@ -51,6 +51,7 @@ import {
 import { prepareJsonRequestBody } from '../custom-fields/jsonFieldDateShortcuts';
 import type { SyncFromSourceConfig, SyncSourceType, SyncTargetField } from './types';
 import type { SyncSourceDraft } from './syncSourcesDraft';
+import { MODAL_CONFIG } from '../layout-templates';
 
 function resolveSyncTargetLabel(field: SyncTargetField, t: (key: string) => string): string {
   if (field.label?.trim()) return field.label.trim();
@@ -623,7 +624,7 @@ export const SyncSourceSettingModal: React.FC<SyncSourceSettingModalProps> = ({
       title={t('components.syncFromSource.sourceSettingTitle')}
       open={open}
       onCancel={onClose}
-      width={880}
+      width={MODAL_CONFIG.L}
       zIndex={zIndex}
       destroyOnHidden
       footer={[

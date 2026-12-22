@@ -45,6 +45,7 @@ class AfterSalesTicketItemResponse(AfterSalesTicketItemCreate):
 class AfterSalesTicketCreate(BaseSchema):
     """创建售后服务工单"""
 
+    ticket_code: Optional[str] = Field(None, max_length=50, description="工单编码（可选，不提供则按编号规则生成）")
     customer_id: int = Field(..., description="客户ID")
     request_type: str = Field(..., max_length=20, description="诉求类型")
     content: str = Field(..., description="问题描述")
@@ -57,6 +58,7 @@ class AfterSalesTicketCreate(BaseSchema):
 class AfterSalesTicketUpdate(BaseSchema):
     """更新售后服务工单"""
 
+    ticket_code: Optional[str] = Field(None, max_length=50, description="工单编码")
     request_type: Optional[str] = Field(None, max_length=20, description="诉求类型")
     content: Optional[str] = Field(None, description="问题描述")
     status: Optional[str] = Field(None, max_length=20, description="工单状态")

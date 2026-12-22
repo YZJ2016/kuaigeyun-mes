@@ -5,6 +5,7 @@ import type { GanttTaskLevel } from '../../../../components/GanttSchedulingChart
 import type { SchedulingWorkerResource } from '../schedulingResourceFilters';
 import type { SchedulingPinnedResources } from '../schedulingPinnedResources';
 import { pinnedIdsForLevel } from '../schedulingPinnedResources';
+import { MODAL_CONFIG } from '../../../../../../components/layout-templates';
 
 interface PinOption {
   value: number;
@@ -64,7 +65,7 @@ export default function SchedulingPinManagerModal({
       onCancel={onClose}
       onOk={onClose}
       destroyOnHidden
-      width={520}
+      width={MODAL_CONFIG.S}
     >
       <Space orientation="vertical" size={12} style={{ width: '100%' }}>
         <Typography.Text type="secondary">

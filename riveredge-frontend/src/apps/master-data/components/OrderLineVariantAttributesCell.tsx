@@ -20,6 +20,7 @@ import { VariantAttributeFields, parseVariantAttributesValue } from './VariantAt
 import { normalizeFormListItems } from '../../../utils/formListItems';
 import { MODAL_ISOLATE_POINTER_PROPS } from '../../../utils/modalEventIsolation';
 import { DOCUMENT_DETAIL_LINE_EMPTY_PLACEHOLDER } from '../../kuaizhizao/components/document-detail-table/documentDetailTable';
+import { MODAL_CONFIG } from '../../../components/layout-templates';
 
 /** Form.List 内注册 variant_attributes，不渲染 UI */
 const VariantAttributesFormBridge: React.FC<{
@@ -269,7 +270,7 @@ export const OrderLineVariantAttributesCell: React.FC<OrderLineVariantAttributes
         open={modalOpen}
         onCancel={closeModal}
         onOk={() => void handleConfirm()}
-        width={920}
+        width={MODAL_CONFIG.L}
         destroyOnHidden
         zIndex={1200}
         okText={t('common.confirm')}

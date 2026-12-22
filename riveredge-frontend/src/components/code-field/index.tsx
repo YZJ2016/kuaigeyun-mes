@@ -33,6 +33,18 @@ const ENTITY_TYPE_BY_PAGE_CODE: Record<string, string> = {
   'kuaizhizao-mold-repair-item': 'mold_repair_item',
   'kuaizhizao-tool-maintenance-item': 'tool_maintenance_item',
   'kuaizhizao-tool-repair-item': 'tool_repair_item',
+  'kuaizhizao-warehouse-stocktaking': 'stocktaking',
+  'kuaizhizao-warehouse-inventory-transfer': 'inventory_transfer',
+  'kuaizhizao-sales-order-change': 'sales_order_change',
+  'kuaizhizao-purchase-order-change': 'purchase_order_change',
+  'kuaizhizao-sales-return': 'sales_return',
+  'kuaizhizao-purchase-return': 'purchase_return',
+  'kuaizhizao-after-sales-ticket': 'after_sales_ticket',
+  'kuaizhizao-after-sales-repair-order': 'repair_order',
+  'kuaizhizao-after-sales-service-asset': 'service_asset',
+  'kuaizhizao-after-sales-service-dispatch': 'service_dispatch_order',
+  'kuaizhizao-outsource-settlement': 'outsource_settlement',
+  'kuaicaiwu-finance-fund-transfer': 'fund_transfer',
 };
 
 interface CodeFieldProps {

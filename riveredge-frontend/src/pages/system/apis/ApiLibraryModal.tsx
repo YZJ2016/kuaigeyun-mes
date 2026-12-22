@@ -29,6 +29,7 @@ import {
 import { getBusinessSystemConnectionsForApi, type IntegrationConfig } from '../../../services/integrationConfig';
 import { ApiLibrarySubmitModal } from './ApiLibrarySubmitModal';
 import './apiLibraryModal.css';
+import { MODAL_CONFIG } from '../../../components/layout-templates';
 
 const { Text, Paragraph } = Typography;
 
@@ -299,7 +300,7 @@ export const ApiLibraryModal: React.FC<ApiLibraryModalProps> = ({
         open={open}
         onCancel={onClose}
         destroyOnHidden
-        width={960}
+        width={MODAL_CONFIG.L}
         footer={
           <div className="api-library-modal-footer">
             <div className="api-library-modal-footer-left">

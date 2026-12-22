@@ -28,6 +28,7 @@ import {
 } from '../../../../components/uni-action';
 import { ThemedSegmented } from '../../../../components/themed-segmented';
 import {
+  MODAL_CONFIG,
   DetailDrawerTemplate,
   FormModalTemplate,
   MultiTabListPageTemplate,
@@ -841,7 +842,7 @@ const ProductionFilesPage: React.FC = () => {
         onOpenChange={setModalOpen}
         formRef={formRef}
         grid={false}
-        width={960}
+        width={MODAL_CONFIG.L}
         initialValues={
           editing
             ? {

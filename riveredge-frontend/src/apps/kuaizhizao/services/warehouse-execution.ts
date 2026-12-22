@@ -137,6 +137,16 @@ export type ProductionInboundNoticePullLine = {
   receipt_kind?: string;
   warehouse_id?: number;
   warehouse_name?: string;
+  location_id?: number | null;
+  location_code?: string | null;
+  batch_number?: string | null;
+  production_date?: string | null;
+  expiry_date?: string | null;
+  aux_quantity?: number | null;
+  remaining_aux_quantity?: number | null;
+  aux_unit?: string | null;
+  unit_conversion_rate?: number | null;
+  notes?: string | null;
 };
 
 export type PurchaseReceiptNoticePullLine = {
@@ -214,6 +224,9 @@ export type SalesDeliveryNoticePullLine = {
   material_code?: string;
   material_name?: string;
   material_spec?: string | null;
+  material_model?: string | null;
+  partner_material_code?: string | null;
+  partner_material_name?: string | null;
   unit?: string;
   warehouse_id?: number | null;
   warehouse_name?: string | null;
@@ -222,6 +235,24 @@ export type SalesDeliveryNoticePullLine = {
   pushed_quantity?: number;
   remaining_quantity?: number;
   price_type?: string;
+  sales_order_item_id?: number | null;
+  line_no?: number | null;
+  customer_order_no?: string | null;
+  customer_contact?: string | null;
+  customer_phone?: string | null;
+  shipping_address?: string | null;
+  shipping_method?: string | null;
+  currency_code?: string | null;
+  exchange_rate?: number | string | null;
+  unit_price?: number | string | null;
+  tax_rate?: number | string | null;
+  line_notes?: string | null;
+  source_aux_quantity?: number | string | null;
+  suggested_aux_quantity?: number | string | null;
+  pushed_aux_quantity?: number | string | null;
+  remaining_aux_quantity?: number | string | null;
+  aux_unit?: string | null;
+  unit_conversion_rate?: number | string | null;
   /** 赠品标记 / 赠品参考价 / 行属性：建出库单时从来源行带入落行 */
   is_gift?: boolean | null;
   gift_ref_unit_price?: number | string | null;
@@ -297,6 +328,8 @@ export type OutsourceIssuePullLine = {
 
 export type OutsourceInboundPullLine = {
   id: number;
+  issue_id?: number;
+  receipt_id?: number;
   outsource_work_order_id: number;
   outsource_work_order_code?: string;
   supplier_name?: string;

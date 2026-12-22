@@ -9,6 +9,8 @@ import type { TagProps } from 'antd';
 import { CheckCircle, CircleMinus, PlayCircle } from 'lucide-react';
 import { resolveDocumentStatusSemantic } from '../../constants/documentStatusColors';
 import {
+  RE_BADGE_BASELINE_STYLE,
+  RE_BADGE_INLINE_WRAPPER_STYLE,
   RE_STATUS_BADGE_DRAFT,
   resolveStatusTagDisplayProps,
 } from '../../constants/statusBadges';
@@ -39,7 +41,10 @@ export function resolveLifecycleStageBadgeTagProps(
   const semantic = resolveDocumentStatusSemantic(stageName);
   // 已知语义（含草稿/关闭等 muted）走全局色板；未登记文案再回落 lifecycle status/percent
   if (semantic != null) {
-    return getDocumentLifecycleStageTagProps(stageName);
+    return {
+      ...getDocumentLifecycleStageTagProps(stageName),
+      style: RE_BADGE_BASELINE_STYLE,
+    };
   }
   return resolveStatusTagDisplayProps({
     text: stageName,
@@ -131,12 +136,7 @@ export function LifecycleStageBadge({
   return (
     <span
       className="uni-lifecycle uni-lifecycle--badge"
-      style={{
-        display: 'inline-flex',
-        alignItems: 'center',
-        verticalAlign: 'middle',
-        lineHeight: 1,
-      }}
+      style={RE_BADGE_INLINE_WRAPPER_STYLE}
     >
       {tipEligible ? (
         <Tooltip

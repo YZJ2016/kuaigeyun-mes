@@ -29,6 +29,7 @@ import DocumentAttachmentsField from '../../../components/DocumentAttachmentsFie
 import LineAttachmentsUpload from '../../../components/LineAttachmentsUpload';
 import { mapAttachmentsToUploadList, normalizeDocumentAttachments } from '../../../utils/documentAttachments';
 import { UniTable } from '../../../../../components/uni-table';
+import CodeField from '../../../../../components/code-field';
 import {
   DOCUMENT_DETAIL_PAGE_TITLE_STYLE,
   DetailDrawerTemplate,
@@ -341,6 +342,7 @@ const EquipmentFaultsPage: React.FC = () => {
         setCurrentFault(detail);
         formRef.current?.resetFields();
         formRef.current?.setFieldsValue({
+          fault_no: detail.fault_no,
           equipment_uuid: detail.equipment_uuid,
           fault_date: detail.fault_date ? dayjs(detail.fault_date) : dayjs(),
           fault_type: detail.fault_type,
@@ -957,6 +959,17 @@ const EquipmentFaultsPage: React.FC = () => {
   const renderEquipmentFaultFormFields = () => (
     <>
       <Row gutter={16}>
+        <Col span={12}>
+          <CodeField
+            pageCode="kuaizhizao-equipment-fault"
+            name="fault_no"
+            label={t(`${P}.col.faultNo`)}
+            required
+            autoGenerateOnCreate={!isEditPage}
+            documentId={isEditPage ? currentFault?.id : undefined}
+            formRef={formRef}
+          />
+        </Col>
         <Col span={12}>
           <ProFormSelect
             name="equipment_uuid"

@@ -36,7 +36,12 @@ const LazyUniImport = lazy(() =>
 );
 import { MaterialUnitSelect } from '../../../../../components/material-unit-select';
 import { buildDocumentLineDualQuantityPairColumns } from '../../../../../components/quantity-with-unit';
-import { pickDocumentLineDualQuantityFields } from '../../../../../utils/materialDualQuantity';
+import { pickDocumentLineDualQuantityFields, documentLineDualQuantityForPush } from '../../../../../utils/materialDualQuantity';
+import {
+  SALES_RETURN_CREATE_PREFILL_KEY,
+  SHIPMENT_NOTICE_CREATE_PREFILL_KEY,
+  setCreateFormPrefill,
+} from '../../../services/document-push';
 import { resolveMaterialScenarioUnit } from '../../../../../utils/materialScenarioUnit';
 import { DictionarySelect } from '../../../../../components/dictionary-select';
 import { MaterialUnitLabel } from '../../../../../components/material-unit-label';
@@ -2807,11 +2812,59 @@ const SalesOrdersPage: React.FC = () => {
           selectedQuantities[id] = qty;
           lineWarehouses[id] = lineWh;
         }
-        await pushPreviewAction.doPush({
-          selected_item_ids: selectedIds,
-          selected_quantities: selectedQuantities,
-          line_warehouses: lineWarehouses,
-        });
+        // 下推只打开发货通知新建页并带出原单数据，点保存才落库；取消不留单据
+        try {
+          const order = await getSalesOrder(pushPreviewAction.orderId, true, false, { view: 'options' });
+          const selectedSet = new Set(selectedIds.map((id) => Number(id)));
+          const shipmentItems = (order.items ?? [])
+            .filter((it: any) => it.id != null && selectedSet.has(Number(it.id)))
+            .map((it: any, index: number) => {
+              const orderQty = Number(it.required_quantity ?? it.quantity ?? it.order_quantity) || 0;
+              const pushQty = selectedQuantities[Number(it.id)] ?? orderQty;
+              return {
+                line_no: it.line_no ?? index + 1,
+                material_id: it.material_id ?? it.materialId,
+                material_code: it.material_code || it.materialCode || '',
+                material_name: it.material_name || it.materialName || '',
+                material_spec: it.material_spec || '',
+                material_unit: it.material_unit || it.materialUnit || '',
+                notice_quantity: pushQty,
+                unit_price: Number(it.unit_price ?? it.unitPrice) || 0,
+                tax_rate: Number(it.tax_rate) || 0,
+                is_gift: Boolean(it.is_gift),
+                variant_attributes: parseVariantAttributesValue(it.variant_attributes),
+                sales_order_item_id: it.id ?? it.sales_order_item_id,
+                ...documentLineDualQuantityForPush(it, {
+                  sourcePrimaryQty: orderQty,
+                  pushPrimaryQty: pushQty,
+                }),
+              };
+            })
+            .filter((it: any) => Number(it.material_id) > 0 && Number(it.notice_quantity) > 0);
+          const firstLineWh = lineWarehouses[selectedIds[0]] as number | undefined;
+          setCreateFormPrefill(SHIPMENT_NOTICE_CREATE_PREFILL_KEY, {
+            sales_order_id: order.id,
+            sales_order_code: order.order_code || '',
+            customer_id: order.customer_id,
+            customer_name: order.customer_name || '',
+            customer_contact: order.customer_contact,
+            customer_phone: order.customer_phone,
+            customer_order_no: order.customer_order_no,
+            shipping_address: order.shipping_address,
+            shipping_method: order.shipping_method,
+            currency_code: String((order as { currency_code?: string }).currency_code || (order as { currency?: string }).currency || 'CNY').trim().toUpperCase() || 'CNY',
+            exchange_rate: Number(order.exchange_rate ?? 1) || 1,
+            price_type: order.price_type,
+            warehouse_id: firstLineWh ?? undefined,
+            items: shipmentItems,
+          });
+          setPushPreviewOpen(false);
+          pushPreviewAction.onSuccess?.();
+          navigate('/apps/kuaizhizao/sales-management/shipment-notices/new');
+        } catch (pushNavError: unknown) {
+          messageApi.error(salesOrderCatchMessage(pushNavError, t('app.kuaizhizao.salesOrder.pushFailed')));
+        }
+        return;
       } else if (pushPreviewData.target_type === 'demand_computation') {
         const rows = (pushPreviewData.items || []).filter((row: any) => Number(row?.item_id) > 0);
         const rowById = new Map<number, any>();
@@ -3009,18 +3062,57 @@ const SalesOrdersPage: React.FC = () => {
         }
         const warehouseId = warehouseIds.values().next().value as number;
         const warehouseOption = pushShipmentNoticeWarehouseOptions.find((opt) => opt.value === warehouseId);
-        const result = await pushPreviewAction.doPush({
-          warehouse_id: warehouseId,
-          warehouse_name: warehouseOption?.label,
-          return_quantities: returnQuantities,
-          batch_numbers: Object.keys(batchNumbers).length ? batchNumbers : undefined,
-          serial_numbers: Object.keys(serialNumbers).length ? serialNumbers : undefined,
-        });
-        messageApi.success(
-          t('app.kuaizhizao.salesOrder.returnCreated', {
-            code: result?.return_code || t('app.kuaizhizao.salesOrder.createdFallback'),
-          }),
-        );
+        // 下推只打开销售退货新建页并带出原单数据，点保存才落库；取消不留单据
+        try {
+          const order = await getSalesOrder(pushPreviewAction.orderId, true, false, { view: 'options' });
+          const selectedSet = new Set(selectedIds.map((id) => Number(id)));
+          const returnItems = (order.items ?? [])
+            .filter((it: any) => it.id != null && selectedSet.has(Number(it.id)))
+            .map((it: any) => {
+              const itemId = Number(it.id);
+              return {
+                sales_order_item_id: itemId,
+                material_id: it.material_id ?? it.materialId,
+                material_code: it.material_code || it.materialCode || '',
+                material_name: it.material_name || it.materialName || '',
+                material_spec: it.material_spec || '',
+                material_unit: it.material_unit || it.materialUnit || '',
+                return_quantity: returnQuantities[itemId] ?? 0,
+                unit_price: Number(it.unit_price ?? it.unitPrice) || 0,
+                tax_rate: Number(it.tax_rate) || 0,
+                is_gift: Boolean(it.is_gift),
+                variant_attributes: parseVariantAttributesValue(it.variant_attributes),
+                batch_number: batchNumbers[itemId] ?? undefined,
+                serial_numbers: serialNumbers[itemId] ?? undefined,
+                ...documentLineDualQuantityForPush(it, {
+                  sourcePrimaryQty: Number(it.required_quantity ?? it.quantity ?? it.order_quantity) || 0,
+                  pushPrimaryQty: returnQuantities[itemId] ?? 0,
+                }),
+              };
+            })
+            .filter((it: any) => Number(it.material_id) > 0 && Number(it.return_quantity) > 0);
+          setCreateFormPrefill(SALES_RETURN_CREATE_PREFILL_KEY, {
+            customer_id: order.customer_id,
+            customer_name: order.customer_name || '',
+            customer_contact: order.customer_contact,
+            customer_phone: order.customer_phone,
+            customer_order_no: order.customer_order_no,
+            shipping_address: order.shipping_address,
+            shipping_method: order.shipping_method,
+            currency_code: String((order as { currency_code?: string }).currency_code || (order as { currency?: string }).currency || 'CNY').trim().toUpperCase() || 'CNY',
+            exchange_rate: Number(order.exchange_rate ?? 1) || 1,
+            warehouse_id: warehouseId,
+            warehouse_name: warehouseOption?.label,
+            return_time: dayjs(),
+            items: returnItems,
+          });
+          setPushPreviewOpen(false);
+          pushPreviewAction.onSuccess?.();
+          navigate('/apps/kuaizhizao/sales-management/sales-returns/new');
+        } catch (pushNavError: unknown) {
+          messageApi.error(salesOrderCatchMessage(pushNavError, t('app.kuaizhizao.salesOrder.pushFailed')));
+        }
+        return;
       } else if (pushPreviewData.target_type === 'sales_invoice') {
         const pushableIds = (pushPreviewData.items || [])
           .filter((row) => Number((row as any).max_push_quantity ?? 0) > 0)
@@ -5689,13 +5781,6 @@ const SalesOrdersPage: React.FC = () => {
           />
         </Col>
         <Col flex="1 1 0" style={{ minWidth: 0 }}>
-          <ProFormText
-            name="customer_order_no"
-            label={t('app.kuaizhizao.salesOrder.customerOrderNo')}
-            fieldProps={{ maxLength: 100 }}
-          />
-        </Col>
-        <Col flex="1 1 0" style={{ minWidth: 0 }}>
           <ProFormDatePicker
             name="order_date"
             label={t('app.kuaizhizao.salesOrder.orderDate')}
@@ -5904,9 +5989,13 @@ const SalesOrdersPage: React.FC = () => {
               fieldProps={{ style: { width: '100%' } }}
             />
           </Col>
-          <Col flex="1 1 0" style={{ minWidth: 0 }} aria-hidden />
-          <Col flex="1 1 0" style={{ minWidth: 0 }} aria-hidden />
-          <Col flex="1 1 0" style={{ minWidth: 0 }} aria-hidden />
+          <Col flex="1 1 0" style={{ minWidth: 0 }}>
+            <ProFormText
+              name="customer_order_no"
+              label={t('app.kuaizhizao.salesOrder.customerOrderNo')}
+              fieldProps={{ maxLength: 100 }}
+            />
+          </Col>
         </Row>
       </SalesCustomerPartnerDetailBridge>
           </div>

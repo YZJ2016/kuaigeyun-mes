@@ -67,7 +67,8 @@ class DisassemblyOrderService(AppBaseService[DisassemblyOrder]):
             raise BusinessLogicError("拆卸单节点未启用，无法创建拆卸单")
         async with in_transaction():
             today = today_site_str()
-            code = await self.generate_code(
+            user_code = (order_data.code or "").strip()
+            code = user_code or await self.generate_code(
                 tenant_id=tenant_id,
                 code_type="DISASSEMBLY_ORDER_CODE",
                 prefix=f"CXD{today}"

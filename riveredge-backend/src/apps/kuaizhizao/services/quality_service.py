@@ -7,7 +7,7 @@ Author: Luigi Lu
 Date: 2025-12-30
 """
 
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Dict, List, Optional, Sequence, Tuple
 from datetime import datetime
 import json
 from tortoise.transactions import in_transaction
@@ -303,6 +303,119 @@ _CONDUCT_PAYLOAD_SKIP_KEYS = frozenset({
     "created_at",
     "updated_at",
 })
+
+
+async def incoming_inspection_inbound_occupancy(
+    tenant_id: int,
+    inspection_ids: Sequence[int],
+) -> Dict[int, "Decimal"]:
+    """来料检验 → 采购入库占用（按入库明细持久化来源行汇总，作废/删除入库单不计）。"""
+    from decimal import Decimal
+    from apps.kuaizhizao.models.purchase_receipt import PurchaseReceipt
+    from apps.kuaizhizao.models.purchase_receipt_item import PurchaseReceiptItem
+
+    ids = [int(v) for v in inspection_ids if int(v or 0) > 0]
+    if not ids:
+        return {}
+    item_rows = await PurchaseReceiptItem.filter(
+        tenant_id=tenant_id,
+        incoming_inspection_id__in=ids,
+        deleted_at__isnull=True,
+    ).values("incoming_inspection_id", "receipt_id", "receipt_quantity")
+    receipt_ids = list({int(row["receipt_id"]) for row in item_rows if row.get("receipt_id") is not None})
+    if not receipt_ids:
+        return {}
+    void_statuses = frozenset(
+        {
+            "已作废",
+            "作废",
+            "void",
+            "VOID",
+            "cancelled",
+            "CANCELLED",
+            "已取消",
+            "cancel",
+            "CANCEL",
+        }
+    )
+    active_receipt_ids = {
+        int(rid)
+        for rid in await PurchaseReceipt.filter(
+            tenant_id=tenant_id,
+            id__in=receipt_ids,
+            deleted_at__isnull=True,
+        )
+        .exclude(status__in=list(void_statuses))
+        .values_list("id", flat=True)
+    }
+    pushed: Dict[int, Decimal] = {}
+    for row in item_rows:
+        if int(row["receipt_id"]) not in active_receipt_ids:
+            continue
+        inspection_id = int(row["incoming_inspection_id"])
+        pushed[inspection_id] = pushed.get(inspection_id, Decimal("0")) + Decimal(
+            str(row.get("receipt_quantity") or 0)
+        )
+    return pushed
+
+
+async def validate_incoming_inspection_receipt_items(
+    tenant_id: int,
+    items: Sequence[Any],
+) -> None:
+    """保存窗口创建采购入库前，按来料检验来源行复校可下推数量。"""
+    from decimal import Decimal
+    from apps.kuaizhizao.services.document_action_policy.quality_inspection_record import (
+        assert_quality_inspection_capability,
+    )
+
+    qty_by_inspection: Dict[int, Decimal] = {}
+    material_by_inspection: Dict[int, set[int]] = {}
+    for item in items or []:
+        inspection_id = int(getattr(item, "incoming_inspection_id", 0) or 0)
+        if inspection_id <= 0:
+            continue
+        qty_by_inspection[inspection_id] = qty_by_inspection.get(
+            inspection_id, Decimal("0")
+        ) + Decimal(str(getattr(item, "receipt_quantity", 0) or 0))
+        material_by_inspection.setdefault(inspection_id, set()).add(
+            int(getattr(item, "material_id", 0) or 0)
+        )
+    if not qty_by_inspection:
+        return
+
+    inspection_ids = sorted(qty_by_inspection)
+    inspections = await IncomingInspection.filter(
+        tenant_id=tenant_id,
+        id__in=inspection_ids,
+        deleted_at__isnull=True,
+    ).all()
+    inspection_by_id = {int(row.id): row for row in inspections}
+    missing = [inspection_id for inspection_id in inspection_ids if inspection_id not in inspection_by_id]
+    if missing:
+        raise ValidationError(f"来料检验单不存在: {missing[0]}")
+
+    pushed_by_id = await incoming_inspection_inbound_occupancy(tenant_id, inspection_ids)
+    audit_required = await _is_quality_audit_required(tenant_id, "incoming_inspection")
+    for inspection_id, requested_qty in qty_by_inspection.items():
+        inspection = inspection_by_id[inspection_id]
+        pushed_qty = pushed_by_id.get(inspection_id, Decimal("0"))
+        assert_quality_inspection_capability(
+            inspection,
+            "push_inbound",
+            supports_push_inbound=True,
+            pushed_inbound_quantity=pushed_qty,
+            fqc_audit_required=audit_required,
+        )
+        if material_by_inspection.get(inspection_id) != {int(inspection.material_id)}:
+            raise BusinessLogicError("采购入库明细物料必须与来源来料检验物料一致")
+        remaining = Decimal(str(inspection.qualified_quantity or 0)) - pushed_qty
+        if requested_qty <= 0:
+            raise BusinessLogicError("来料检验下推入库数量必须大于 0")
+        if requested_qty > remaining + Decimal("0.000001"):
+            raise BusinessLogicError(
+                f"来料检验下推入库数量 {requested_qty} 超过可下推数量 {remaining}"
+            )
 
 
 class IncomingInspectionService(AppBaseService[IncomingInspection]):
@@ -1047,73 +1160,8 @@ class IncomingInspectionService(AppBaseService[IncomingInspection]):
         tenant_id: int,
         inspection_ids: List[int],
     ) -> Dict[int, "Decimal"]:
-        """来料检验 → 采购入库 已下推数量（按单据关联汇总，作废/删除入库单不计）。"""
-        from decimal import Decimal
-        from apps.kuaizhizao.models.document_relation import DocumentRelation
-        from apps.kuaizhizao.models.purchase_receipt import PurchaseReceipt
-        from apps.kuaizhizao.models.purchase_receipt_item import PurchaseReceiptItem
-
-        ids = [int(v) for v in inspection_ids if v is not None]
-        if not ids:
-            return {}
-
-        relations = await DocumentRelation.filter(
-            tenant_id=tenant_id,
-            source_type="incoming_inspection",
-            source_id__in=ids,
-            target_type="purchase_receipt",
-        ).values_list("source_id", "target_id")
-
-        target_ids = list({int(tgt) for _, tgt in relations if tgt is not None})
-        if not target_ids:
-            return {}
-
-        void_statuses = frozenset(
-            {
-                "已作废",
-                "作废",
-                "void",
-                "VOID",
-                "cancelled",
-                "CANCELLED",
-                "已取消",
-                "cancel",
-                "CANCEL",
-            }
-        )
-        active_receipt_ids = {
-            int(rid)
-            for rid in await PurchaseReceipt.filter(
-                tenant_id=tenant_id,
-                id__in=target_ids,
-                deleted_at__isnull=True,
-            )
-            .exclude(status__in=list(void_statuses))
-            .values_list("id", flat=True)
-        }
-        if not active_receipt_ids:
-            return {}
-
-        receipt_qty_by_id: Dict[int, Decimal] = {}
-        item_rows = await PurchaseReceiptItem.filter(
-            tenant_id=tenant_id,
-            receipt_id__in=list(active_receipt_ids),
-            deleted_at__isnull=True,
-        ).values_list("receipt_id", "receipt_quantity")
-        for receipt_id, qty in item_rows:
-            rid = int(receipt_id)
-            receipt_qty_by_id[rid] = receipt_qty_by_id.get(rid, Decimal("0")) + Decimal(str(qty or 0))
-
-        pushed: Dict[int, Decimal] = {}
-        for src_id, tgt_id in relations:
-            if int(tgt_id) not in active_receipt_ids:
-                continue
-            qty = receipt_qty_by_id.get(int(tgt_id), Decimal("0"))
-            if qty <= 0:
-                continue
-            sid = int(src_id)
-            pushed[sid] = pushed.get(sid, Decimal("0")) + qty
-        return pushed
+        """来料检验 → 采购入库 已下推数量。"""
+        return await incoming_inspection_inbound_occupancy(tenant_id, inspection_ids)
 
     async def _pushed_inbound_quantity_for_inspection(
         self,
@@ -1174,6 +1222,49 @@ class IncomingInspectionService(AppBaseService[IncomingInspection]):
                 }
             )
 
+        # 保存窗口仍按采购订单开口行占用。预览就把合格数量分摊到采购订单行，
+        # 前端只负责打开可编辑建单页；保存时正常创建接口再按来源行占用校验。
+        po_allocations: List[Dict[str, Any]] = []
+        if max_push > 0 and push_cap.allowed:
+            from decimal import Decimal
+            from apps.kuaizhizao.models.purchase_order import (
+                PurchaseOrderItem,
+                effective_po_item_outstanding,
+            )
+            from apps.kuaizhizao.services.warehouse_service import (
+                occupied_purchase_receipt_qty_by_po_item_ids,
+                sync_purchase_order_receipt_quantities,
+            )
+
+            purchase_order_id = getattr(inspection, "purchase_order_id", None)
+            if str(getattr(inspection, "source_type", "") or "").strip() == "purchase_order" and purchase_order_id:
+                await sync_purchase_order_receipt_quantities(tenant_id, int(purchase_order_id))
+                po_items = await PurchaseOrderItem.filter(
+                    tenant_id=tenant_id,
+                    order_id=int(purchase_order_id),
+                    material_id=int(inspection.material_id),
+                ).order_by("id").all()
+                occupied_by_item = await occupied_purchase_receipt_qty_by_po_item_ids(
+                    tenant_id, [int(purchase_order_id)]
+                )
+                remaining_needed = Decimal(str(max_push))
+                for po_item in po_items:
+                    outstanding = Decimal(str(effective_po_item_outstanding(po_item)))
+                    occupied = Decimal(str(occupied_by_item.get(int(po_item.id), 0)))
+                    available = outstanding - occupied
+                    if available <= 0:
+                        continue
+                    take = available if available <= remaining_needed else remaining_needed
+                    po_allocations.append(
+                        {
+                            "purchase_order_item_id": int(po_item.id),
+                            "quantity": float(take),
+                        }
+                    )
+                    remaining_needed -= take
+                    if remaining_needed <= 0:
+                        break
+
         has_blocking = not push_cap.allowed or not preview_items
         blocking_reason = push_cap.reason if not push_cap.allowed else (
             "incoming_inspection.push_inbound.not_allowed" if not preview_items else None
@@ -1182,6 +1273,12 @@ class IncomingInspectionService(AppBaseService[IncomingInspection]):
             "target_type": "purchase_receipt",
             "order_id": inspection.id,
             "order_code": inspection.inspection_code,
+            "purchase_order_id": getattr(inspection, "purchase_order_id", None),
+            "purchase_order_code": getattr(inspection, "purchase_order_code", None),
+            "supplier_id": getattr(inspection, "supplier_id", None),
+            "supplier_name": getattr(inspection, "supplier_name", None),
+            "material_id": getattr(inspection, "material_id", None),
+            "po_allocations": po_allocations,
             "summary": (
                 f"将从来料检验单 {inspection.inspection_code} 生成采购入库单（可下推 {max_push}/{qualified}）"
                 if not has_blocking
@@ -1312,6 +1409,7 @@ class IncomingInspectionService(AppBaseService[IncomingInspection]):
             receipt_items.append(
                 PurchaseReceiptItemCreate(
                     purchase_order_item_id=int(item.id),
+                    incoming_inspection_id=int(inspection_id),
                     material_id=item.material_id,
                     material_code=snapshot["material_code"],
                     material_name=snapshot["material_name"],
@@ -5129,6 +5227,74 @@ class FinishedGoodsInspectionService(AppBaseService[FinishedGoodsInspection]):
         )
         return Decimal(str(pushed_map.get(int(inspection_id), 0) or 0))
 
+    async def validate_receipt_items_for_push_inbound(
+        self,
+        tenant_id: int,
+        items: List[Any],
+    ) -> None:
+        """保存窗口创建成品/半成品入库前，复校成品检验来源行数量。
+
+        质检转入库不再在取单确认时直接建单；用户可在保存窗口改数量，因此
+        正式创建必须按当前已下推占用重新校验。行上的 quality_inspection_id
+        是持久化回链，同一检验多行先合计再校验。
+        """
+        from apps.kuaizhizao.services.document_action_policy.quality_inspection_record import (
+            derive_quality_inspection_capabilities,
+        )
+
+        qty_by_inspection: Dict[int, Decimal] = {}
+        material_by_inspection: Dict[int, set[int]] = {}
+        for item in items or []:
+            inspection_id = int(getattr(item, "quality_inspection_id", 0) or 0)
+            if inspection_id <= 0:
+                continue
+            qty_by_inspection[inspection_id] = qty_by_inspection.get(
+                inspection_id, Decimal("0")
+            ) + Decimal(str(getattr(item, "receipt_quantity", 0) or 0))
+            material_by_inspection.setdefault(inspection_id, set()).add(
+                int(getattr(item, "material_id", 0) or 0)
+            )
+        if not qty_by_inspection:
+            return
+
+        audit_required = await _is_quality_audit_required(tenant_id, "finished_goods_inspection")
+        for inspection_id, requested_qty in qty_by_inspection.items():
+            inspection = await FinishedGoodsInspection.get_or_none(
+                tenant_id=tenant_id,
+                id=inspection_id,
+                deleted_at__isnull=True,
+            )
+            if not inspection:
+                raise ValidationError(f"成品检验单不存在: {inspection_id}")
+            if material_by_inspection.get(inspection_id) != {int(inspection.material_id)}:
+                raise BusinessLogicError("生产入库明细物料必须与来源成品检验物料一致")
+            pushed_inbound = float(
+                await self._pushed_inbound_quantity_for_inspection(tenant_id, inspection_id)
+            )
+            caps = derive_quality_inspection_capabilities(
+                inspection,
+                supports_push_inbound=True,
+                pushed_inbound_quantity=pushed_inbound,
+                fqc_audit_required=audit_required,
+            )
+            if not caps.push_inbound.allowed:
+                raise BusinessLogicError("来源成品检验当前不可下推入库")
+            max_push = Decimal(
+                str(
+                    await self._resolve_fqc_push_inbound_max_quantity(
+                        tenant_id,
+                        inspection,
+                        pushed_inbound=pushed_inbound,
+                    )
+                )
+            )
+            if requested_qty <= 0:
+                raise BusinessLogicError("成品检验下推入库数量必须大于 0")
+            if requested_qty > max_push + Decimal("0.000001"):
+                raise BusinessLogicError(
+                    f"成品检验下推入库数量 {requested_qty} 超过可下推数量 {max_push}"
+                )
+
     async def _resolve_fqc_push_inbound_max_quantity(
         self,
         tenant_id: int,
@@ -5936,28 +6102,6 @@ class FinishedGoodsInspectionService(AppBaseService[FinishedGoodsInspection]):
             created_by=created_by
         )
         
-        from apps.kuaizhizao.services.document_relation_new_service import DocumentRelationNewService
-        from apps.kuaizhizao.schemas.document_relation import DocumentRelationCreate
-        
-        rel_svc = DocumentRelationNewService()
-        await rel_svc.create_relation(
-            tenant_id=tenant_id,
-            relation_data=DocumentRelationCreate(
-                source_type="finished_goods_inspection",
-                source_id=inspection_id,
-                source_code=inspection.inspection_code,
-                source_name=None,
-                target_type="rework_order",
-                target_id=rework_order.id,
-                target_code=rework_order.code,
-                target_name=None,
-                relation_type="source",
-                relation_mode="push",
-                relation_desc="成品检验不合格生成返工单",
-            ),
-            created_by=created_by,
-        )
-
         return {"rework_order_id": rework_order.id, "rework_order_code": rework_order.code}
 
     async def _resolve_fqc_push_inbound_location(
@@ -6092,10 +6236,20 @@ class FinishedGoodsInspectionService(AppBaseService[FinishedGoodsInspection]):
         blocking_reason = push_cap.reason if not push_cap.allowed else (
             "finished_goods_inspection.push_inbound.no_remaining" if not preview_items else None
         )
+        from apps.kuaizhizao.services.work_order_inbound_bom_role import (
+            is_semi_finished_product_by_bom_role,
+        )
+
+        receipt_kind = (
+            "semi_finished_goods"
+            if await is_semi_finished_product_by_bom_role(tenant_id, int(inspection.material_id))
+            else "finished_goods"
+        )
         return {
             "target_type": "finished_goods_receipt",
             "order_id": inspection.id,
             "order_code": inspection.inspection_code,
+            "receipt_kind": receipt_kind,
             "summary": (
                 f"请确认将从合格数量下推入库单（可下推 {max_push}/{qualified}）"
                 if not has_blocking

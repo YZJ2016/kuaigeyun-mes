@@ -48,6 +48,10 @@ export const DOCUMENT_ATTACHMENT_MENU_PATHS: Record<string, string> = {
   scrap_record_attachments: '/apps/kuaizhizao/production-execution/reporting',
   outsource_work_order_attachments: '/apps/kuaizhizao/outsource-management/outsource-work-orders',
   outsource_order_attachments: '/apps/kuaizhizao/outsource-management/outsource-orders',
+  outsource_material_issue_attachments: '/apps/kuaizhizao/outsource-management/outsource-issue',
+  outsource_material_receipt_attachments: '/apps/kuaizhizao/warehouse-management/inbound',
+  outsource_material_return_attachments: '/apps/kuaizhizao/warehouse-management/inbound',
+  outsource_product_return_attachments: '/apps/kuaizhizao/warehouse-management/inbound',
   packing_binding_attachments: '/apps/kuaizhizao/production-execution/packing-binding',
   incoming_inspection_attachments: '/apps/kuaizhizao/quality-management/incoming-inspection',
   process_inspection_attachments: '/apps/kuaizhizao/quality-management/process-inspection',
@@ -114,6 +118,17 @@ export const DOCUMENT_ATTACHMENT_MENU_PATHS: Record<string, string> = {
   haoligo_mold_maint_complete: '/apps/haoligo/molds/documents/upkeep-complete',
   haoligo_mold_outsource_maint: '/apps/haoligo/molds/documents/outsource-maintenance',
   haoligo_mold_outsource_maint_complete: '/apps/haoligo/molds/documents/outsource-complete',
+  // 研发业务目录（19-53 按业务归组）：固件 / 生产文件 / 交付物 / 体系归档
+  product_firmware: '/apps/kuaiplm/product-firmwares',
+  production_file: '/apps/kuaiplm/production-files',
+  rd_deliverable: '/apps/kuaiplm/rd-deliverables',
+  'kuaiplm-rd-project-system-archive': '/apps/kuaiplm/rd-projects',
+  // 设备点检 / 巡检 / 保养行项目录：跟随其所属单据菜单一并控制可见性
+  equipment_spot_check: '/apps/kuaizhizao/equipment-management/equipment',
+  equipment_spot_check_line: '/apps/kuaizhizao/equipment-management/equipment',
+  equipment_route_patrol: '/apps/kuaizhizao/equipment-management/equipment',
+  equipment_route_patrol_line: '/apps/kuaizhizao/equipment-management/equipment',
+  maintenance_execution_item: '/apps/kuaizhizao/equipment-management/maintenance-plans',
 };
 
 function attachmentMenuPathsForCategory(category: string): readonly string[] {
@@ -158,6 +173,10 @@ export const DOCUMENT_ATTACHMENT_CATEGORIES: readonly string[] = [
   'scrap_record_attachments',
   'outsource_work_order_attachments',
   'outsource_order_attachments',
+  'outsource_material_issue_attachments',
+  'outsource_material_receipt_attachments',
+  'outsource_material_return_attachments',
+  'outsource_product_return_attachments',
   'packing_binding_attachments',
   'incoming_inspection_attachments',
   'process_inspection_attachments',
@@ -242,8 +261,98 @@ export function fileCategoryI18nKey(category: string): string {
   return FILE_UPLOAD_CATEGORY_I18N_KEYS[category] ?? `pages.system.files.category.${category}`;
 }
 
-/** 文件管理侧栏：业务附件虚拟分组节点 key（非 DB category） */
+/** 文件管理侧栏：单据附件虚拟分组节点 key（非 DB category，19-52 分为单据附件 / 系统附件） */
 export const FILE_ATTACHMENTS_GROUP_KEY = '@attachments';
+
+/** 文件管理侧栏：系统附件虚拟分组节点 key（19-53 业务目录归入系统文件夹下的附件分组） */
+export const FILE_SYSTEM_ATTACHMENTS_GROUP_KEY = '@system-attachments';
+
+/** 单据附件业务分组节点 key 前缀：@attachments:<domain-slug> */
+export const FILE_ATTACHMENT_DOMAIN_KEY_PREFIX = '@attachments:';
+
+/**
+ * 归入「系统附件」分组的业务目录 category（19-53）。
+ * 站点 Logo、头像、看板主图、大屏缩略图、小程序码和即时消息仍留在附件分组外。
+ */
+export const SYSTEM_ATTACHMENT_CATEGORIES: readonly string[] = [
+  'site-logo',
+  'siteLogo',
+  'avatar',
+  'dashboard_hero',
+  'kuaireport_dashboard_thumbnail',
+  'dashboard-background',
+  'miniprogram-qr',
+  'im_message',
+  'custom_field_file',
+  'custom_field_image',
+];
+
+export function isSystemAttachmentCategory(category: string | undefined): boolean {
+  const raw = (category || '').trim();
+  if (!raw) return false;
+  return SYSTEM_ATTACHMENT_CATEGORIES.includes(raw);
+}
+
+/** 单据附件业务分组 slug 的展示顺序（19-52 销售、采购、仓库、生产、设备、质量等） */
+export const ATTACHMENT_DOMAIN_ORDER: readonly string[] = [
+  'sales',
+  'purchase',
+  'warehouse',
+  'production',
+  'equipment',
+  'quality',
+  'rd',
+  'outsource',
+  'delivery',
+  'finance',
+  'master-data',
+  'mold',
+  'patrol',
+  'other',
+];
+
+/**
+ * 单据附件 category → 业务分组 slug（按对应功能页菜单路径推导，未登记者归入 other）。
+ */
+export function attachmentDomainSlug(category: string): string {
+  const path = DOCUMENT_ATTACHMENT_MENU_PATHS[(category || '').trim()];
+  if (!path) return 'other';
+  const segments = path.split('/').filter(Boolean); // apps, <app>, <domain>, ...
+  const app = segments[1] || '';
+  const domain = segments[2] || '';
+  if (app === 'kuaizhizao') {
+    switch (domain) {
+      case 'sales-management':
+        return 'sales';
+      case 'purchase-management':
+        return 'purchase';
+      case 'warehouse-management':
+        return 'warehouse';
+      case 'production-execution':
+        return 'production';
+      case 'equipment-management':
+        return 'equipment';
+      case 'quality-management':
+        return 'quality';
+      case 'outsource-management':
+        return 'outsource';
+      case 'delivery-project':
+        return 'delivery';
+      default:
+        return 'other';
+    }
+  }
+  if (app === 'kuaicaiwu') return 'finance';
+  if (app === 'kuaiplm') return 'rd';
+  if (app === 'master-data') return 'master-data';
+  if (app === 'haoligo') {
+    if (domain === 'equipment') return 'equipment';
+    if (domain === 'molds') return 'mold';
+    if (domain === 'patrol') return 'patrol';
+    return 'other';
+  }
+  return 'other';
+}
 
 /** 文件管理侧栏：系统 / 用户文件夹虚拟分组 */
 export const FILE_SYSTEM_FOLDERS_GROUP_KEY = '@system-folders';
@@ -305,6 +414,7 @@ export function isSystemFolderCategory(category: string | undefined): boolean {
 export function isDocumentAttachmentCategory(category: string | undefined): boolean {
   const raw = (category || '').trim();
   if (!raw) return false;
+  if (isSystemAttachmentCategory(raw)) return false;
   if (/[\u4e00-\u9fff]/.test(raw)) return false;
   if (raw in DOCUMENT_ATTACHMENT_MENU_PATHS) return true;
   if (raw.endsWith('_attachments')) return true;

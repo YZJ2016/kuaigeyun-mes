@@ -19,6 +19,7 @@ from apps.kuaizhizao.schemas.warehouse import DocumentLineMaterialPreview
 class DisassemblyOrderBase(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
+    code: Optional[str] = Field(None, max_length=64, description="拆卸单号（不传由系统按编码规则生成）")
     warehouse_id: int = Field(..., description="仓库ID")
     warehouse_name: str = Field(..., description="仓库名称")
     department_id: Optional[int] = Field(None, description="部门ID（没传时取制单人所在部门）")

@@ -21,6 +21,7 @@ SERVICE_ASSET_STATUSES = ("在用", "停用", "报废")
 
 
 class ServiceAssetCreate(BaseSchema):
+    asset_code: Optional[str] = Field(None, max_length=50, description="资产编码（可选，不提供则按编号规则生成）")
     customer_id: int = Field(..., description="客户ID")
     material_id: Optional[int] = Field(None, description="产品物料ID")
     material_code: Optional[str] = Field(None, max_length=50, description="产品编码")
@@ -41,6 +42,7 @@ class ServiceAssetCreate(BaseSchema):
 
 
 class ServiceAssetUpdate(BaseSchema):
+    asset_code: Optional[str] = Field(None, max_length=50, description="资产编码")
     material_id: Optional[int] = Field(None, description="产品物料ID")
     material_code: Optional[str] = Field(None, max_length=50, description="产品编码")
     material_name: Optional[str] = Field(None, max_length=200, description="产品名称")
@@ -121,6 +123,7 @@ class RepairOrderItemResponse(RepairOrderItemCreate):
 
 
 class RepairOrderCreate(BaseSchema):
+    order_code: Optional[str] = Field(None, max_length=50, description="维修单号（可选，不提供则按编号规则生成）")
     customer_id: int = Field(..., description="客户ID")
     after_sales_ticket_id: Optional[int] = Field(None, description="来源售后工单ID")
     service_asset_id: Optional[int] = Field(None, description="装机档案ID")
@@ -134,6 +137,7 @@ class RepairOrderCreate(BaseSchema):
 
 
 class RepairOrderUpdate(BaseSchema):
+    order_code: Optional[str] = Field(None, max_length=50, description="维修单号")
     repair_mode: Optional[str] = Field(None, max_length=20, description="维修方式")
     fault_category: Optional[str] = Field(None, max_length=100, description="故障分类")
     fault_description: Optional[str] = Field(None, description="故障描述")
@@ -205,6 +209,7 @@ DISPATCH_STATUSES = ("待接单", "已接单", "到场", "完工", "已取消")
 
 
 class ServiceDispatchCreate(BaseSchema):
+    dispatch_code: Optional[str] = Field(None, max_length=50, description="派工单号（可选，不提供则按编号规则生成）")
     customer_id: int = Field(..., description="客户ID")
     source_type: str = Field(..., max_length=30, description="来源类型")
     source_id: int = Field(..., description="来源单据ID")
@@ -217,6 +222,7 @@ class ServiceDispatchCreate(BaseSchema):
 
 
 class ServiceDispatchUpdate(BaseSchema):
+    dispatch_code: Optional[str] = Field(None, max_length=50, description="派工单号")
     engineer_id: Optional[int] = Field(None, description="工程师用户ID")
     engineer_name: Optional[str] = Field(None, max_length=100, description="工程师姓名")
     planned_start_at: Optional[datetime] = Field(None, description="计划开始")

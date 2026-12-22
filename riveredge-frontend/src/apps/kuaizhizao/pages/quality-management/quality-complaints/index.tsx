@@ -14,6 +14,7 @@ import {
 import { useLocation, useNavigate } from 'react-router-dom';
 import { App, Button, Col, Descriptions, Form, Input, Modal, Result, Row, Space, Spin, Typography } from 'antd';
 import { UniTable } from '../../../../../components/uni-table';
+import CodeField from '../../../../../components/code-field';
 import { ArrowLeftOutlined } from '@ant-design/icons';
 import { rowActionKind } from '../../../../../components/uni-action';
 import { UniMaterialSelect } from '../../../../../components/uni-material-select';
@@ -710,6 +711,19 @@ const QualityComplaintsPage: React.FC = () => {
 
   const renderQualityComplaintFormFields = () => (
     <>
+        <Row gutter={16}>
+          <Col span={12}>
+            <CodeField
+              pageCode="kuaizhizao-quality-complaint"
+              name="code"
+              label={t('app.kuaizhizao.qualityComplaint.colCode')}
+              required
+              autoGenerateOnCreate={!isEditPage}
+              documentId={isEditPage ? editRouteId : undefined}
+              formRef={formRef}
+            />
+          </Col>
+        </Row>
         <Row gutter={16}>
           <Col span={12}>
             <ProFormText

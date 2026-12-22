@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import uuid
 from decimal import Decimal
 from typing import List, Optional, Sequence
 
@@ -35,15 +34,20 @@ from apps.kuaizhizao.schemas.warehouse import (
 )
 from apps.kuaizhizao.services.warehouse_service import OtherOutboundService
 from apps.master_data.models.material import Material
-from core.utils.timezone_utils import resolve_business_datetime, today_site_str
+from core.utils.timezone_utils import resolve_business_datetime
 from infra.exceptions.exceptions import BusinessLogicError, NotFoundError, ValidationError
 from infra.models.user import User
 
 
 class AfterSalesSparePartRequisitionService:
     @staticmethod
-    def _gen_requisition_code() -> str:
-        return f"SHBJ{today_site_str()}{uuid.uuid4().hex[:6].upper()}"
+    async def _gen_requisition_code(tenant_id: int) -> str:
+        from core.services.business.code_generation_service import CodeGenerationService
+
+        return await CodeGenerationService.generate_code(
+            tenant_id=tenant_id,
+            rule_code="AFTER_SALES_SPARE_PART_REQUISITION_CODE",
+        )
 
     @classmethod
     async def _resolve_source(
@@ -173,10 +177,11 @@ class AfterSalesSparePartRequisitionService:
         if not data.warehouse_id:
             raise ValidationError("请选择出库仓库")
 
+        requisition_code = await cls._gen_requisition_code(tenant_id)
         async with in_transaction():
             payload = {
                 "tenant_id": tenant_id,
-                "requisition_code": cls._gen_requisition_code(),
+                "requisition_code": requisition_code,
                 "source_type": source_type,
                 "source_id": data.source_id,
                 "source_code": source_code,

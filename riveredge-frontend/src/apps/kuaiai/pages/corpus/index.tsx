@@ -62,6 +62,7 @@ import type {
   CorpusQuery,
 } from '../../types/operations';
 import '../../ops.less';
+import { MODAL_CONFIG } from '../../../../components/layout-templates';
 
 const K = 'app.kuaiai.corpus';
 
@@ -767,7 +768,7 @@ const CorpusPage: React.FC = () => {
       <Modal
         open={faqModalOpen}
         title={t(`${K}.faqModalTitle`, { defaultValue: '添加 FAQ' })}
-        width={720}
+        width={MODAL_CONFIG.M}
         okText={t('common.save', { defaultValue: '保存' })}
         cancelText={t('common.cancel', { defaultValue: '取消' })}
         confirmLoading={faqSubmitting}

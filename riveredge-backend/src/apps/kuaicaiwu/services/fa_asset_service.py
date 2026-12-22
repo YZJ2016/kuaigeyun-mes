@@ -14,7 +14,7 @@ from apps.kuaicaiwu.models.fixed_asset import FaAsset, FaCategory
 from apps.kuaicaiwu.services.fa_core import (
     compute_monthly_depreciation,
     compute_net_value,
-    generate_daily_code,
+    generate_fa_rule_code,
     model_to_dict,
     quantize_money,
     touch_updated,
@@ -210,7 +210,7 @@ class FaAssetService:
         )
         asset_code = (data.get("asset_code") or "").strip()
         if not asset_code:
-            asset_code = await generate_daily_code(FaAsset, tenant_id, "FA", "asset_code")
+            asset_code = await generate_fa_rule_code(tenant_id, "FA_ASSET_CODE")
         asset_name = (data.get("asset_name") or "").strip()
         if not asset_name:
             raise ValidationError("资产名称必填")

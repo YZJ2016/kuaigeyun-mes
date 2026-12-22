@@ -342,12 +342,14 @@ const PARAM_DEFAULTS: Record<string, any> = {
   bom_version: undefined,
   material_bom_versions: {} as Record<number, string>,
   planning_horizon: undefined as number | undefined,
-  /** BOM 展开最大层级（界面已隐藏，固定默认 10，与中小企业常见深度一致） */
+  /** BOM 展开最大层级，默认 10 */
   bom_expand_level: 10,
   /** 在物料来源提前期基础上，开工/请购日再整体前置的天数（中小企业排程缓冲） */
   schedule_buffer_days: 0,
   /** 排程方向：backward=交期倒排 forward=尽早开工正排 */
   schedule_direction: 'backward' as 'backward' | 'forward',
+  /** 工作日历：提前期按工作日推算 */
+  use_work_calendar: true,
   /** 计划时间栏（天）：栏内新计划自动确认；0=关闭 */
   planning_fence_days: 7,
 }
@@ -431,6 +433,8 @@ const InventoryParamsForm: React.FC<{
   materials?: MaterialInfo[]
   normalWarehouseIds?: number[]
   warehouseOptions?: { label: string; value: number }[]
+  /** 下推/新建 MRP 参数窗：四栏并展开全部参数 */
+  expandedFourColumn?: boolean
 }> = ({
   value,
   onChange,
@@ -438,6 +442,7 @@ const InventoryParamsForm: React.FC<{
   materials = [],
   normalWarehouseIds = [],
   warehouseOptions = [],
+  expandedFourColumn = false,
 }) => {
   const { t } = useTranslation()
   const { token } = theme.useToken()
@@ -479,17 +484,26 @@ const InventoryParamsForm: React.FC<{
     <Typography.Text style={{ display: 'block', marginBottom: token.marginXXS }}>{text}</Typography.Text>
   )
 
-  const switchRow = (label: string, key: string, checked: boolean) => (
+  const switchRow = (label: string, key: string, checked: boolean, nowrap = false) => (
     <div
       style={{
         display: 'flex',
         alignItems: 'center',
         justifyContent: 'space-between',
-        gap: token.marginSM,
+        gap: nowrap ? token.marginXS : token.marginSM,
         minHeight: 32,
       }}
     >
-      <Typography.Text style={{ flex: 1, minWidth: 0 }}>{label}</Typography.Text>
+      <Typography.Text
+        style={{
+          flex: 1,
+          minWidth: 0,
+          fontSize: nowrap ? token.fontSizeSM : undefined,
+          whiteSpace: nowrap ? 'nowrap' : undefined,
+        }}
+      >
+        {label}
+      </Typography.Text>
       <Switch checked={checked} onChange={c => handleChange(key, c)} />
     </div>
   )
@@ -572,6 +586,141 @@ const InventoryParamsForm: React.FC<{
       </div>
     </>
   )
+
+  if (expandedFourColumn) {
+    const expandedCol = { xs: 24, sm: 12, xl: 6 } as const
+    const workCalendarLabel = t('app.kuaizhizao.performance.workCalendar.pageTitle')
+    const bomExpandLevelLabel = t('app.kuaizhizao.demandComputation.paramsBomExpandLevel')
+    return (
+      <div>
+        <Row gutter={[16, 16]}>
+          {!useGrossSuggestion ? (
+            <>
+              <Col {...expandedCol}>
+                {switchRow(t('app.kuaizhizao.demandComputation.paramsIncludeSafetyStock'), 'include_safety_stock', params.include_safety_stock !== false, true)}
+              </Col>
+              <Col {...expandedCol}>
+                {switchRow(t('app.kuaizhizao.demandComputation.paramsIncludeInTransit'), 'include_in_transit', params.include_in_transit === true, true)}
+              </Col>
+              <Col {...expandedCol}>
+                {switchRow(t('app.kuaizhizao.demandComputation.paramsIncludeReserved'), 'include_reserved', params.include_reserved === true, true)}
+              </Col>
+            </>
+          ) : (
+            <Col xs={24} sm={12} xl={12}>
+              <Typography.Text type="secondary" style={{ fontSize: token.fontSizeSM }}>
+                {t('app.kuaizhizao.demandComputation.paramsGrossHint')}
+              </Typography.Text>
+            </Col>
+          )}
+          <Col {...expandedCol}>
+            {switchRow(t('app.kuaizhizao.demandComputation.paramsApplyLotSizing'), 'apply_lot_sizing', params.apply_lot_sizing !== false, true)}
+          </Col>
+          <Col {...expandedCol}>
+            {switchRow(workCalendarLabel, 'use_work_calendar', params.use_work_calendar !== false, true)}
+          </Col>
+        </Row>
+        <Row gutter={[16, 16]} style={{ marginTop: token.marginMD }}>
+          <Col {...expandedCol}>
+            {fieldLabel(t('app.kuaizhizao.demandComputation.paramsScheduleDirection'))}
+            <ThemedSegmented
+              block
+              value={params.schedule_direction === 'forward' ? 'forward' : 'backward'}
+              options={getScheduleDirectionSegmentedOptions(t)}
+              onChange={v =>
+                handleChange('schedule_direction', v === 'forward' ? 'forward' : 'backward')
+              }
+            />
+            <Typography.Text
+              type="secondary"
+              style={{ display: 'block', marginTop: token.marginXXS, fontSize: token.fontSizeSM }}
+            >
+              {params.schedule_direction === 'forward'
+                ? t('app.kuaizhizao.demandComputation.scheduleDirectionForwardHint')
+                : t('app.kuaizhizao.demandComputation.scheduleDirectionBackwardHint')}
+            </Typography.Text>
+          </Col>
+        </Row>
+        <Row gutter={[16, 16]} style={{ marginTop: token.marginMD }}>
+          <Col {...expandedCol}>
+            {fieldLabel(t('app.kuaizhizao.demandComputation.paramsScheduleBufferDays'))}
+            <InputNumber
+              min={0}
+              max={365}
+              style={{ width: '100%' }}
+              placeholder={t('app.kuaizhizao.demandComputation.placeholderScheduleBuffer')}
+              value={params.schedule_buffer_days ?? 0}
+              onChange={v => handleChange('schedule_buffer_days', v === null ? 0 : v)}
+            />
+          </Col>
+          <Col {...expandedCol}>
+            {fieldLabel(t('app.kuaizhizao.demandComputation.paramsPlanningFenceDays'))}
+            <InputNumber
+              min={0}
+              max={365}
+              style={{ width: '100%' }}
+              placeholder={t('app.kuaizhizao.demandComputation.placeholderPlanningFenceDays')}
+              value={params.planning_fence_days ?? 7}
+              onChange={v => handleChange('planning_fence_days', v === null ? 7 : v)}
+            />
+          </Col>
+          <Col {...expandedCol}>
+            {fieldLabel(t('app.kuaizhizao.demandComputation.paramsPlanningHorizon'))}
+            <InputNumber
+              min={1}
+              max={3650}
+              style={{ width: '100%' }}
+              placeholder={t('app.kuaizhizao.demandComputation.placeholderPlanningHorizon')}
+              value={params.planning_horizon}
+              onChange={v => handleChange('planning_horizon', v === null ? undefined : v)}
+            />
+          </Col>
+          <Col {...expandedCol}>
+            {fieldLabel(bomExpandLevelLabel)}
+            <InputNumber
+              min={1}
+              max={100}
+              style={{ width: '100%' }}
+              value={params.bom_expand_level ?? 10}
+              onChange={v => handleChange('bom_expand_level', v === null ? 10 : v)}
+            />
+          </Col>
+        </Row>
+        <Row gutter={[16, 16]} style={{ marginTop: token.marginMD }}>
+          <Col span={24}>
+            <div style={sectionBox}>
+              <Typography.Title level={5} style={{ marginTop: 0, marginBottom: token.marginSM }}>
+                {t('app.kuaizhizao.demandComputation.paramsWarehouses')}
+              </Typography.Title>
+              <div style={{ display: 'flex', flexDirection: 'column', gap: token.marginSM }}>
+                <Select
+                  mode="multiple"
+                  allowClear
+                  placeholder={t('app.kuaizhizao.demandComputation.placeholderWarehouses')}
+                  style={{ width: '100%' }}
+                  options={warehouseOptions}
+                  value={whValue}
+                  onChange={ids => handleChange('warehouse_ids', Array.isArray(ids) ? ids : [])}
+                />
+                {bomMultiVersionAllowed && materials.length === 0 && (
+                  <div>
+                    {fieldLabel(t('app.kuaizhizao.demandComputation.paramsGlobalBomVersion'))}
+                    <Input
+                      placeholder={t('app.kuaizhizao.demandComputation.placeholderGlobalBomVersion')}
+                      value={params.bom_version ?? ''}
+                      onChange={e => handleChange('bom_version', e.target.value || undefined)}
+                      allowClear
+                    />
+                  </div>
+                )}
+              </div>
+              {bomByMaterialTable}
+            </div>
+          </Col>
+        </Row>
+      </div>
+    )
+  }
 
   return (
     <div>
@@ -3219,7 +3368,7 @@ const DemandComputationPage: React.FC = () => {
         title={t('app.kuaizhizao.demandComputation.createTitle')}
         open={modalVisible}
         onClose={() => setModalVisible(false)}
-        width={MODAL_CONFIG.LARGE_WIDTH}
+        width={MODAL_CONFIG.XL}
         loading={createSubmitting}
         formRef={formRef}
         initialValues={{
@@ -3327,6 +3476,7 @@ const DemandComputationPage: React.FC = () => {
             materials={createModalMaterials}
             normalWarehouseIds={normalWarehouseIds}
             warehouseOptions={warehouseSelectOptions}
+            expandedFourColumn
           />
         </ProForm.Item>
         <ProFormTextArea name="notes" label={t('common.remark')} placeholder={t('app.kuaizhizao.demandComputation.notesPlaceholder')} />

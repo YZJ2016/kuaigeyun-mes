@@ -6,7 +6,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next';
 import { rowActionKind } from '../../../../../components/uni-action';
 import { useLocation, useNavigate, useSearchParams } from 'react-router-dom';
-import { ActionType, ProColumns, ProDescriptionsItemProps, ProForm, ProFormDatePicker, ProFormTextArea } from '@ant-design/pro-components';
+import { ActionType, ProColumns, ProDescriptionsItemProps, ProForm, ProFormDatePicker, ProFormText, ProFormTextArea } from '@ant-design/pro-components';
 import { Alert, App, Button, Col, Descriptions, Form, Row, Space, Spin, Typography } from 'antd';
 import { useRequest } from 'ahooks';
 import { ArrowLeftOutlined, CheckOutlined, DeleteOutlined, EditOutlined, EyeOutlined, PlusOutlined, PrinterOutlined, RollbackOutlined, SendOutlined, ThunderboltOutlined } from '@ant-design/icons';
@@ -101,11 +101,12 @@ import {
   type OrderChangeItemsTablePricing,
 } from '../../../components/order-change';
 import { SalesOrderSourceOrderHeaderPanel } from '../../../components/order-change/SalesOrderSourceOrderHeaderPanel';
-import { SalesOrderChangeHeaderEditSection } from '../../../components/order-change/SalesOrderChangeHeaderEditSection';
+import CodeField from '../../../../../components/code-field';
 import {
   SALES_ORDER_CHANGE_HEADER_CUSTOMER_ORDER_NO_FIELD,
   buildSalesOrderChangeHeaderChanges,
   resolveHeaderCustomerOrderNoAfter,
+  resolveSourceCustomerOrderNo,
 } from '../../../utils/salesOrderChangeHeader';
 import { OrderChangeImpactContent, OrderChangeImpactModal } from '../../../components/order-change/OrderChangeImpactModal';
 import { isSourceOrderEligibleForChange } from '../../../utils/orderChangeSourceOrder';
@@ -365,6 +366,7 @@ const SalesOrderChangesPage: React.FC = () => {
       });
       setEditItems(full.items ?? []);
       editForm.setFieldsValue({
+        change_code: full.change_code,
         change_date: full.change_date ? dayjs(full.change_date) : undefined,
         effective_date: full.effective_date ? dayjs(full.effective_date) : undefined,
         change_reason: full.change_reason,
@@ -405,6 +407,7 @@ const SalesOrderChangesPage: React.FC = () => {
       return;
     }
     const payload = {
+      change_code: standardValues.change_code,
       change_date: toApiDateString(standardValues.change_date),
       effective_date: toApiDateString(standardValues.effective_date) ?? null,
       change_reason: standardValues.change_reason,
@@ -461,6 +464,7 @@ const SalesOrderChangesPage: React.FC = () => {
       const created = await createSalesOrderChangeFromOrder(
         creatingSourceOrderId,
         standardValues.change_reason || t('app.kuaizhizao.salesOrderChange.defaultReason'),
+        standardValues.change_code,
       );
       updateRes = await updateSalesOrderChange(created.id!, payload);
       changeId = created.id!;
@@ -1460,23 +1464,47 @@ const SalesOrderChangesPage: React.FC = () => {
                 order={sourceSalesOrder}
                 loading={sourceSalesOrderLoading || formPageLoading}
               />
-              <Row gutter={16} style={{ marginBottom: 20 }}>
-                <Col span={8}>
+              {/* 基本信息五等分栅格：变更单号、日期与原单客户订单号同一行，不足五格不补空列 */}
+              <Row gutter={16} style={{ marginBottom: 20 }} wrap={false}>
+                <Col flex="0 0 20%">
+                  <CodeField
+                    pageCode="kuaizhizao-sales-order-change"
+                    name="change_code"
+                    required
+                    documentId={editRouteId}
+                    autoGenerateOnCreate={!isEditPage}
+                    fieldProps={{ style: { width: '100%' } }}
+                  />
+                </Col>
+                <Col flex="0 0 20%">
                   <ProFormDatePicker
                     name="change_date"
                     label={t('app.kuaizhizao.salesOrderChange.fieldChangeDate')}
                     fieldProps={{ style: { width: '100%' } }}
                   />
                 </Col>
-                <Col span={8}>
+                <Col flex="0 0 20%">
                   <ProFormDatePicker
                     name="effective_date"
                     label={t('app.kuaizhizao.salesOrderChange.fieldEffectiveDate')}
                     fieldProps={{ style: { width: '100%' } }}
                   />
                 </Col>
+                <Col flex="0 0 20%">
+                  <Typography.Text type="secondary" style={{ display: 'block', marginBottom: 4, fontSize: 12 }}>
+                    {t('app.kuaizhizao.salesOrderChange.headerCustomerOrderNoBefore')}
+                  </Typography.Text>
+                  <Typography.Text>{resolveSourceCustomerOrderNo(sourceSalesOrder) || '—'}</Typography.Text>
+                </Col>
+                <Col flex="0 0 20%">
+                  <ProFormText
+                    name={SALES_ORDER_CHANGE_HEADER_CUSTOMER_ORDER_NO_FIELD}
+                    label={t('app.kuaizhizao.salesOrderChange.headerCustomerOrderNoAfter')}
+                    fieldProps={{ maxLength: 100 }}
+                    placeholder={t('app.kuaizhizao.salesOrder.customerOrderNo')}
+                  />
+                </Col>
               </Row>
-              <SalesOrderChangeHeaderEditSection sourceOrder={sourceSalesOrder} />
               <OrderChangeItemsTable
                 items={editItems ?? []}
                 editable

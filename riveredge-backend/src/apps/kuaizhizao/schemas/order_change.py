@@ -93,6 +93,7 @@ class OrderChangeListLinePreview(BaseSchema):
 
 
 class OrderChangeOrderBase(BaseModel):
+    change_code: Optional[str] = Field(None, max_length=50, description="变更单号（可选，不提供则按编号规则生成）")
     change_reason: str = Field(..., min_length=1)
     change_category: Optional[str] = "MIXED"
     # 变更申请日期：销售 / 采购变更单都落库（不传取创建当天）

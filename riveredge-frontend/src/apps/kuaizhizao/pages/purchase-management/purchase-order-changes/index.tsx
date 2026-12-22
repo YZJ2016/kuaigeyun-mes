@@ -13,6 +13,7 @@ import dayjs from 'dayjs';
 import { UniTable } from '../../../../../components/uni-table';
 import { LinkedDocumentCode } from '../../../../../components/linked-document-code';
 import { UniPullCreateToolbar } from '../../../../../components/uni-pull';
+import CodeField from '../../../../../components/code-field';
 import {
   UniBatchMenuButton,
   defaultAuditBatchAllowed,
@@ -76,6 +77,7 @@ import { isDraftStatus, isPendingReviewStatus, isRejectedStatus } from '../../..
 import {
   applyPurchaseOrderChange,
   approvePurchaseOrderChange,
+  createPurchaseOrderChange,
   createPurchaseOrderChangeFromOrder,
   deletePurchaseOrderChange,
   getPurchaseOrderChange,
@@ -173,7 +175,17 @@ const PurchaseOrderChangesPage: React.FC = () => {
   const editRouteMatch = location.pathname.match(/\/purchase-order-changes\/(\d+)\/edit$/);
   const editRouteId = editRouteMatch ? Number(editRouteMatch[1]) : null;
   const isEditPage = editRouteId != null && Number.isFinite(editRouteId) && editRouteId > 0;
-  const isFormPage = isEditPage;
+  const [searchParams] = useSearchParams();
+  // 新建态：取单 / 下推只带 ?source_order_id= 落在列表路由，直接渲染新建页，点保存才建单
+  const createSourceOrderId = useMemo(() => {
+    if (isEditPage) return null;
+    const raw = searchParams.get('source_order_id');
+    if (!raw) return null;
+    const id = Number(raw);
+    return Number.isInteger(id) && id > 0 ? id : null;
+  }, [isEditPage, searchParams]);
+  const isCreatePage = createSourceOrderId != null;
+  const isFormPage = isEditPage || isCreatePage;
   const leavePurchaseOrderChangeFormPage = useLeaveFormTab(PURCHASE_ORDER_CHANGE_LIST_PATH);
 
   const {
@@ -188,7 +200,6 @@ const PurchaseOrderChangesPage: React.FC = () => {
   const formPageInitKeyRef = useRef<string | null>(null);
   const [formPageLoading, setFormPageLoading] = useState(false);
   const pullFromPurchaseOrderAction = resolveKuaizhizaoDocumentAction(t, 'purchase_order_change.pull_from_purchase_order');
-  const [searchParams, setSearchParams] = useSearchParams();
   const actionRef = useRef<ActionType>();
   const invalidateMenuBadge = useInvalidateMenuBadgeCounts();
   const reloadTable = useCallback(() => {
@@ -309,6 +320,7 @@ const PurchaseOrderChangesPage: React.FC = () => {
     });
     setEditItems((full.items ?? []).map((row) => normalizePurchaseOrderChangeLineAux(row)));
     editForm.setFieldsValue({
+      change_code: full.change_code,
       change_reason: full.change_reason,
       change_date: full.change_date ? dayjs(full.change_date) : undefined,
       effective_date: full.effective_date ? dayjs(full.effective_date) : undefined,
@@ -321,6 +333,83 @@ const PurchaseOrderChangesPage: React.FC = () => {
     if (record.id) navigate(purchaseOrderChangeEditPath(record.id));
   };
 
+  /** 采购订单行录入单价口径与后端 read_purchase_line_entered_unit_price 对齐 */
+  const readEnteredUnitPrice = useCallback(
+    (item: { display_unit_price?: number | null; unit_price?: number }, priceType?: string | null) => {
+      if (item.display_unit_price != null && String(item.display_unit_price).trim() !== '') {
+        return Number(item.display_unit_price);
+      }
+      if (String(priceType || 'tax_exclusive') === 'tax_inclusive') return 0;
+      return Number(item.unit_price ?? 0) || 0;
+    },
+    [],
+  );
+
+  /** 新建态初始化：只带出原单数据，不落库；点保存才创建变更单 */
+  const initCreateFromSourceOrder = useCallback(
+    async (orderId: number, reason: string) => {
+      const order = await getPurchaseOrder(orderId);
+      const priceType =
+        order.price_type === 'tax_inclusive' || order.price_type === 'tax_exclusive'
+          ? order.price_type
+          : undefined;
+      setEditingId(null);
+      setEditingStatus('DRAFT');
+      setLoadedPriceType(priceType);
+      setSourcePurchaseOrder(order);
+      setSourcePurchaseOrderLoading(false);
+      setChangePricing({
+        side: 'purchase',
+        partnerId:
+          order.supplier_id != null && Number.isFinite(Number(order.supplier_id))
+            ? Number(order.supplier_id)
+            : undefined,
+        asOf: order.order_date ? dayjs(order.order_date) : dayjs(),
+      });
+      setEditItems(
+        (order.items ?? []).map((item, idx) => {
+          const entered = readEnteredUnitPrice(item, priceType);
+          const partner = item as { partner_material_code?: string | null; partner_material_name?: string | null };
+          const aux =
+            item.aux_quantity == null || item.aux_quantity === ('' as unknown as number)
+              ? null
+              : Number(item.aux_quantity);
+          return {
+            line_no: item.line_no ?? idx + 1,
+            source_item_id: item.id,
+            change_type: 'QUANTITY' as const,
+            material_id: item.material_id,
+            material_code: item.material_code,
+            material_name: item.material_name,
+            material_spec: item.material_spec,
+            material_model: item.material_model ?? null,
+            partner_material_code: partner.partner_material_code ?? null,
+            partner_material_name: partner.partner_material_name ?? null,
+            material_unit: item.unit ?? item.material_unit,
+            before_quantity: item.ordered_quantity,
+            after_quantity: item.ordered_quantity,
+            before_aux_quantity: aux,
+            after_aux_quantity: aux,
+            before_unit_price: entered,
+            after_unit_price: entered,
+            tax_rate: item.tax_rate,
+            before_delivery_date: item.required_date,
+            after_delivery_date: item.required_date,
+            notes: item.notes,
+          };
+        }),
+      );
+      editForm.setFieldsValue({
+        change_date: dayjs(),
+        effective_date: undefined,
+        change_reason: reason || t('app.kuaizhizao.purchaseOrderChange.defaultReason'),
+        notes: '',
+        attachments: [],
+      });
+    },
+    [editForm, readEnteredUnitPrice, t],
+  );
+
   const handleSaveEdit = async () => {
     setFormSaving(true);
     let values: Record<string, unknown>;
@@ -331,6 +420,7 @@ const PurchaseOrderChangesPage: React.FC = () => {
       return;
     }
     const payload = {
+      change_code: values.change_code,
       change_reason: values.change_reason,
       change_date: toApiDateString(values.change_date),
       effective_date: toApiDateString(values.effective_date) ?? null,
@@ -367,7 +457,12 @@ const PurchaseOrderChangesPage: React.FC = () => {
         attachments: normalizeDocumentAttachments(item.attachments),
       })),
     };
-    if (!editingId) {
+    if (!editingId && !isCreatePage) {
+      message.error(t('app.kuaizhizao.purchaseOrderChange.selectPurchaseOrder'));
+      setFormSaving(false);
+      return;
+    }
+    if (isCreatePage && createSourceOrderId == null) {
       message.error(t('app.kuaizhizao.purchaseOrderChange.selectPurchaseOrder'));
       setFormSaving(false);
       return;
@@ -375,14 +470,35 @@ const PurchaseOrderChangesPage: React.FC = () => {
     const shouldCommit = commitAfterSaveRef.current;
     commitAfterSaveRef.current = false;
     try {
-      await updatePurchaseOrderChange(editingId, payload);
+      let savedId: number;
+      if (editingId) {
+        await updatePurchaseOrderChange(editingId, payload as Parameters<typeof updatePurchaseOrderChange>[1]);
+        savedId = editingId;
+      } else {
+        // 新建态只在点保存时一次性落库；取消或返回不留草稿
+        const createItems = payload.items.map((item) => {
+          const { id: _omitId, ...rest } = item as typeof item & { id?: number };
+          return rest;
+        });
+        const created = await createPurchaseOrderChange({
+          source_order_id: createSourceOrderId!,
+          change_code: payload.change_code as string | undefined,
+          change_reason: payload.change_reason as string,
+          change_date: payload.change_date as string | undefined,
+          effective_date: payload.effective_date as string | null,
+          notes: payload.notes as string | undefined,
+          attachments: payload.attachments as PurchaseOrderChange['attachments'],
+          items: createItems as PurchaseOrderChange['items'],
+        });
+        savedId = created.id!;
+      }
       reloadTable();
       if (shouldCommit) {
         setFormSaving(false);
-        await runSubmitWithPreview(editingId);
+        await runSubmitWithPreview(savedId);
         return;
       }
-      message.success(t('common.updateSuccess'));
+      message.success(editingId ? t('common.updateSuccess') : t('common.createSuccess'));
       leavePurchaseOrderChangeFormPage();
     } catch (error: unknown) {
       message.error(getApiErrorMessage(error, t('common.operationFailed')));
@@ -390,23 +506,6 @@ const PurchaseOrderChangesPage: React.FC = () => {
       setFormSaving(false);
     }
   };
-
-  const createChangeFromPurchaseOrder = useCallback(
-    async (orderId: number) => {
-      try {
-        const created = await createPurchaseOrderChangeFromOrder(
-          orderId,
-          t('app.kuaizhizao.purchaseOrderChange.defaultReason'),
-        );
-        message.success(t('app.kuaizhizao.purchaseOrderChange.created', { code: created.change_code }));
-        reloadTable();
-        navigate(purchaseOrderChangeEditPath(created.id!));
-      } catch (error: unknown) {
-        message.error(getApiErrorMessage(error, t('app.kuaizhizao.purchaseOrderChange.pull.createFailed')));
-      }
-    },
-    [message, navigate, reloadTable, t],
-  );
 
   const isPullChangeOrderSourceSelectable = useCallback(
     (record: { capabilities?: { create_change_order?: { allowed?: boolean } } }) =>
@@ -458,8 +557,10 @@ const PurchaseOrderChangesPage: React.FC = () => {
         return;
       }
       pullQueryCloseRef.current?.();
-      for (const orderId of orderIds) {
-        await createChangeFromPurchaseOrder(orderId);
+      // 取单只打开新建页并带出原单，点保存才建单；多选时先开第一张，其余再次取单
+      navigate(`${PURCHASE_ORDER_CHANGE_LIST_PATH}?source_order_id=${orderIds[0]}`);
+      if (orderIds.length > 1) {
+        message.info(t('components.uniPullQuery.multiSelectedFirstOnly'));
       }
     },
   });
@@ -522,14 +623,32 @@ const PurchaseOrderChangesPage: React.FC = () => {
   useNewShortcut(openCreate);
 
   useEffect(() => {
-    if (!isFormPage || !editRouteId) {
+    if (!isFormPage) {
       formPageInitKeyRef.current = null;
+      setSourcePurchaseOrder(null);
+      setSourcePurchaseOrderLoading(false);
       return;
     }
-    const initKey = `edit:${editRouteId}`;
+    const initKey = isCreatePage ? `create:source:${createSourceOrderId}` : `edit:${editRouteId}`;
     if (formPageInitKeyRef.current === initKey) return;
     formPageInitKeyRef.current = initKey;
     setFormPageLoading(true);
+    if (isCreatePage) {
+      if (createSourceOrderId != null) {
+        setSourcePurchaseOrderLoading(true);
+      }
+      void initCreateFromSourceOrder(
+        createSourceOrderId!,
+        t('app.kuaizhizao.purchaseOrderChange.defaultReason'),
+      )
+        .catch((error: unknown) => {
+          message.error(getApiErrorMessage(error, t('common.loadFailed')));
+          leavePurchaseOrderChangeFormPage();
+        })
+        .finally(() => setFormPageLoading(false));
+      return;
+    }
+    if (!editRouteId) return;
     void getPurchaseOrderChange(editRouteId)
       .then((full) => hydratePurchaseOrderChangeEditForm(full))
       .catch((error: unknown) => {
@@ -538,24 +657,18 @@ const PurchaseOrderChangesPage: React.FC = () => {
       })
       .finally(() => setFormPageLoading(false));
   }, [
+    createSourceOrderId,
     editRouteId,
     hydratePurchaseOrderChangeEditForm,
+    initCreateFromSourceOrder,
+    isCreatePage,
     isFormPage,
     leavePurchaseOrderChangeFormPage,
     message,
     t,
   ]);
 
-  useEffect(() => {
-    if (isFormPage) return;
-    const sourceId = searchParams.get('source_order_id');
-    if (sourceId) {
-      void createChangeFromPurchaseOrder(Number(sourceId));
-      searchParams.delete('source_order_id');
-      setSearchParams(searchParams, { replace: true });
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  // ?source_order_id= 进入时不再立即建单：由 isCreatePage 渲染新建页，点保存才落库
 
   const runSubmitWithPreview = async (id: number) => {
     setPendingSubmitId(id);
@@ -1246,14 +1359,16 @@ const PurchaseOrderChangesPage: React.FC = () => {
                   onClick={leavePurchaseOrderChangeFormPage}
                 />
                 <Typography.Title level={4} style={DOCUMENT_DETAIL_PAGE_TITLE_STYLE}>
-                  {t('app.kuaizhizao.purchaseOrderChange.editTitle')}
+                  {isCreatePage
+                    ? t('app.kuaizhizao.purchaseOrderChange.create')
+                    : t('app.kuaizhizao.purchaseOrderChange.editTitle')}
                 </Typography.Title>
               </Space>
               <DocumentFormPageHeaderActions
                 onCancel={leavePurchaseOrderChangeFormPage}
                 onSaveDraft={() => void handleSaveEdit()}
                 onPrimarySubmit={() => void handleSaveEdit()}
-                isCreatePage={false}
+                isCreatePage={isCreatePage}
                 showSaveDraft={false}
                 canSubmitAfterSave={false}
                 showCommitSubmit={purchaseOrderChangeCanCommit}
@@ -1283,15 +1398,27 @@ const PurchaseOrderChangesPage: React.FC = () => {
                       <Alert type="info" title={t('app.kuaizhizao.purchaseOrderChange.submitNoChangesHint')} />
                     </FormModalGridBlock>
                   ) : null}
+                  {/* 基本信息五等分栅格：每格 20% 宽，末行不足五格按单格宽，不用空列凑数 */}
                   <Row gutter={16} style={{ marginBottom: 20 }}>
-                    <Col span={8}>
+                    <Col flex="0 0 20%">
+                      <CodeField
+                        pageCode="kuaizhizao-purchase-order-change"
+                        name="change_code"
+                        label={t('app.kuaizhizao.purchaseOrderChange.colChangeCode')}
+                        required
+                        documentId={editRouteId}
+                        autoGenerateOnCreate={!isEditPage}
+                        fieldProps={{ style: { width: '100%' } }}
+                      />
+                    </Col>
+                    <Col flex="0 0 20%">
                       <ProFormDatePicker
                         name="change_date"
                         label={t('app.kuaizhizao.salesOrderChange.fieldChangeDate')}
                         fieldProps={{ style: { width: '100%' } }}
                       />
                     </Col>
-                    <Col span={8}>
+                    <Col flex="0 0 20%">
                       <ProFormDatePicker
                         name="effective_date"
                         label={t('app.kuaizhizao.salesOrderChange.fieldEffectiveDate')}

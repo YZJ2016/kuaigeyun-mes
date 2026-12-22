@@ -3952,7 +3952,6 @@ const QuotationsPage: React.FC = () => {
                   fieldProps={{ maxLength: 200 }}
                 />
               </Col>
-              <Col flex="1 1 0" style={{ minWidth: 0 }} aria-hidden />
             </Row>
           </div>
         </SalesCustomerPartnerDetailBridge>
@@ -5344,7 +5343,7 @@ const QuotationsPage: React.FC = () => {
       <Modal
         title={t('app.kuaizhizao.salesOrder.pushPreviewTitle')}
         open={pushPreviewOpen}
-        width={1100}
+        width={MODAL_CONFIG.XL}
         onCancel={resetPushPreviewModal}
         okText={t('app.kuaizhizao.salesOrder.confirmPush')}
         cancelText={t('common.cancel')}

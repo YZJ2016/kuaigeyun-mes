@@ -32,6 +32,10 @@ export type PurchaseReceiptPoComposePayload = {
   /** 同供应商合并入库时可含多张采购订单 */
   purchaseOrderIds?: number[];
   quantities: Record<number, number>;
+  /** 收货通知取单：采购订单行 id → 收货通知明细 id，保存采购入库时保留来源行回链 */
+  receiptNoticeItemByPoItem?: Record<number, number>;
+  /** 来料检验取单：采购订单行 id → 来料检验单 id，保存时建立检验到入库的单据关联 */
+  incomingInspectionByPoItem?: Record<number, number>;
   /**
    * 开口行副可取数量（与取单 remaining_aux_quantity 对齐）。
    * 分批第二次取单必须带此字段，禁止新建页仅按整单主数量比例重算副数量。

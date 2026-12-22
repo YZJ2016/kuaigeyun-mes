@@ -390,10 +390,20 @@ class SalesOrderChangeService(AppBaseService[SalesOrderChangeOrder]):
         order_id: int,
         created_by: int,
         change_reason: str = "订单变更",
+        change_code: Optional[str] = None,
     ) -> SalesOrderChangeWithItemsResponse:
         order = await self._validate_source_order(tenant_id, order_id)
         version = await self._next_version(tenant_id, order_id)
-        code = await self._generate_code(tenant_id)
+        requested_code = (change_code or "").strip()
+        if requested_code:
+            duplicate = await SalesOrderChangeOrder.filter(
+                tenant_id=tenant_id,
+                change_code=requested_code,
+                deleted_at__isnull=True,
+            ).first()
+            if duplicate:
+                raise ValidationError(f"销售变更单号已存在: {requested_code}")
+        code = requested_code or await self._generate_code(tenant_id)
         source_items = await SalesOrderItem.filter(tenant_id=tenant_id, sales_order_id=order.id).all()
 
         before_qty = Decimal("0")
@@ -470,12 +480,21 @@ class SalesOrderChangeService(AppBaseService[SalesOrderChangeOrder]):
     ) -> SalesOrderChangeWithItemsResponse:
         order = prefilled_order or await self._validate_source_order(tenant_id, data.source_order_id)
         rows, b_qty, a_qty, b_amt, a_amt, line_types = await self._build_items_from_payload(tenant_id, order, data.items)
+        requested_code = (data.change_code or prefilled_code or "").strip()
+        if requested_code:
+            duplicate = await SalesOrderChangeOrder.filter(
+                tenant_id=tenant_id,
+                change_code=requested_code,
+                deleted_at__isnull=True,
+            ).first()
+            if duplicate:
+                raise ValidationError(f"销售变更单号已存在: {requested_code}")
 
         async with in_transaction():
             user_info = await self.get_user_info(created_by)
             doc = await SalesOrderChangeOrder.create(
                 tenant_id=tenant_id,
-                change_code=prefilled_code or await self._generate_code(tenant_id),
+                change_code=requested_code or await self._generate_code(tenant_id),
                 source_order_id=order.id,
                 source_order_code=order.order_code,
                 change_version=prefilled_version or await self._next_version(tenant_id, order.id),
@@ -552,8 +571,22 @@ class SalesOrderChangeService(AppBaseService[SalesOrderChangeOrder]):
         order = await SalesOrder.get_or_none(tenant_id=tenant_id, id=doc.source_order_id)
         if not order:
             raise NotFoundError("原销售订单不存在")
+        requested_code = (data.change_code or "").strip() if data.change_code is not None else None
+        if requested_code is not None:
+            if not requested_code:
+                raise ValidationError("销售变更单号不能为空")
+            if requested_code != doc.change_code:
+                duplicate = await SalesOrderChangeOrder.filter(
+                    tenant_id=tenant_id,
+                    change_code=requested_code,
+                    deleted_at__isnull=True,
+                ).exclude(id=change_id).first()
+                if duplicate:
+                    raise ValidationError(f"销售变更单号已存在: {requested_code}")
 
         async with in_transaction():
+            if requested_code is not None:
+                doc.change_code = requested_code
             if data.items is not None:
                 rows, b_qty, a_qty, b_amt, a_amt, line_types = await self._build_items_from_payload(
                     tenant_id, order, data.items

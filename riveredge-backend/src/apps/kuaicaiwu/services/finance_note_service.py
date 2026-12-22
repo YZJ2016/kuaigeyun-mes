@@ -14,7 +14,7 @@ from tortoise.expressions import Q
 from apps.common.audit_actor import apply_create_audit, apply_update_audit
 from apps.common.base_service import AppBaseService
 from apps.kuaicaiwu.models.finance_note import FinanceNote
-from core.utils.timezone_utils import resolve_business_datetime, today_site_str, to_site_date
+from core.utils.timezone_utils import resolve_business_datetime, to_site_date
 from infra.exceptions.exceptions import NotFoundError, ValidationError
 from infra.models.user import User
 
@@ -62,15 +62,13 @@ class FinanceNoteService(AppBaseService[FinanceNote]):
         return "held" if direction == "receivable" else "issued"
 
     async def _generate_note_code(self, tenant_id: int, direction: str) -> str:
-        today = today_site_str().replace("-", "")
-        prefix = "NR" if direction == "receivable" else "NP"
-        base = f"{prefix}{today}"
-        count = await FinanceNote.filter(
+        from core.services.business.code_generation_service import CodeGenerationService
+
+        rule_code = "NOTES_RECEIVABLE_CODE" if direction == "receivable" else "NOTES_PAYABLE_CODE"
+        return await CodeGenerationService.generate_code(
             tenant_id=tenant_id,
-            note_code__startswith=base,
-            deleted_at__isnull=True,
-        ).count()
-        return f"{base}{count + 1:04d}"
+            rule_code=rule_code,
+        )
 
     def _validate_bank_fields(self, bill_type: str, accepting_bank: Optional[str]) -> None:
         if bill_type == "bank_acceptance" and not str(accepting_bank or "").strip():

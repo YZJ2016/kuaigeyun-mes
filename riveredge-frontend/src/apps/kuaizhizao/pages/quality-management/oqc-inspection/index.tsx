@@ -1174,11 +1174,7 @@ const OQCInspectionPage: React.FC = () => {
           destroyOnHidden
           width={MODAL_CONFIG.EXTRA_LARGE_WIDTH}
           onCancel={resetPullPreview}
-          okText={
-            pullPreviewKind === 'sales_delivery'
-              ? pullFromSalesDeliveryAction.label
-              : pullFromShipmentNoticeAction.label
-          }
+          okText={t('common.save')}
           cancelText={t('common.cancel')}
           confirmLoading={pullPreviewConfirming}
           onOk={() => void handlePullPreviewConfirm()}

@@ -5,6 +5,7 @@ import { warehouseApi } from '../../../../master-data/services/warehouse';
 import type { Warehouse } from '../../../../master-data/types/warehouse';
 import { batchingOrderApi } from '../../../services/batching-order';
 import { getApiErrorMessage } from '../../../../../utils/errorHandler';
+import { MODAL_CONFIG } from '../../../../../components/layout-templates';
 
 export type BatchingPullFromWorkOrderPayload = {
   work_order_id: number;
@@ -209,7 +210,7 @@ export function useBatchingPullFromWorkOrder(options: Options = {}) {
       onOk={() => void confirmWarehouseSelection()}
       confirmLoading={submitting}
       destroyOnHidden
-      width={480}
+      width={MODAL_CONFIG.S}
     >
       <Alert
         type="info"

@@ -23,14 +23,10 @@ from core.utils.timezone_utils import resolve_business_datetime
 
 
 async def _generate_requisition_no(tenant_id: int) -> str:
-    try:
-        return await CodeGenerationService.generate_code(
-            tenant_id=tenant_id,
-            rule_code="spare_part_requisition_code",
-            prefix="SPR",
-        )
-    except Exception:
-        return f"SPR{resolve_business_datetime().strftime('%Y%m%d%H%M%S')}"
+    return await CodeGenerationService.generate_code(
+        tenant_id=tenant_id,
+        rule_code="spare_part_requisition_code",
+    )
 
 
 class SparePartRequisitionService:

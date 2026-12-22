@@ -42,7 +42,6 @@ import {
   usePullEntryFormDraft,
 } from '../shared/pullEntryFormDraft';
 import { navigateLeavingPullEntry, pullEntryTabKey } from '../shared/pullEntryCloseTab';
-import { resolveKuaizhizaoDocumentAction } from '../../../constants/documentActionRegistry';
 import {
   MaterialUnitSelect,
   fetchMaterialForUnitSelectCache,
@@ -244,9 +243,17 @@ const InboundProductionReturnPullEntryPage: React.FC = () => {
   const workOrderId = Number(woIdParam);
   const navigate = useNavigate();
   const location = useLocation();
+  const selectedPickingItemIds = useMemo(() => {
+    const raw =
+      location.state && typeof location.state === 'object'
+        ? (location.state as { selectedPickingItemIds?: unknown }).selectedPickingItemIds
+        : null;
+    if (!Array.isArray(raw)) return null;
+    const ids = raw.map((v) => Number(v)).filter((id) => Number.isFinite(id) && id > 0);
+    return ids.length ? ids : null;
+  }, [location.state]);
   const { message: messageApi } = App.useApp();
   const { t } = useTranslation();
-  const pullFromProductionReturnAction = resolveKuaizhizaoDocumentAction(t, 'inbound.pull_from_work_order_for_production_return');
   const invalidateMenuBadgeCounts = useInvalidateMenuBadgeCounts();
   const receiverHook = useInboundReceiverSelect();
   const trackingFlags = useWarehouseTrackingFlags();
@@ -284,9 +291,7 @@ const InboundProductionReturnPullEntryPage: React.FC = () => {
       ? inboundProductionReturnEntryPath(workOrderId, returnListPath)
       : returnListPath;
   const woCode = String(workOrder?.code || workOrderId || '');
-  const pageTitle = woCode
-    ? `${pullFromProductionReturnAction.label} — ${woCode}`
-    : pullFromProductionReturnAction.label;
+  const pageTitle = t('app.kuaizhizao.warehouseInbound.createProductionReturn');
 
   const pickingOptions = useMemo(
     () =>
@@ -512,7 +517,18 @@ const InboundProductionReturnPullEntryPage: React.FC = () => {
           warehouseApi.productionReturn.previewFromWorkOrder(workOrderId),
         ]);
         const preview = previewRaw as { pickings?: PreviewPicking[]; message?: string };
-        const pickings = Array.isArray(preview.pickings) ? preview.pickings : [];
+        const rawPickings = Array.isArray(preview.pickings) ? preview.pickings : [];
+        const selectedIdSet = selectedPickingItemIds?.length ? new Set(selectedPickingItemIds) : null;
+        const pickings = selectedIdSet
+          ? rawPickings
+              .map((picking) => ({
+                ...picking,
+                lines: (picking.lines || []).filter((line) =>
+                  selectedIdSet.has(Number(line.picking_item_id ?? 0)),
+                ),
+              }))
+              .filter((picking) => picking.lines.length > 0)
+          : rawPickings;
         if (!pickings.length) {
           messageApi.warning(preview.message || t('app.kuaizhizao.warehouseInbound.entry.productionReturn.noReturnLines'));
           leavePage();
@@ -530,8 +546,19 @@ const InboundProductionReturnPullEntryPage: React.FC = () => {
             uuid: typeof draft.receiverUuid === 'string' ? draft.receiverUuid : undefined,
             name: typeof draft.receiverName === 'string' ? draft.receiverName : undefined,
           });
-          const draftPickingId = draftOptionalNumber(draft.pickingId);
+          const draftPickingId = selectedIdSet ? null : draftOptionalNumber(draft.pickingId);
           const qtyByItemId = draft.lineReturnQty as Record<number, number> | undefined;
+          const selectedQtyByItemId = selectedIdSet
+            ? Object.fromEntries(
+                pickings.flatMap((picking) =>
+                  (picking.lines || []).map((line) => [
+                    Number(line.picking_item_id ?? 0),
+                    Number(line.source_pending_quantity ?? 0),
+                  ]),
+                ),
+              )
+            : undefined;
+          const initialQtyByItemId = qtyByItemId ?? selectedQtyByItemId;
           const draftLineWh = draft.lineWh as Record<number, number> | undefined;
           const draftLineWhName = draft.lineWhName as Record<number, string> | undefined;
           const draftLineFields = draft.lineFields as
@@ -570,7 +597,7 @@ const InboundProductionReturnPullEntryPage: React.FC = () => {
           if (draftPickingId != null) {
             applyPickingSelection(
               draftPickingId,
-              qtyByItemId,
+              initialQtyByItemId,
               patchedPickings,
               undefined,
               undefined,
@@ -582,7 +609,7 @@ const InboundProductionReturnPullEntryPage: React.FC = () => {
             );
             applyPickingSelection(
               firstPicking?.picking_id ?? null,
-              undefined,
+              initialQtyByItemId,
               patchedPickings,
               undefined,
               undefined,
@@ -599,6 +626,7 @@ const InboundProductionReturnPullEntryPage: React.FC = () => {
     })();
   }, [
     workOrderId,
+    selectedPickingItemIds,
     leavePage,
     messageApi,
     t,
@@ -1024,29 +1052,29 @@ const InboundProductionReturnPullEntryPage: React.FC = () => {
             {workOrder && (
               <Form layout="vertical" requiredMark={false}>
                 <Row gutter={16}>
-                  <Col xs={24} sm={12} lg={6}>
+                  <Col xs={24} sm={12} lg={{ flex: '20%' }}>
                     <Form.Item label={t('app.kuaizhizao.warehouseInbound.field.inboundType')}>
                       <ReadOnlyFormValue value={inboundReceiptTypeLabel(t, 'production_return')} />
                     </Form.Item>
                   </Col>
-                  <Col xs={24} sm={12} lg={6}>
+                  <Col xs={24} sm={12} lg={{ flex: '20%' }}>
                     <Form.Item label={t('app.kuaizhizao.warehouseInbound.field.workOrderCode')}>
                       <ReadOnlyFormValue value={woCode} />
                     </Form.Item>
                   </Col>
-                  <Col xs={24} sm={12} lg={6}>
+                  <Col xs={24} sm={12} lg={{ flex: '20%' }}>
                     <Form.Item label={t('app.kuaizhizao.warehouseInbound.field.product')}>
                       <ReadOnlyFormValue
                         value={workOrder.product_name ? String(workOrder.product_name) : undefined}
                       />
                     </Form.Item>
                   </Col>
-                  <Col xs={24} sm={12} lg={6}>
+                  <Col xs={24} sm={12} lg={{ flex: '20%' }}>
                     <Form.Item label={t('app.kuaizhizao.warehouseInbound.field.workOrderStatus')}>
-                      <ReadOnlyFormValue value={translateWorkOrderLifecycleStatus(t, workOrder.status)} />
+                      <ReadOnlyFormValue value={translateWorkOrderLifecycleStatus(t, String(workOrder.status ?? ''))} />
                     </Form.Item>
                   </Col>
-                  <Col xs={24} sm={12} lg={6}>
+                  <Col xs={24} sm={12} lg={{ flex: '20%' }}>
                     <Form.Item label={t('app.kuaizhizao.warehouseInbound.field.picking')} required>
                       <Select
                         placeholder={t('app.kuaizhizao.warehouseInbound.field.selectPicking')}
@@ -1063,7 +1091,7 @@ const InboundProductionReturnPullEntryPage: React.FC = () => {
                       />
                     </Form.Item>
                   </Col>
-                  <Col xs={24} sm={12} lg={6}>
+                  <Col xs={24} sm={12} lg={{ flex: '20%' }}>
                     <Form.Item label={t('app.kuaizhizao.warehouseInbound.field.returnDate')}>
                       <DatePicker
                         style={{ width: '100%' }}
@@ -1072,10 +1100,10 @@ const InboundProductionReturnPullEntryPage: React.FC = () => {
                       />
                     </Form.Item>
                   </Col>
-                  <Col xs={24} sm={12} lg={6}>
+                  <Col xs={24} sm={12} lg={{ flex: '20%' }}>
                     <InboundEntryReceiverField label={t('app.kuaizhizao.warehouseInbound.field.returner')} hook={receiverHook} />
                   </Col>
-                  <Col xs={24} sm={12} lg={6}>
+                  <Col xs={24} sm={12} lg={{ flex: '20%' }}>
                     <Form.Item label={t('field.document.department')}>
                       <UniDropdown
                         placeholder={t('app.kuaizhizao.warehouseInbound.field.returnDepartmentPlaceholder')}
@@ -1091,7 +1119,7 @@ const InboundProductionReturnPullEntryPage: React.FC = () => {
                       />
                     </Form.Item>
                   </Col>
-                  <Col xs={24} sm={12} lg={6}>
+                  <Col xs={24} sm={12} lg={{ flex: '20%' }}>
                     <Form.Item label={t('app.kuaizhizao.warehouseInbound.field.totalQty')}>
                       <ReadOnlyFormValue value={totalReturnQty.toLocaleString()} />
                     </Form.Item>
@@ -1121,19 +1149,29 @@ const InboundProductionReturnPullEntryPage: React.FC = () => {
             )}
 
             {workOrder && (
-              <Form layout="vertical" requiredMark={false} style={{ marginTop: PAGE_SPACING.BLOCK_GAP }}>
-                <InboundEntryAttachmentsSection
-                  category="production_return_attachments"
-                  fileList={returnAttachments}
-                  onChange={setReturnAttachments}
-                />
-                <InboundEntryRemarksSection
-                  value={returnNotes}
-                  onChange={setReturnNotes}
-                  label={t('app.kuaizhizao.warehouseInbound.field.returnRemarks')}
-                  placeholder={t('app.kuaizhizao.warehouseInbound.field.returnRemarksPlaceholder')}
-                />
-              </Form>
+              <>
+                <div style={{ marginTop: PAGE_SPACING.BLOCK_GAP }}>
+                  <UniTableDetailHeader title={t('common.remark')} />
+                  <Form layout="vertical" requiredMark={false}>
+                    <InboundEntryRemarksSection
+                      value={returnNotes}
+                      onChange={setReturnNotes}
+                      label={t('app.kuaizhizao.warehouseInbound.field.returnRemarks')}
+                      placeholder={t('app.kuaizhizao.warehouseInbound.field.returnRemarksPlaceholder')}
+                    />
+                  </Form>
+                </div>
+                <div style={{ marginTop: PAGE_SPACING.BLOCK_GAP }}>
+                  <UniTableDetailHeader title={t('app.uniDetail.sectionAttachments')} />
+                  <Form layout="vertical" requiredMark={false}>
+                    <InboundEntryAttachmentsSection
+                      category="production_return_attachments"
+                      fileList={returnAttachments}
+                      onChange={setReturnAttachments}
+                    />
+                  </Form>
+                </div>
+              </>
             )}
           </div>
         </Card>

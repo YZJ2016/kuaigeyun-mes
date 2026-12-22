@@ -12,6 +12,7 @@ import { FloatButton, Modal, Typography } from 'antd';
 import { InfoCircleOutlined } from '@ant-design/icons';
 import { useTranslation } from 'react-i18next';
 import { useConfigStore } from '../../stores/configStore';
+import { MODAL_CONFIG } from '../layout-templates';
 
 const { Paragraph } = Typography;
 
@@ -45,7 +46,7 @@ export default function IterationFloatButton({ elevated = false }: IterationFloa
         open={visible}
         onCancel={() => setVisible(false)}
         footer={null}
-        width={440}
+        width={MODAL_CONFIG.S}
         destroyOnHidden
       >
         <Paragraph style={{ marginBottom: 16, color: 'rgba(0,0,0,0.85)' }}>

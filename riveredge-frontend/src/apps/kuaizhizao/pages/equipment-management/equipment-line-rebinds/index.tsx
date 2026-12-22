@@ -25,6 +25,7 @@ import {
 import { useLeaveFormTab } from '../../../../../components/uni-tabs/navigateClosingTab';
 import { useSubmitShortcut } from '../../../../../hooks/useSubmitShortcut';
 import { UniTable } from '../../../../../components/uni-table';
+import CodeField from '../../../../../components/code-field';
 import { rowActionKind } from '../../../../../components/uni-action';
 import { ActionConfirmPopconfirm } from '../../../../../components/action-confirm';
 import { useResourcePermissions } from '../../../../../hooks/useResourcePermissions';
@@ -208,6 +209,7 @@ const EquipmentLineRebindsPage: React.FC = () => {
           return;
         }
         formRef.current?.setFieldsValue({
+          document_no: loaded.document_no,
           production_line_id: loaded.production_line_id,
           force_spot_overdue_hours: loaded.force_spot_overdue_hours ?? 4,
           remark: loaded.remark,
@@ -538,6 +540,16 @@ const EquipmentLineRebindsPage: React.FC = () => {
   const renderCreateFormFields = () => (
     <Row gutter={16}>
       <Col span={12}>
+        <CodeField
+          pageCode="kuaizhizao-equipment-line-rebind"
+          name="document_no"
+          label={t(`${P}.col.documentNo`)}
+          required
+          autoGenerateOnCreate
+          formRef={formRef}
+        />
+      </Col>
+      <Col span={12}>
         <ProFormSelect
           name="production_line_id"
           label={t(`${P}.form.productionLine`)}
@@ -575,6 +587,17 @@ const EquipmentLineRebindsPage: React.FC = () => {
   const renderContinueFormFields = () => (
     <>
       <Row gutter={16}>
+        <Col span={12}>
+          <CodeField
+            pageCode="kuaizhizao-equipment-line-rebind"
+            name="document_no"
+            label={t(`${P}.col.documentNo`)}
+            required
+            autoGenerateOnCreate={false}
+            documentId={continueRouteId}
+            formRef={formRef}
+          />
+        </Col>
         <Col span={12}>
           <ProFormSelect
             name="production_line_id"

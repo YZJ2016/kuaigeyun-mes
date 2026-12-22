@@ -9,6 +9,7 @@ import {
 } from '../../utils/orderChangeSourceOrder';
 import { formatDateTime, formatAmount } from '../../../../utils/format';
 import { MODAL_ISOLATE_POINTER_PROPS } from '../../../../utils/modalEventIsolation';
+import { MODAL_CONFIG } from '../../../../components/layout-templates';
 
 export type OrderChangeSourceDocType = 'sales' | 'purchase';
 
@@ -111,7 +112,7 @@ export const OrderChangeSourceOrderPickerModal: React.FC<OrderChangeSourceOrderP
     <Modal
       title={t('app.kuaizhizao.orderChange.selectOrderTitle', { orderLabel })}
       open={open}
-      width={960}
+      width={MODAL_CONFIG.L}
       onCancel={onCancel}
       onOk={() => {
         const picked = candidates.find((c) => c.id === selectedId);

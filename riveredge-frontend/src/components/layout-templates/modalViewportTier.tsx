@@ -110,6 +110,13 @@ export function installModalViewportTier(): () => void {
           ro.unobserve(wrap);
         });
       });
+      // 动态展开/收起（兼职部门、外部角色绑定等条件行）后重测档位：
+      // 正文高度变化不一定触发 ResizeObserver（如内部撑开但 border-box 不变），
+      // 这里对弹窗子树的增删直接复测，保证超高后降级到 S 档、正文在窗口内滚动。
+      if (record.target instanceof HTMLElement) {
+        const host = record.target.closest('.ant-modal-wrap');
+        if (host instanceof HTMLElement) applyTier(host);
+      }
     });
   });
   mo.observe(document.body, { childList: true, subtree: true });

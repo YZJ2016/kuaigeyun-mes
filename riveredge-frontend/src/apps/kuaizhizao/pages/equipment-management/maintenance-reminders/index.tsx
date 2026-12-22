@@ -75,7 +75,7 @@ interface MaintenanceReminder {
 
 const MaintenanceRemindersPage: React.FC = () => {
   const navigate = useNavigate();
-  const [handleTarget, setHandleTarget] = useState<MaintenanceReminder | null>(null);
+  const [handleTargets, setHandleTargets] = useState<MaintenanceReminder[]>([]);
   const { t } = useTranslation();
   const { token } = AntdTheme.useToken();
   const reminderDetailDrawerZIndex = token.zIndexPopupBase;
@@ -151,69 +151,51 @@ const MaintenanceRemindersPage: React.FC = () => {
   };
 
   /**
-   * 处理标记为已读
+   * 功能区批量标记为已处理：打开备注窗口，提交后逐条标记勾选记录
    */
-  const handleMarkAsRead = async (record: MaintenanceReminder) => {
-    try {
-      if (!record.uuid) {
-        messageApi.error(t(`${P}.uuidNotFound`));
-        return;
-      }
-
-      await maintenanceReminderApi.markAsRead({
-        reminder_uuids: [record.uuid],
-      });
-
-      messageApi.success(t(`${P}.markReadSuccess`));
-      actionRef.current?.reload();
-      fetchUnreadCount();
-      if (detailVisible && detail?.uuid === record.uuid) {
-        setDetail((prev) => (prev ? { ...prev, is_read: true } : null));
-        setReminderTrackingRefreshKey((k) => k + 1);
-      }
-    } catch (error: any) {
-      messageApi.error(t(`${P}.markReadFailed`, { message: error.message || t('common.unknownError') }));
-    }
-  };
-
-  /**
-   * 处理标记为已处理
-   */
-  const handleMarkAsHandled = (record: MaintenanceReminder) => {
-    if (!record.uuid) {
-      messageApi.error(t(`${P}.uuidNotFound`));
+  const handleMarkAsHandled = (rows: MaintenanceReminder[]) => {
+    const targets = rows.filter((row) => row.uuid && !row.is_handled);
+    if (targets.length === 0) {
+      messageApi.warning(t(`${P}.selectReminders`));
       return;
     }
     // FormModal destroyOnHidden：每次打开都是新表单，无需再 resetFields
-    setHandleTarget(record);
+    setHandleTargets(targets);
     setHandleModalVisible(true);
   };
 
   /**
-   * 提交标记为已处理
+   * 提交批量标记为已处理
    */
   const handleMarkAsHandledSubmit = async (values: Record<string, unknown>) => {
-    if (!handleTarget?.uuid) {
+    const uuids = handleTargets.map((row) => row.uuid).filter(Boolean) as string[];
+    if (uuids.length === 0) {
       messageApi.error(t(`${P}.uuidNotFound`));
       return;
     }
     try {
-      const drawerUuid = handleTarget.uuid;
-      const updated = (await maintenanceReminderApi.markAsHandled({
-        reminder_uuid: handleTarget.uuid,
-        remark: values.remark as string | undefined,
-        attachments: normalizeDocumentAttachments(values.attachments),
-      })) as MaintenanceReminder;
+      const remark = values.remark as string | undefined;
+      const attachments = normalizeDocumentAttachments(values.attachments);
+      let lastUpdated: MaintenanceReminder | null = null;
+      for (const uuid of uuids) {
+        lastUpdated = (await maintenanceReminderApi.markAsHandled({
+          reminder_uuid: uuid,
+          remark,
+          attachments,
+        })) as MaintenanceReminder;
+      }
 
-      messageApi.success(t(`${P}.markHandledSuccess`));
+      messageApi.success(t(`${P}.batchMarkHandledSuccess`, { count: uuids.length }));
+      setSelectedRowKeys([]);
+      setSelectedRows([]);
       actionRef.current?.reload();
       fetchUnreadCount();
-      if (detailVisible && updated?.uuid === drawerUuid) {
-        setDetail(updated);
+      if (detailVisible && lastUpdated && detail?.uuid === lastUpdated.uuid) {
+        setDetail(lastUpdated);
         setReminderTrackingRefreshKey((k) => k + 1);
       }
       setHandleModalVisible(false);
-      setHandleTarget(null);
+      setHandleTargets([]);
     } catch (error: unknown) {
       messageApi.error(
         getApiErrorMessage(error, t(`${P}.markHandledFailed`, { message: t('common.unknownError') })),
@@ -277,16 +259,6 @@ const MaintenanceRemindersPage: React.FC = () => {
 
   const detailBaseColumns: ProDescriptionsItemProps<MaintenanceReminder>[] = useMemo(
     () => {
-      const getReminderTypeTag = (type: string) => {
-        if (type === 'overdue') {
-          return <Tag color="red">{t(`${P}.reminderType.overdue`)}</Tag>;
-        }
-        if (type === 'due_soon') {
-          return <Tag color="orange">{t(`${P}.reminderType.dueSoon`)}</Tag>;
-        }
-        return <Tag>{type}</Tag>;
-      };
-
       const renderDaysUntilDue = (days: number) => {
         if (days < 0) {
           return <Tag color="red">{t(`${P}.daysOverdue`, { days: Math.abs(days) })}</Tag>;
@@ -306,11 +278,6 @@ const MaintenanceRemindersPage: React.FC = () => {
           ),
         },
         { title: t(`${P}.col.equipmentName`), dataIndex: 'equipment_name' },
-        {
-          title: t(`${P}.col.reminderType`),
-          dataIndex: 'reminder_type',
-          render: (_, r) => getReminderTypeTag(r.reminder_type || ''),
-        },
         {
           title: t(`${P}.col.plannedMaintenanceDate`),
           dataIndex: 'planned_maintenance_date',
@@ -338,16 +305,6 @@ const MaintenanceRemindersPage: React.FC = () => {
    */
   const columns: ProColumns<MaintenanceReminder>[] = useMemo(
     () => {
-      const getReminderTypeTag = (type: string) => {
-        if (type === 'overdue') {
-          return <Tag color="red">{t(`${P}.reminderType.overdue`)}</Tag>;
-        }
-        if (type === 'due_soon') {
-          return <Tag color="orange">{t(`${P}.reminderType.dueSoon`)}</Tag>;
-        }
-        return <Tag>{type}</Tag>;
-      };
-
       const renderDaysUntilDue = (days: number) => {
         if (days < 0) {
           return <Tag color="red">{t(`${P}.daysOverdue`, { days: Math.abs(days) })}</Tag>;
@@ -407,17 +364,6 @@ const MaintenanceRemindersPage: React.FC = () => {
           ellipsis: true,
           hideInSearch: true,
           render: (_, r) => String(r.equipment_name ?? '').trim() || null,
-        },
-        {
-          title: t(`${P}.col.reminderType`),
-          dataIndex: 'reminder_type',
-          width: 120,
-          minWidth: 120,
-          uniTableKeepWidth: true,
-          resizable: false,
-          sorter: true,
-          hideInSearch: true,
-          render: (_, record) => getReminderTypeTag(record.reminder_type || ''),
         },
         {
           title: t(`${P}.col.plannedMaintenanceDate`),
@@ -482,20 +428,6 @@ const MaintenanceRemindersPage: React.FC = () => {
               >
                 {t('common.view')}
               </Button>
-              {!record.is_read && (
-                <Button key="approve" {...rowActionKind('audit')}
-                  onClick={() => handleMarkAsRead(record)}
-                >
-                  {t(`${P}.action.markRead`)}
-                </Button>
-              )}
-              {!record.is_handled && (
-                <Button key="approve" {...rowActionKind('audit')}
-                  onClick={() => handleMarkAsHandled(record)}
-                >
-                  {t(`${P}.action.markHandled`)}
-                </Button>
-              )}
               <Button key="execute" {...rowActionKind('update')}
                 onClick={() => handleGoExecute(record)}
               >
@@ -586,9 +518,13 @@ const MaintenanceRemindersPage: React.FC = () => {
     'maintenance_reminder',
   );
 
-  const handleModalTitle = handleTarget?.equipment_name
-    ? `${t(`${P}.handleModal`)} ${handleTarget.equipment_code ?? ''} ${handleTarget.equipment_name}`.trim()
-    : t(`${P}.handleModal`);
+  const firstTarget = handleTargets[0];
+  const handleModalTitle =
+    handleTargets.length === 1 && firstTarget?.equipment_name
+      ? `${t(`${P}.handleModal`)} ${firstTarget.equipment_code ?? ''} ${firstTarget.equipment_name}`.trim()
+      : handleTargets.length > 1
+        ? t(`${P}.batchHandleModal`, { count: handleTargets.length })
+        : t(`${P}.handleModal`);
 
   return (
     <>
@@ -651,6 +587,13 @@ const MaintenanceRemindersPage: React.FC = () => {
             onClick={() => handleBatchMarkAsRead(selectedRows)}
           >
             {t(`${P}.batchMarkRead`, { count: selectedRows.length })}
+          </Button>,
+          <Button {...rowActionKind('audit')}
+            key="batch-handled"
+            disabled={selectedRows.length === 0}
+            onClick={() => handleMarkAsHandled(selectedRows)}
+          >
+            {t(`${P}.batchMarkHandled`, { count: selectedRows.length })}
           </Button>,
         ]}
               />
@@ -777,7 +720,7 @@ const MaintenanceRemindersPage: React.FC = () => {
         open={handleModalVisible}
         onClose={() => {
           setHandleModalVisible(false);
-          setHandleTarget(null);
+          setHandleTargets([]);
         }}
         formRef={handleFormRef}
         layout="vertical"

@@ -17,7 +17,8 @@ import { UniTable, type UniTableRequestMeta} from '../../../../../components/uni
 import { UniSyncButton } from '../../../../../components/uni-sync';
 import { useNewShortcut } from '../../../../../hooks/useNewShortcut';
 import { NEW_SHORTCUT_HINT } from '../../../../../utils/globalNewShortcut';
-import { ListPageTemplate } from '../../../../../components/layout-templates';
+import {
+  MODAL_CONFIG, ListPageTemplate } from '../../../../../components/layout-templates';
 import { getApiErrorMessage } from '../../../../../utils/errorHandler';
 import { buildDetailDrawerEditExtra } from '../../../../kuaizhizao/pages/equipment-management/shared/equipmentMasterDataDetail';
 import { MasterDataDetailDrawer } from '../../shared/masterDataDetailDrawer';
@@ -1053,7 +1054,7 @@ const WarehousesPage: React.FC = () => {
         title={t('field.warehouse.loadPreset')}
         open={presetModalVisible}
         onCancel={() => setPresetModalVisible(false)}
-        width={560}
+        width={MODAL_CONFIG.S}
         footer={[
           <Button {...rowActionKind('revoke')} key="cancel" onClick={() => setPresetModalVisible(false)}>{t('common.cancel')}</Button>,
           <Button {...rowActionKind('audit')}

@@ -18,6 +18,7 @@ import dayjs from 'dayjs';
 import { EQUIPMENT_DATE_FIELD_PROPS } from '../../../utils/equipmentFormFieldProps';
 import { MarkerTag } from '../../../../../constants/statusBadges';
 import { UniTable } from '../../../../../components/uni-table';
+import CodeField from '../../../../../components/code-field';
 import {
   DOCUMENT_DETAIL_PAGE_TITLE_STYLE,
   DocumentFormPageHeaderActions,
@@ -271,6 +272,7 @@ const MoldTrialsPage: React.FC = () => {
         await loadMoldOptions();
         formRef.current?.resetFields();
         formRef.current?.setFieldsValue({
+          document_no: trialDetail.document_no,
           mold_id: trialDetail.mold_id,
           trial_date: trialDetail.trial_date ? dayjs(trialDetail.trial_date) : dayjs(),
           supplier: trialDetail.supplier,
@@ -637,6 +639,17 @@ const MoldTrialsPage: React.FC = () => {
 
   const renderMoldTrialFormFields = () => (
     <Row gutter={16}>
+      <Col span={12}>
+        <CodeField
+          pageCode="kuaizhizao-mold-trial"
+          name="document_no"
+          label={t(`${P}.col.trialNo`)}
+          required
+          autoGenerateOnCreate={!isEditPage}
+          documentId={isEditPage ? editRouteId : undefined}
+          formRef={formRef}
+        />
+      </Col>
       <Col span={24}>
         <ProFormSelect
           name="mold_id"

@@ -16,6 +16,7 @@ import {
   markInitialDataVerified,
   type GoLiveAssistantItem,
 } from '../../services/onboarding';
+import { MODAL_CONFIG } from '../layout-templates';
 
 export interface GoLiveAssistantContentProps {
   open?: boolean;
@@ -227,7 +228,7 @@ export const GoLiveAssistantModal: React.FC<GoLiveAssistantProps> = ({ open = fa
           {t('common.close') || '关闭'}
         </Button>,
       ]}
-      width={640}
+      width={MODAL_CONFIG.M}
       destroyOnHidden
     >
       <GoLiveAssistantContent

@@ -65,16 +65,21 @@ import FileStorageSettingsModal from './FileStorageSettingsModal';
 import { useNavigationMenuTreeQuery } from '../../../../hooks/useNavigationMenuTreeQuery';
 import { collectNavigationMenuPaths } from '../../../../utils/navigationMenuPaths';
 import {
+  ATTACHMENT_DOMAIN_ORDER,
+  FILE_ATTACHMENT_DOMAIN_KEY_PREFIX,
   FILE_ATTACHMENTS_GROUP_KEY,
+  FILE_SYSTEM_ATTACHMENTS_GROUP_KEY,
   FILE_SYSTEM_FOLDERS_GROUP_KEY,
   FILE_USER_FOLDERS_GROUP_KEY,
   FILE_UNCATEGORIZED_GROUP_KEY,
   FILE_PRIVATE_FILES_GROUP_KEY,
   PRIVATE_FILE_CATEGORIES,
+  attachmentDomainSlug,
   collectDocumentAttachmentCategories,
   isDocumentAttachmentCategory,
   isPlatformFileCategory,
   isPrivateFileCategory,
+  isSystemAttachmentCategory,
   isSystemFolderCategory,
   isUserFolderCategory,
   isVirtualFileTreeKey,
@@ -192,9 +197,17 @@ type FileFolderNode = DataNode & {
 
 const CLIENT_FILTER_TREE_KEYS = new Set([
   FILE_ATTACHMENTS_GROUP_KEY,
+  FILE_SYSTEM_ATTACHMENTS_GROUP_KEY,
   FILE_SYSTEM_FOLDERS_GROUP_KEY,
   FILE_USER_FOLDERS_GROUP_KEY,
 ]);
+
+/** 虚拟分组 key（含单据附件业务分组 @attachments:<domain>）是否需要前端过滤 */
+function isClientFilterTreeKey(key: string | undefined): boolean {
+  if (!key) return false;
+  if (CLIENT_FILTER_TREE_KEYS.has(key)) return true;
+  return key.startsWith(FILE_ATTACHMENT_DOMAIN_KEY_PREFIX);
+}
 
 function treeKeyRequiresPrivateVault(key: string | undefined): boolean {
   if (!key || key === 'all') return false;
@@ -345,7 +358,7 @@ const FileListPage: React.FC = () => {
     try {
       setLoading(true);
       const key = treeKey === 'all' ? undefined : treeKey;
-      const isClientFilter = Boolean(key && CLIENT_FILTER_TREE_KEYS.has(key));
+      const isClientFilter = Boolean(key && isClientFilterTreeKey(key));
       const category =
         key === FILE_UNCATEGORIZED_GROUP_KEY
           ? FILE_UNCATEGORIZED_GROUP_KEY
@@ -379,6 +392,28 @@ const FileListPage: React.FC = () => {
         setFileList(
           response.items.filter(
             file => file.category && isDocumentAttachmentCategory(file.category),
+          ),
+        );
+        return;
+      }
+
+      if (key.startsWith(FILE_ATTACHMENT_DOMAIN_KEY_PREFIX)) {
+        const domainSlug = key.slice(FILE_ATTACHMENT_DOMAIN_KEY_PREFIX.length);
+        setFileList(
+          response.items.filter(
+            file =>
+              file.category &&
+              isDocumentAttachmentCategory(file.category) &&
+              attachmentDomainSlug(file.category) === domainSlug,
+          ),
+        );
+        return;
+      }
+
+      if (key === FILE_SYSTEM_ATTACHMENTS_GROUP_KEY) {
+        setFileList(
+          response.items.filter(
+            file => file.category && isSystemAttachmentCategory(file.category),
           ),
         );
         return;
@@ -443,7 +478,12 @@ const FileListPage: React.FC = () => {
       if (pathKey === FILE_USER_FOLDERS_GROUP_KEY) return t('pages.system.files.userFolders');
       if (pathKey === FILE_UNCATEGORIZED_GROUP_KEY) return t('pages.system.files.uncategorizedFolder');
       if (pathKey === FILE_PRIVATE_FILES_GROUP_KEY) return t('pages.system.files.privateFilesFolder');
-      if (pathKey === FILE_ATTACHMENTS_GROUP_KEY) return t('pages.system.files.attachmentsFolder');
+      if (pathKey === FILE_ATTACHMENTS_GROUP_KEY) return t('pages.system.files.documentAttachmentsFolder');
+      if (pathKey === FILE_SYSTEM_ATTACHMENTS_GROUP_KEY) return t('pages.system.files.systemAttachmentsFolder');
+      if (pathKey.startsWith(FILE_ATTACHMENT_DOMAIN_KEY_PREFIX)) {
+        const domainSlug = pathKey.slice(FILE_ATTACHMENT_DOMAIN_KEY_PREFIX.length);
+        return t(`pages.system.files.attachmentDomain.${domainSlug}`);
+      }
       return resolveCategoryDisplayName(pathKey);
     },
     [resolveCategoryDisplayName, t],
@@ -458,8 +498,23 @@ const FileListPage: React.FC = () => {
     if (key === FILE_ATTACHMENTS_GROUP_KEY) {
       return [ROOT_PATH_KEY, FILE_SYSTEM_FOLDERS_GROUP_KEY, FILE_ATTACHMENTS_GROUP_KEY];
     }
-    if (isDocumentAttachmentCategory(key)) {
+    if (key.startsWith(FILE_ATTACHMENT_DOMAIN_KEY_PREFIX)) {
       return [ROOT_PATH_KEY, FILE_SYSTEM_FOLDERS_GROUP_KEY, FILE_ATTACHMENTS_GROUP_KEY, key];
+    }
+    if (key === FILE_SYSTEM_ATTACHMENTS_GROUP_KEY) {
+      return [ROOT_PATH_KEY, FILE_SYSTEM_FOLDERS_GROUP_KEY, FILE_SYSTEM_ATTACHMENTS_GROUP_KEY];
+    }
+    if (isSystemAttachmentCategory(key)) {
+      return [ROOT_PATH_KEY, FILE_SYSTEM_FOLDERS_GROUP_KEY, FILE_SYSTEM_ATTACHMENTS_GROUP_KEY, key];
+    }
+    if (isDocumentAttachmentCategory(key)) {
+      return [
+        ROOT_PATH_KEY,
+        FILE_SYSTEM_FOLDERS_GROUP_KEY,
+        FILE_ATTACHMENTS_GROUP_KEY,
+        `${FILE_ATTACHMENT_DOMAIN_KEY_PREFIX}${attachmentDomainSlug(key)}`,
+        key,
+      ];
     }
     if (isUserFolderCategory(key)) return [ROOT_PATH_KEY, FILE_USER_FOLDERS_GROUP_KEY, key];
     if (isPrivateFileCategory(key)) return [ROOT_PATH_KEY, FILE_PRIVATE_FILES_GROUP_KEY, key];
@@ -510,7 +565,11 @@ const FileListPage: React.FC = () => {
       }
       if (isUserFolderCategory(category)) {
         userCategories.push(category);
-      } else if (!isDocumentAttachmentCategory(category) && !isPrivateFileCategory(category)) {
+      } else if (
+        !isDocumentAttachmentCategory(category) &&
+        !isSystemAttachmentCategory(category) &&
+        !isPrivateFileCategory(category)
+      ) {
         systemCategories.push(category);
       }
     });
@@ -519,7 +578,37 @@ const FileListPage: React.FC = () => {
       .map(category => makeCategoryNode(category, 'system'))
       .sort((a, b) => naturalCompare(String(a.displayTitle), String(b.displayTitle)));
 
-    const attachmentChildren = attachmentCategories
+    // 单据附件按业务域分组（19-52 销售、采购、仓库、生产、设备、质量等）
+    const attachmentDomainGroups = new Map<string, FileFolderNode[]>();
+    attachmentCategories.forEach(category => {
+      const domainSlug = attachmentDomainSlug(category);
+      const list = attachmentDomainGroups.get(domainSlug);
+      const node = makeCategoryNode(category, 'system');
+      if (list) list.push(node);
+      else attachmentDomainGroups.set(domainSlug, [node]);
+    });
+    const domainRank = (slug: string): number => {
+      const index = ATTACHMENT_DOMAIN_ORDER.indexOf(slug);
+      return index >= 0 ? index : ATTACHMENT_DOMAIN_ORDER.length;
+    };
+    const attachmentChildren: FileFolderNode[] = Array.from(attachmentDomainGroups.entries())
+      .sort((a, b) => {
+        const rankDiff = domainRank(a[0]) - domainRank(b[0]);
+        if (rankDiff !== 0) return rankDiff;
+        return naturalCompare(a[0], b[0]);
+      })
+      .map(([domainSlug, nodes]) => ({
+        title: t(`pages.system.files.attachmentDomain.${domainSlug}`),
+        key: `${FILE_ATTACHMENT_DOMAIN_KEY_PREFIX}${domainSlug}`,
+        displayTitle: t(`pages.system.files.attachmentDomain.${domainSlug}`),
+        folderKind: 'attachments-group' as const,
+        icon: createFolderTreeIcon('system'),
+        children: nodes.sort((a, b) => naturalCompare(String(a.displayTitle), String(b.displayTitle))),
+      }));
+
+    // 系统附件：产品固件、生产文件、研发交付物、点检项、保养项、自定义字段等（19-53）
+    const systemAttachmentNodes = Array.from(categories)
+      .filter(category => isSystemAttachmentCategory(category))
       .map(category => makeCategoryNode(category, 'system'))
       .sort((a, b) => naturalCompare(String(a.displayTitle), String(b.displayTitle)));
 
@@ -534,12 +623,22 @@ const FileListPage: React.FC = () => {
     const systemChildren: FileFolderNode[] = [];
     if (attachmentChildren.length > 0) {
       systemChildren.push({
-        title: t('pages.system.files.attachmentsFolder'),
+        title: t('pages.system.files.documentAttachmentsFolder'),
         key: FILE_ATTACHMENTS_GROUP_KEY,
-        displayTitle: t('pages.system.files.attachmentsFolder'),
+        displayTitle: t('pages.system.files.documentAttachmentsFolder'),
         folderKind: 'attachments-group',
         icon: createFolderTreeIcon('system'),
         children: attachmentChildren,
+      });
+    }
+    if (systemAttachmentNodes.length > 0) {
+      systemChildren.push({
+        title: t('pages.system.files.systemAttachmentsFolder'),
+        key: FILE_SYSTEM_ATTACHMENTS_GROUP_KEY,
+        displayTitle: t('pages.system.files.systemAttachmentsFolder'),
+        folderKind: 'attachments-group',
+        icon: createFolderTreeIcon('system'),
+        children: systemAttachmentNodes,
       });
     }
     systemChildren.push(...systemCategoryNodes);
@@ -605,6 +704,9 @@ const FileListPage: React.FC = () => {
         if (attachmentChildren.length > 0) {
           next.add(FILE_ATTACHMENTS_GROUP_KEY);
         }
+        if (systemAttachmentNodes.length > 0) {
+          next.add(FILE_SYSTEM_ATTACHMENTS_GROUP_KEY);
+        }
         return Array.from(next);
       });
     }
@@ -657,13 +759,21 @@ const FileListPage: React.FC = () => {
 
     setFilteredTreeData(filtered);
     if (filtered.length > 0) {
+      // 搜索时展开过滤结果里的全部分组节点（含单据附件业务分组），确保匹配叶子可见
+      const collectBranchKeys = (nodes: DataNode[], acc: Set<React.Key>) => {
+        nodes.forEach(node => {
+          if (node.children?.length) {
+            acc.add(node.key);
+            collectBranchKeys(node.children as DataNode[], acc);
+          }
+        });
+      };
+      const branchKeys = new Set<React.Key>();
+      collectBranchKeys(filtered, branchKeys);
       setExpandedKeys(prev => {
         const next = new Set(prev);
         next.add('all');
-        next.add(FILE_PRIVATE_FILES_GROUP_KEY);
-        next.add(FILE_SYSTEM_FOLDERS_GROUP_KEY);
-        next.add(FILE_USER_FOLDERS_GROUP_KEY);
-        next.add(FILE_ATTACHMENTS_GROUP_KEY);
+        branchKeys.forEach(key => next.add(key));
         return Array.from(next);
       });
     }

@@ -144,10 +144,11 @@ class OutsourceSettlementCreditService:
 
         amount = line_total_qty_unit_price(credit_qty, unit_price)
 
+        settlement_code = await OutsourceSettlementService._gen_settlement_code(tenant_id)
         async with in_transaction():
             header_payload = {
                 "tenant_id": tenant_id,
-                "settlement_code": OutsourceSettlementService._gen_settlement_code(),
+                "settlement_code": settlement_code,
                 "supplier_id": work_order.supplier_id,
                 "supplier_code": work_order.supplier_code,
                 "supplier_name": work_order.supplier_name,

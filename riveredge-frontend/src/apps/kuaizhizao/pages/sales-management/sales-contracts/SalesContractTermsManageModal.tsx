@@ -421,7 +421,7 @@ export const SalesContractTermsManageModal: React.FC<SalesContractTermsManageMod
             : t('app.kuaizhizao.salesContract.terms.newGroup')
         }
         open={groupFormOpen}
-        width={720}
+        width={MODAL_CONFIG.M}
         modalProps={{ destroyOnHidden: true, onCancel: () => setGroupFormOpen(false) }}
         initialValues={
           editingGroup || { is_active: true, group_code: '', group_name: '', description: '' }

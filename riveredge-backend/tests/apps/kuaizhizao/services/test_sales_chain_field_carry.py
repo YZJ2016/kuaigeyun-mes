@@ -2181,6 +2181,8 @@ def test_sales_change_order_carries_salesman_and_department_from_source_order():
     ), patch.object(
         SalesOrderChangeOrder, "create", new=create
     ), patch.object(
+        SalesOrderChangeOrder, "filter", return_value=_query([])
+    ), patch.object(
         SalesOrderChangeService, "get_user_info", new=AsyncMock(return_value={"id": 1, "name": "制单"})
     ), patch.object(
         SalesOrderChangeService, "_to_detail", new=AsyncMock(return_value="ok")

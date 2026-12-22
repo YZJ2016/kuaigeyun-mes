@@ -1372,7 +1372,7 @@ const SettlementPage: React.FC = () => {
             {t(`${P}.helpGotIt`)}
           </Button>,
         ]}
-        width={560}
+        width={MODAL_CONFIG.S}
       >
         <Space orientation="vertical" size={16} style={{ width: '100%' }}>
           <div>

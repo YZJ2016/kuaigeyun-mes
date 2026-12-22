@@ -39,6 +39,7 @@ def _http_exception_with_trace(
 
 
 class FundTransferCreate(BaseSchema):
+    transfer_code: Optional[str] = Field(None, max_length=50, description="调拨单号（可选，不提供则按编号规则生成）")
     transfer_date: date
     transfer_type: str = Field(..., description="internal/external_out/external_in")
     amount: Decimal = Field(..., gt=0)
@@ -62,6 +63,7 @@ class FundTransferCreate(BaseSchema):
 
 
 class FundTransferUpdate(BaseSchema):
+    transfer_code: Optional[str] = Field(None, max_length=50, description="调拨单号")
     transfer_date: Optional[date] = None
     transfer_type: Optional[str] = None
     amount: Optional[Decimal] = Field(None, gt=0)
@@ -147,6 +149,7 @@ async def create_fund_transfer(
             tenant_id,
             transfer_date=data.transfer_date,
             transfer_type=data.transfer_type,
+            transfer_code=data.transfer_code,
             amount=data.amount,
             from_bank_account_id=data.from_bank_account_id,
             to_bank_account_id=data.to_bank_account_id,

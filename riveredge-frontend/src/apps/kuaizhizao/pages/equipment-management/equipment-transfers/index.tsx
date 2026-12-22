@@ -17,6 +17,7 @@ import { renderDocumentStatusTag } from '../../../../../utils/documentLifecycleS
 import dayjs from 'dayjs';
 import { EQUIPMENT_DATE_FIELD_PROPS } from '../../../utils/equipmentFormFieldProps';
 import { UniTable } from '../../../../../components/uni-table';
+import CodeField from '../../../../../components/code-field';
 import {
   DOCUMENT_DETAIL_PAGE_TITLE_STYLE,
   DocumentFormPageHeaderActions,
@@ -174,6 +175,7 @@ const EquipmentTransfersPage: React.FC = () => {
         await loadEquipmentOptions();
         formRef.current?.resetFields();
         formRef.current?.setFieldsValue({
+          application_no: loaded.application_no,
           equipment_id: loaded.equipment_id,
           to_workshop_name: loaded.to_workshop_name,
           to_workstation_name: loaded.to_workstation_name,
@@ -473,6 +475,17 @@ const EquipmentTransfersPage: React.FC = () => {
 
   const renderTransferFormFields = () => (
     <Row gutter={16}>
+      <Col span={12}>
+        <CodeField
+          pageCode="kuaizhizao-equipment-transfer"
+          name="application_no"
+          label={t(`${P}.col.applicationNo`)}
+          required
+          autoGenerateOnCreate={!isEditPage}
+          documentId={isEditPage ? editRouteId : undefined}
+          formRef={formRef}
+        />
+      </Col>
       <Col span={12}>
         <ProFormSelect
           name="equipment_id"

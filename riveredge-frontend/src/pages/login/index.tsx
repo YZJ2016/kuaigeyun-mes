@@ -118,6 +118,7 @@ import { normalizeFilePreviewUrl, getSiteLogoPreview } from '../../services/file
 // 直连文件，避免 barrel 连带 login-page-editor 其它重模块（如 ReactQuill）
 import LoginDescriptionContent from '../../components/login-page-editor/LoginDescriptionContent';
 import { isLoginVisualLayerEnabled } from '../../utils/loginVisualLayers';
+import { MODAL_CONFIG } from '../../components/layout-templates';
 import {
   DEFAULT_LOGIN_THEME_COLOR,
   resolveLoginLeftBackgroundColor,
@@ -2873,7 +2874,7 @@ export default function LoginPage() {
         }}
         footer={null}
         destroyOnHidden
-        width={420}
+        width={MODAL_CONFIG.S}
       >
         <Typography.Paragraph type="secondary" style={{ textAlign: 'center', marginBottom: 12 }}>
           {t('pages.login.wecomQrLoginHint')}

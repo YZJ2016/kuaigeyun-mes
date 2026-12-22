@@ -46,6 +46,7 @@ export type ServiceAsset = {
 export type ServiceAssetPayload = Partial<
   Omit<ServiceAsset, 'id' | 'uuid' | 'asset_code' | 'created_at' | 'updated_at'>
 > & {
+  asset_code?: string;
   customer_id: number;
   customer_name: string;
 };
@@ -107,6 +108,7 @@ export type RepairOrder = {
 export type RepairOrderPayload = Partial<
   Omit<RepairOrder, 'id' | 'uuid' | 'order_code' | 'created_at' | 'updated_at'>
 > & {
+  order_code?: string;
   customer_id: number;
   customer_name: string;
   fault_description: string;
@@ -143,6 +145,7 @@ export type ServiceDispatchOrder = {
 export type ServiceDispatchPayload = Partial<
   Omit<ServiceDispatchOrder, 'id' | 'uuid' | 'dispatch_code' | 'created_at' | 'updated_at'>
 > & {
+  dispatch_code?: string;
   customer_id: number;
   customer_name: string;
   source_type: string;

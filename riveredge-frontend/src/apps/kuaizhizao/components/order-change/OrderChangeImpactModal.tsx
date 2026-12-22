@@ -3,6 +3,7 @@ import { Alert, Descriptions, List, Modal, Spin, Tag } from 'antd';
 import { useTranslation } from 'react-i18next';
 import type { ChangeImpactPreview } from '../../services/sales-order-change';
 import { changeImpactHasVisibleContent } from './changeImpactPreview';
+import { MODAL_CONFIG } from '../../../../components/layout-templates';
 
 interface OrderChangeImpactModalProps {
   open: boolean;
@@ -33,7 +34,7 @@ export const OrderChangeImpactModal: React.FC<OrderChangeImpactModalProps> = ({
       onOk={canProceed ? onConfirm : undefined}
       okText={okText}
       okButtonProps={{ disabled: !canProceed, loading }}
-      width={720}
+      width={MODAL_CONFIG.M}
       destroyOnHidden
     >
       <OrderChangeImpactContent loading={loading} impact={impact} />

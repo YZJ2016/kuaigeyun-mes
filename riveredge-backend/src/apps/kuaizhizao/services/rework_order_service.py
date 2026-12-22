@@ -978,6 +978,49 @@ class ReworkOrderService(AppBaseService[ReworkOrder]):
         except Exception as e:
             logger.warning("建立工单→返工单关联失败: %s", e)
 
+    async def _create_finished_goods_inspection_rework_document_relation(
+        self,
+        tenant_id: int,
+        inspection_id: int,
+        rework_order: ReworkOrder,
+        created_by: int,
+    ) -> None:
+        """成品检验来源关联：可下推数量按此表关系回算，须覆盖手工保存建单路径。"""
+        try:
+            from apps.kuaizhizao.models.finished_goods_inspection import FinishedGoodsInspection
+            from apps.kuaizhizao.services.document_relation_new_service import DocumentRelationNewService
+            from apps.kuaizhizao.schemas.document_relation import DocumentRelationCreate
+
+            inspection = await FinishedGoodsInspection.get_or_none(
+                tenant_id=tenant_id,
+                id=inspection_id,
+                deleted_at__isnull=True,
+            )
+            if not inspection:
+                return
+            rel_svc = DocumentRelationNewService()
+            await rel_svc.create_relation(
+                tenant_id=tenant_id,
+                relation_data=DocumentRelationCreate(
+                    source_type="finished_goods_inspection",
+                    source_id=inspection_id,
+                    source_code=inspection.inspection_code,
+                    source_name=None,
+                    target_type="rework_order",
+                    target_id=rework_order.id,
+                    target_code=rework_order.code,
+                    target_name=rework_order.product_name,
+                    relation_type="source",
+                    relation_mode="push",
+                    relation_desc="成品检验创建返工单",
+                ),
+                created_by=created_by,
+            )
+        except BusinessLogicError:
+            pass  # 关联已存在，忽略
+        except Exception as e:
+            logger.warning("建立成品检验→返工单关联失败: %s", e)
+
     async def create_rework_order(
         self,
         tenant_id: int,
@@ -1038,6 +1081,42 @@ class ReworkOrderService(AppBaseService[ReworkOrder]):
             )
             if not original_work_order:
                 raise NotFoundError(f"原工单不存在: {rework_order_data.original_work_order_id}")
+
+        if rework_order_data.source_inspection_id:
+            from apps.kuaizhizao.models.finished_goods_inspection import FinishedGoodsInspection
+            from apps.kuaizhizao.services.quality_service import FinishedGoodsInspectionService
+
+            source_inspection = await FinishedGoodsInspection.get_or_none(
+                tenant_id=tenant_id,
+                id=rework_order_data.source_inspection_id,
+                deleted_at__isnull=True,
+            )
+            if not source_inspection:
+                raise NotFoundError(f"来源成品检验单不存在: {rework_order_data.source_inspection_id}")
+            if (
+                original_work_order is None
+                or int(source_inspection.work_order_id or 0) != int(original_work_order.id)
+            ):
+                raise ValidationError("来源成品检验单与原工单不匹配")
+            pushed_qty = await FinishedGoodsInspectionService()._pushed_rework_quantity_for_inspection(
+                tenant_id,
+                int(source_inspection.id),
+            )
+            from apps.kuaizhizao.services.document_action_policy.quality_inspection_record import (
+                assert_quality_inspection_capability,
+            )
+
+            assert_quality_inspection_capability(
+                source_inspection,
+                "push_rework",
+                supports_push_rework=True,
+                pushed_rework_quantity=pushed_qty,
+            )
+            remaining_qty = Decimal(str(source_inspection.unqualified_quantity or 0)) - Decimal(str(pushed_qty))
+            if Decimal(str(rework_order_data.quantity or 0)) > remaining_qty:
+                raise ValidationError(
+                    f"返工数量({rework_order_data.quantity})不能超过检验单可下推数量({remaining_qty})"
+                )
 
         # 对象快照在事务外取好：产品规格型号 / 单位取物料主数据；车间、销售订单与客户随原工单；
         # 部门：传了部门用部门主数据的名称，没传取原工单生产部门，再没有取制单人所在部门
@@ -1194,6 +1273,13 @@ class ReworkOrderService(AppBaseService[ReworkOrder]):
             await self._create_rework_document_relation(
                 tenant_id,
                 rework_order_data.original_work_order_id,
+                rework_order,
+                created_by,
+            )
+        if rework_order_data.source_inspection_id:
+            await self._create_finished_goods_inspection_rework_document_relation(
+                tenant_id,
+                rework_order_data.source_inspection_id,
                 rework_order,
                 created_by,
             )
@@ -1375,6 +1461,8 @@ class ReworkOrderService(AppBaseService[ReworkOrder]):
             start_work_order_operation_id=request_data.start_work_order_operation_id,
             predefined_operation_ids=request_data.predefined_operation_ids,
             remarks=request_data.remarks,
+            attachments=getattr(request_data, "attachments", None),
+            source_inspection_id=getattr(request_data, "source_inspection_id", None),
             operator_id=getattr(request_data, "operator_id", None),
             operator_name=getattr(request_data, "operator_name", None),
             rework_date=getattr(request_data, "rework_date", None),

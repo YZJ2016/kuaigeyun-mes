@@ -13,7 +13,7 @@ import {
   ProFormSelect,
   ProFormTextArea,
 } from '@ant-design/pro-components';
-import { App, Button, Space, Spin, Tooltip, Typography } from 'antd';
+import { App, Button, Modal, Space, Spin, Table, Tooltip, Typography } from 'antd';
 import { ArrowLeftOutlined, EyeOutlined, PlusOutlined, RollbackOutlined } from '@ant-design/icons';
 import { useLocation, useNavigate } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
@@ -140,6 +140,9 @@ const OutsourceInspectionPage: React.FC = () => {
   const [detailLoading, setDetailLoading] = useState(false);
   const [conductRow, setConductRow] = useState<OutsourceInspectionRow | null>(null);
   const [conductSubmitting, setConductSubmitting] = useState(false);
+  const [pullSaveOpen, setPullSaveOpen] = useState(false);
+  const [pullSaveSubmitting, setPullSaveSubmitting] = useState(false);
+  const [pullSaveRows, setPullSaveRows] = useState<ReceiptPullCandidate[]>([]);
   useSubmitShortcut(() => {
     void conductFormRef.current?.submit?.();
   }, isFormPage);
@@ -330,8 +333,26 @@ const OutsourceInspectionPage: React.FC = () => {
         );
         return;
       }
+      pullCloseRef.current?.();
+      setPullSaveRows(selectable);
+      setPullSaveSubmitting(false);
+      setPullSaveOpen(true);
+    },
+  });
+  pullCloseRef.current = pullFromReceiptQuery.closeModal;
+
+  const closePullSave = useCallback(() => {
+    if (pullSaveSubmitting) return;
+    setPullSaveOpen(false);
+    setPullSaveRows([]);
+  }, [pullSaveSubmitting]);
+
+  const handlePullSaveConfirm = useCallback(async () => {
+    if (!pullSaveRows.length) return;
+    setPullSaveSubmitting(true);
+    try {
       let created = 0;
-      for (const row of selectable) {
+      for (const row of pullSaveRows) {
         const res = await qualityApi.outsourceInspection.createFromReceipt(row.id);
         const list = Array.isArray(res) ? res : (res as any)?.data ?? [];
         created += Array.isArray(list) ? list.length : 1;
@@ -342,11 +363,15 @@ const OutsourceInspectionPage: React.FC = () => {
           defaultValue: `已创建 ${created} 张检验单`,
         }),
       );
-      pullCloseRef.current?.();
+      setPullSaveOpen(false);
+      setPullSaveRows([]);
       reload();
-    },
-  });
-  pullCloseRef.current = pullFromReceiptQuery.closeModal;
+    } catch (e: any) {
+      message.error(getApiErrorMessage(e, t('common.createFailed')));
+    } finally {
+      setPullSaveSubmitting(false);
+    }
+  }, [message, pullSaveRows, reload, t]);
 
   const receiptPullColumns = useMemo(
     () => [
@@ -821,6 +846,27 @@ const OutsourceInspectionPage: React.FC = () => {
         scope={pullFromReceiptQuery.scope}
         onScopeChange={pullFromReceiptQuery.handleScopeChange}
       />
+
+      <Modal
+        title={t('app.kuaizhizao.quality.outsource.createButton', { defaultValue: '新建委外检验' })}
+        open={pullSaveOpen}
+        destroyOnHidden
+        width={MODAL_CONFIG.LARGE_WIDTH}
+        onCancel={closePullSave}
+        okText={t('common.save')}
+        cancelText={t('common.cancel')}
+        confirmLoading={pullSaveSubmitting}
+        onOk={() => void handlePullSaveConfirm()}
+        okButtonProps={{ disabled: !pullSaveRows.length }}
+      >
+        <Table<ReceiptPullCandidate>
+          size="small"
+          dataSource={pullSaveRows}
+          rowKey={(row) => String(row.id)}
+          columns={receiptPullColumns}
+          pagination={false}
+        />
+      </Modal>
 
       <QualityInspectionDetailDrawer
         title={t('app.kuaizhizao.quality.outsource.modal.detailTitle', {

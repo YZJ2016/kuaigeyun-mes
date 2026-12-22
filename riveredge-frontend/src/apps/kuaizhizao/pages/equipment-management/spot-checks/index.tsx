@@ -22,6 +22,7 @@ import { ArrowLeftOutlined } from '@ant-design/icons';
 import { MarkerTag } from '../../../../../constants/statusBadges';
 import dayjs from 'dayjs';
 import { UniTable } from '../../../../../components/uni-table';
+import CodeField from '../../../../../components/code-field';
 import {
   DOCUMENT_DETAIL_PAGE_TITLE_STYLE,
   DocumentFormPageHeaderActions,
@@ -514,6 +515,7 @@ const SpotChecksPage: React.FC = () => {
         await loadOptions();
         formRef.current?.resetFields();
         formRef.current?.setFieldsValue({
+          document_no: detail.document_no,
           equipment_id: detail.equipment_id,
           scheme_id: detail.scheme_id,
           check_date: detail.check_date ? dayjs(detail.check_date) : dayjs(),
@@ -1106,6 +1108,17 @@ const SpotChecksPage: React.FC = () => {
   const renderSpotCheckFormFields = () => (
     <FormModalGridBlock>
       <Row gutter={16}>
+        <Col xs={24} md={12}>
+          <CodeField
+            pageCode="kuaizhizao-equipment-spot-check"
+            name="document_no"
+            label={t(`${P}.col.documentNo`)}
+            required
+            autoGenerateOnCreate={!isEditPage}
+            documentId={isEditPage ? editRouteId : undefined}
+            formRef={formRef}
+          />
+        </Col>
         <Col xs={24} md={12}>
           <ProFormSelect
             name="equipment_id"

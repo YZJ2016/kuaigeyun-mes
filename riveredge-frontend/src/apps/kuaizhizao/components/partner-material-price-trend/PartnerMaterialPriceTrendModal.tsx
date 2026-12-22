@@ -9,6 +9,7 @@ import {
   partnerMaterialPriceTrendQueryKey,
   type PartnerMaterialPriceTrendSide,
 } from './types';
+import { MODAL_CONFIG } from '../../../../components/layout-templates';
 
 const { Text } = Typography;
 
@@ -111,7 +112,7 @@ export const PartnerMaterialPriceTrendModal: React.FC<PartnerMaterialPriceTrendM
     <Modal
       open={open}
       title={title}
-      width={760}
+      width={MODAL_CONFIG.M}
       footer={null}
       onCancel={onClose}
       destroyOnHidden

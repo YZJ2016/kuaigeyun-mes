@@ -7,7 +7,7 @@ import { toApiDateTimeString, nowSiteDateTimeString } from '../../../../../utils
 
 import React, { useRef, useState, useCallback, useMemo } from 'react';
 import { useInvalidateMenuBadgeCounts } from '../../../../../hooks/useInvalidateMenuBadgeCounts';
-import { ProFormTextArea, ProFormDatePicker, ProFormRadio, ProFormDependency, ProFormItem, ProFormSelect } from '@ant-design/pro-components';
+import { ProFormText, ProFormTextArea, ProFormDatePicker, ProFormRadio, ProFormDependency, ProFormItem, ProFormSelect } from '@ant-design/pro-components';
 import { App, Button, Tag, Table, Form as AntForm, Row, Col } from 'antd';
 import { warehouseApi as masterWarehouseApi } from '../../../../master-data/services/warehouse';
 import {
@@ -55,6 +55,13 @@ async function fetchLineSideWarehouseSelectOptions() {
     name: wh.name || '',
     label: `${wh.name || ''}${wh.code ? ` / ${wh.code}` : ''}`.trim() || String(wh.id),
   }));
+}
+
+function warehouseSelectOptionName(option: unknown): string {
+  const first = Array.isArray(option) ? option[0] : option;
+  if (!first || typeof first !== 'object') return '';
+  const row = first as { name?: unknown; label?: unknown };
+  return String(row.name ?? row.label ?? '');
 }
 
 interface PullWorkOrderCandidate {
@@ -142,10 +149,63 @@ const LineSidePrepPage: React.FC = () => {
     [messageApi, t]
   );
 
+  /**
+   * 工单预览取可备料明细；有阻断或空明细时提示并返回 null。
+   * 取单与「生成」共用：只预填新建窗口，保存才真正生成备料单。
+   */
+  const loadWorkOrderPreviewItems = async (workOrderId: number) => {
+    const preview = (await batchingOrderApi.previewFromWorkOrder(workOrderId)) as {
+      work_order_code?: string;
+      items?: Array<Record<string, unknown>>;
+      has_blocking_issues?: boolean;
+      blocking_reason?: string;
+    };
+    if (preview.has_blocking_issues) {
+      messageApi.warning(preview.blocking_reason || t('app.kuaizhizao.batchingCenter.createFailed'));
+      return null;
+    }
+    const items = (preview.items ?? [])
+      .filter((line) => Number(line.max_push_quantity ?? 0) > 0)
+      .map((line) => ({
+        ...defaultBatchingItem,
+        material_id: Number(line.material_id) || undefined,
+        material_code: String(line.material_code ?? ''),
+        material_name: String(line.material_name ?? ''),
+        material_unit: String(line.material_unit ?? ''),
+        required_quantity: Number(line.max_push_quantity ?? 0) || 1,
+      }));
+    if (!items.length) {
+      messageApi.warning(t('app.kuaizhizao.batchingCenter.manualNeedItems'));
+      return null;
+    }
+    return { workOrderCode: preview.work_order_code || '', items };
+  };
+
+  /** 备料建议「生成」：先开新建窗口并预填明细，用户核对保存后才生成 */
+  const openCreateFromWorkOrderPreview = async (workOrderId: number) => {
+    try {
+      const loaded = await loadWorkOrderPreviewItems(workOrderId);
+      if (!loaded) return;
+      setCreateModalVisible(true);
+      window.setTimeout(() => {
+        formRef.current?.resetFields();
+        formRef.current?.setFieldsValue({
+          create_mode: 'manual',
+          batching_date: dayjs(),
+          work_order_id: workOrderId,
+          work_order_code: loaded.workOrderCode,
+          items: loaded.items,
+        });
+      }, 0);
+    } catch (error: unknown) {
+      messageApi.error(getApiErrorMessage(error, t('app.kuaizhizao.batchingCenter.createFailed')));
+    }
+  };
+
   /** 参考销售订单：先打开弹窗，再让 CodeField 自动生成编号 */
   const handleCreate = (workOrderId?: number) => {
     setCreateModalVisible(true);
-    setTimeout(() => {
+    window.setTimeout(() => {
       formRef.current?.resetFields();
       formRef.current?.setFieldsValue({
         create_mode: 'from_work_order',
@@ -195,25 +255,47 @@ const LineSidePrepPage: React.FC = () => {
         return;
       }
       try {
-        // 领用部门、拣选仓、目标线边仓取表单上的选择；没选时后端按工单车间关联仓 / 租户唯一候选解析，
-        // 定不了（关联到多个）会报错，回来在这里选了再取
-        const departmentId = Number(formRef.current?.getFieldValue('department_id')) || 0;
+        if (selected.length > 1) {
+          messageApi.info(t('components.uniPullQuery.multiSelectedFirstOnly'));
+        }
+        const row = selected[0];
+        const preview = (await batchingOrderApi.previewFromWorkOrder(row.id)) as {
+          work_order_code?: string;
+          items?: Array<Record<string, unknown>>;
+          has_blocking_issues?: boolean;
+          blocking_reason?: string;
+        };
+        if (preview.has_blocking_issues) {
+          messageApi.warning(preview.blocking_reason || t('app.kuaizhizao.batchingCenter.createFailed'));
+          return;
+        }
         const pullWarehouseId = Number(formRef.current?.getFieldValue('_pull_warehouse_id')) || 0;
         const pullTargetWarehouseId = Number(formRef.current?.getFieldValue('_pull_target_warehouse_id')) || 0;
-        for (const row of selected) {
-          await batchingOrderApi.pullFromWorkOrder({
-            work_order_id: row.id,
-            batching_date: nowSiteDateTimeString(),
-            department_id: departmentId > 0 ? departmentId : undefined,
-            ...(pullWarehouseId > 0 ? { warehouse_id: pullWarehouseId } : {}),
-            ...(pullTargetWarehouseId > 0 ? { target_warehouse_id: pullTargetWarehouseId } : {}),
-          });
+        const items = (preview.items ?? [])
+          .filter((line) => Number(line.max_push_quantity ?? 0) > 0)
+          .map((line) => ({
+            ...defaultBatchingItem,
+            material_id: Number(line.material_id) || undefined,
+            material_code: String(line.material_code ?? ''),
+            material_name: String(line.material_name ?? ''),
+            material_unit: String(line.material_unit ?? ''),
+            required_quantity: Number(line.max_push_quantity ?? 0) || 1,
+          }));
+        if (!items.length) {
+          messageApi.warning(t('app.kuaizhizao.batchingCenter.manualNeedItems'));
+          return;
         }
-        messageApi.success(t('app.kuaizhizao.batchingCenter.pullFromWorkOrderSuccess'));
         pullFromWorkOrderQuery.closeModal();
-        setCreateModalVisible(false);
-        formRef.current?.resetFields();
-        bumpBatchingList();
+        formRef.current?.setFieldsValue({
+          create_mode: 'manual',
+          work_order_id: row.id,
+          work_order_code: preview.work_order_code || row.code || '',
+          warehouse_id: pullWarehouseId > 0 ? pullWarehouseId : undefined,
+          _warehouse_name: formRef.current?.getFieldValue('_pull_warehouse_name') || '',
+          target_warehouse_id: pullTargetWarehouseId > 0 ? pullTargetWarehouseId : undefined,
+          _target_warehouse_name: formRef.current?.getFieldValue('_pull_target_warehouse_name') || '',
+          items,
+        });
       } catch (error: unknown) {
         messageApi.error(getApiErrorMessage(error, t('app.kuaizhizao.batchingCenter.createFailed')));
       }
@@ -239,6 +321,11 @@ const LineSidePrepPage: React.FC = () => {
       const orderData: any = {
         warehouse_id: standardValues.warehouse_id,
         warehouse_name: standardValues._warehouse_name || '',
+        work_order_id:
+          standardValues.work_order_id != null && Number(standardValues.work_order_id) > 0
+            ? Number(standardValues.work_order_id)
+            : undefined,
+        work_order_code: standardValues.work_order_code || undefined,
         target_warehouse_id: standardValues.target_warehouse_id,
         target_warehouse_name: standardValues._target_warehouse_name || '',
         batching_date: toApiDateTimeString(standardValues.batching_date) ?? nowSiteDateTimeString(),
@@ -281,6 +368,7 @@ const LineSidePrepPage: React.FC = () => {
     <>
       <LineSidePrepSplitView
         onCreate={() => handleCreate()}
+        onGenerateFromWorkOrder={(workOrderId) => void openCreateFromWorkOrderPreview(workOrderId)}
         onOpenDetail={openMaterialCenterDetail}
         canRead={perms.canRead}
         listReloadKey={batchingListReloadKey}
@@ -334,6 +422,9 @@ const LineSidePrepPage: React.FC = () => {
                       label={t('app.kuaizhizao.batchingCenter.pickingWarehouse')}
                       placeholder={t('app.kuaizhizao.batchingCenter.selectPickingWarehouse')}
                       allowClear
+                      onChange={(_val, warehouse) => {
+                        formRef.current?.setFieldsValue({ _pull_warehouse_name: warehouse?.name || '' });
+                      }}
                     />
                   </Col>
                   <Col span={12}>
@@ -343,7 +434,14 @@ const LineSidePrepPage: React.FC = () => {
                       placeholder={t('app.kuaizhizao.batchingCenter.selectTargetLineSideWarehouse')}
                       allowClear
                       showSearch
-                      fieldProps={{ optionFilterProp: 'label' }}
+                      fieldProps={{
+                        optionFilterProp: 'label',
+                        onChange: (_val: unknown, option: unknown) => {
+                          formRef.current?.setFieldsValue({
+                            _pull_target_warehouse_name: warehouseSelectOptionName(option),
+                          });
+                        },
+                      }}
                       request={fetchLineSideWarehouseSelectOptions}
                     />
                   </Col>
@@ -356,6 +454,21 @@ const LineSidePrepPage: React.FC = () => {
           {({ create_mode }) =>
             create_mode === 'manual' ? (
               <div className="uni-table-detail" style={{ width: '100%' }}>
+                <ProFormDependency name={['work_order_id']}>
+                  {({ work_order_id }) =>
+                    work_order_id ? (
+                      <Row gutter={16} style={{ marginBottom: 12 }}>
+                        <Col span={12}>
+                          <ProFormText
+                            name="work_order_code"
+                            label={t('app.kuaizhizao.warehouseCommon.colWorkOrder')}
+                            readonly
+                          />
+                        </Col>
+                      </Row>
+                    ) : null
+                  }
+                </ProFormDependency>
                 <UniTableDetailHeader title={t('app.kuaizhizao.batchingCenter.batchingItems')} required />
                 <AntForm.Item name="items" noStyle rules={[{ type: 'array', min: 1, message: t('app.kuaizhizao.batchingCenter.minOneItem') }]}>
                   <AntForm.List name="items">
@@ -487,9 +600,9 @@ const LineSidePrepPage: React.FC = () => {
                       showSearch
                       fieldProps={{
                         optionFilterProp: 'label',
-                        onChange: (_val: number, option: { name?: string; label?: React.ReactNode } | undefined) => {
+                        onChange: (_val: unknown, option: unknown) => {
                           formRef.current?.setFieldsValue({
-                            _target_warehouse_name: String(option?.name || option?.label || ''),
+                            _target_warehouse_name: warehouseSelectOptionName(option),
                           });
                         },
                       }}

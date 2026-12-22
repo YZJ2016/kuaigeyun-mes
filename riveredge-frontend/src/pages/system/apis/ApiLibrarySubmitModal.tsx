@@ -10,6 +10,7 @@ import {
   submitOfficialApiLibrary,
   type API,
 } from '../../../services/apiManagement';
+import { MODAL_CONFIG } from '../../../components/layout-templates';
 
 export interface ApiLibrarySubmitModalProps {
   open: boolean;
@@ -128,7 +129,7 @@ export const ApiLibrarySubmitModal: React.FC<ApiLibrarySubmitModalProps> = ({
       open={open}
       onCancel={onClose}
       destroyOnHidden
-      width={640}
+      width={MODAL_CONFIG.M}
       footer={
         <Space>
           <Button onClick={onClose}>{t('common.cancel')}</Button>

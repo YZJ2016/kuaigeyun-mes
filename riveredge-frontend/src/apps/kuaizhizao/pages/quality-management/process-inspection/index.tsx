@@ -1370,7 +1370,7 @@ const ProcessInspectionPage: React.FC = () => {
         destroyOnHidden
         width={MODAL_CONFIG.EXTRA_LARGE_WIDTH}
         onCancel={resetPullPreview}
-        okText={pullFromWorkOrderAction.label}
+        okText={t('common.save')}
         cancelText={t('common.cancel')}
         confirmLoading={pullPreviewConfirming}
         onOk={() => void handlePullPreviewConfirm()}

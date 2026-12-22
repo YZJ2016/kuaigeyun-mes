@@ -20,8 +20,14 @@ import {
   Select,
 } from 'antd';
 import type { ColumnsType } from 'antd/es/table';
+import { PlayCircleOutlined } from '@ant-design/icons';
 import { rowActionKind } from '../../../../../components/uni-action';
 import { ActionConfirmPopconfirm } from '../../../../../components/action-confirm';
+import {
+  UniPushToolbarButton,
+  buildUniPushMenuItem,
+  buildUniPushToolbarDisabledReason,
+} from '../../../../../components/uni-push';
 import { UniTable, type UniTableRequestMeta } from '../../../../../components/uni-table';
 import {
   MaterialStackedCell,
@@ -83,6 +89,7 @@ import { WAREHOUSE_DOC_LIST_FIELD_RANK } from '../shared/warehouseDocListFieldRa
 import { getAntdModal } from '../../../../../utils/antdAppApis';
 import { buildListPageHelpViewConfig } from '../../../../../components/page-help-wiki';
 import { useCustomFieldsForList } from '../../../../../hooks/useCustomFieldsForList';
+import { MODAL_CONFIG } from '../../../../../components/layout-templates';
 
 const BATCHING_ORDER_CUSTOM_FIELD_TABLE = 'apps_kuaizhizao_batching_orders';
 
@@ -170,6 +177,10 @@ function resolveTaskPriorityTagColor(priority?: string): string {
   return 'blue';
 }
 
+function normalizeMaterialCallActionStatus(status?: string): string {
+  return status === 'picking' ? 'processing' : String(status ?? '').trim();
+}
+
 function resolveTaskStatusTagColor(taskType: string, status?: string): string {
   const normalized = String(status ?? '').trim().toLowerCase();
   if (taskType === 'backflush_alert') {
@@ -194,6 +205,8 @@ function resolveTaskStatusTagColor(taskType: string, status?: string): string {
 type Props = {
   taskType: BatchingTaskTabKey;
   onCreate?: () => void;
+  /** 主动备料「生成」：预览后开新建窗口预填，保存才生成（spec 488）；未提供时沿用即时创建 */
+  onGenerateFromWorkOrder?: (workOrderId: number) => void | Promise<void>;
   onOpenDetail?: (request: MaterialCenterDetailRequest) => void;
   canRead?: boolean;
   onRefreshBatchingList?: () => void;
@@ -208,6 +221,7 @@ type Props = {
 const BatchingTaskQueue: React.FC<Props> = ({
   taskType,
   onCreate,
+  onGenerateFromWorkOrder,
   onOpenDetail,
   canRead = true,
   onRefreshBatchingList,
@@ -483,6 +497,83 @@ const BatchingTaskQueue: React.FC<Props> = ({
     })();
   };
 
+  const selectedMaterialCallRows = useMemo(() => {
+    if (taskType !== 'material_call') return [];
+    const rowByKey = new Map(
+      tableRowsRef.current.map((row) => [`${row.task_type}-${row.task_id}`, row] as const),
+    );
+    return selectedRowKeys
+      .map((key) => rowByKey.get(String(key)))
+      .filter((row): row is BatchingTaskRow => row?.task_type === 'material_call');
+  }, [selectedRowKeys, taskType]);
+
+  const selectedPushMaterialCall =
+    selectedMaterialCallRows.length === 1 ? selectedMaterialCallRows[0] : undefined;
+  const selectedPushStatus = normalizeMaterialCallActionStatus(selectedPushMaterialCall?.status);
+  const canPushSelectedMaterialCall = Boolean(
+    selectedPushMaterialCall && ['pending', 'processing', 'partial'].includes(selectedPushStatus),
+  );
+  const pushSelectedDisabledReason = buildUniPushToolbarDisabledReason(t, {
+    selectedCount: selectedRowKeys.length,
+    hasSelectedRecord: Boolean(selectedPushMaterialCall),
+    extraReason: !outboundPerms.canCreate
+      ? t('app.kuaizhizao.workOrder.readinessConfirmPickingNoPerm')
+      : selectedPushMaterialCall && !canPushSelectedMaterialCall
+        ? t('app.kuaizhizao.workOrder.pushMaterialCallToPickingBlocked')
+        : undefined,
+  });
+  const canStartSelectedMaterialCalls =
+    selectedMaterialCallRows.length > 0 &&
+    selectedMaterialCallRows.every(
+      (row) => normalizeMaterialCallActionStatus(row.status) === 'pending',
+    );
+
+  const handleStartSelectedMaterialCalls = async () => {
+    if (!canStartSelectedMaterialCalls) return;
+    try {
+      for (const row of selectedMaterialCallRows) {
+        await warehouseApi.materialCall.update(row.task_id, { status: 'processing' });
+      }
+      messageApi.success(t('app.kuaizhizao.batchingCenter.msg.pickingStarted'));
+      setSelectedRowKeys([]);
+      reload();
+    } catch (error: unknown) {
+      messageApi.error(getApiErrorMessage(error, t('common.operationFailed')));
+    }
+  };
+
+  const materialCallToolbarActions =
+    taskType === 'material_call' && canExecuteBatching
+      ? [
+          <UniPushToolbarButton
+            key="material-call-create-picking"
+            buttonText={t('app.kuaizhizao.workOrder.actionPushMaterialCallToPicking')}
+            disabled={!canPushSelectedMaterialCall || !outboundPerms.canCreate}
+            disabledReason={pushSelectedDisabledReason}
+            menuItems={[
+              buildUniPushMenuItem({
+                key: 'create-production-picking',
+                label: t('app.kuaizhizao.workOrder.actionPushMaterialCallToPicking'),
+                onClick: () => {
+                  if (selectedPushMaterialCall) {
+                    handlePushMaterialCallToPicking(selectedPushMaterialCall);
+                  }
+                },
+              }),
+            ]}
+          />,
+          <Button
+            key="material-call-start-picking"
+            icon={<PlayCircleOutlined />}
+            size="medium"
+            disabled={!canStartSelectedMaterialCalls}
+            onClick={() => void handleStartSelectedMaterialCalls()}
+          >
+            {t('app.kuaizhizao.batchingCenter.startPicking')}
+          </Button>,
+        ]
+      : [];
+
   const openMaterialCallComplete = (record: BatchingTaskRow) => {
     const items = Array.isArray(record?.items) ? record.items : [];
     if (items.length === 0) {
@@ -665,6 +756,10 @@ const BatchingTaskQueue: React.FC<Props> = ({
   };
 
   const handleProactivePrep = async (record: BatchingTaskRow) => {
+    if (onGenerateFromWorkOrder && record.work_order_id) {
+      await onGenerateFromWorkOrder(Number(record.work_order_id));
+      return;
+    }
     try {
       await pullFromWorkOrder({
         work_order_id: record.work_order_id,
@@ -1041,40 +1136,8 @@ const BatchingTaskQueue: React.FC<Props> = ({
               </Button>,
             );
           }
-          // 下推、开始备料、完成、取消沿用线边备料 execute 权限（spec 368）
-          if (st === 'pending' && canExecuteBatching) {
-            actions.push(
-              <Button
-                key="push-picking"
-                {...rowActionKind('execute')}
-                size="small"
-                onClick={() => handlePushMaterialCallToPicking(record)}
-              >
-                {t('app.kuaizhizao.workOrder.actionPushMaterialCallToPicking')}
-              </Button>,
-            );
-            actions.push(
-              <Button
-                key="start-picking"
-                {...rowActionKind('execute')}
-                size="small"
-                onClick={() => handleMaterialCallUpdate(record.task_id, 'processing')}
-              >
-                {t('app.kuaizhizao.batchingCenter.startPicking')}
-              </Button>,
-            );
-          }
+          // 创建领料、开始备料在勾选功能区；行上保留详情、完成、取消
           if ((st === 'processing' || st === 'partial') && canExecuteBatching) {
-            actions.push(
-              <Button
-                key="push-picking-processing"
-                {...rowActionKind('execute')}
-                size="small"
-                onClick={() => handlePushMaterialCallToPicking(record)}
-              >
-                {t('app.kuaizhizao.workOrder.actionPushMaterialCallToPicking')}
-              </Button>,
-            );
             actions.push(
               <Button
                 key="complete-call"
@@ -1396,7 +1459,7 @@ const BatchingTaskQueue: React.FC<Props> = ({
         cancelText={t('common.cancel')}
         confirmLoading={completeSubmitting}
         destroyOnHidden
-        width={840}
+        width={MODAL_CONFIG.L}
         onCancel={() => {
           setCompleteOpen(false);
           setCompletingRecord(null);
@@ -1496,7 +1559,7 @@ const BatchingTaskQueue: React.FC<Props> = ({
         cancelText={t('common.cancel')}
         confirmLoading={warehouseFixSubmitting}
         destroyOnHidden
-        width={480}
+        width={MODAL_CONFIG.S}
       >
         <Alert
           type="info"
@@ -1548,7 +1611,10 @@ const BatchingTaskQueue: React.FC<Props> = ({
         showCreateButton={Boolean(onCreate)}
         onCreate={onCreate}
         createButtonText={t('app.kuaizhizao.batchingCenter.createBatchingOrder')}
-        enableRowSelection={taskType === 'batching_draft' && canDeleteBatching}
+        enableRowSelection={
+          (taskType === 'batching_draft' && canDeleteBatching) ||
+          (taskType === 'material_call' && canExecuteBatching)
+        }
         selectedRowKeys={selectedRowKeys}
         onRowSelectionChange={setSelectedRowKeys}
         onTableDataChange={(rows) => {
@@ -1563,9 +1629,20 @@ const BatchingTaskQueue: React.FC<Props> = ({
             noun: taskTypeLabel.batching_draft,
           })
         }
-        rowSelectionGetCheckboxProps={(record) => ({
-          disabled: !(record.task_type === 'batching_draft' && record.status === 'draft'),
-        })}
+        rowSelectionGetCheckboxProps={(record) => {
+          if (record.task_type === 'batching_draft') {
+            return { disabled: record.status !== 'draft' };
+          }
+          if (record.task_type === 'material_call') {
+            return {
+              disabled: !['pending', 'processing', 'partial'].includes(
+                normalizeMaterialCallActionStatus(record.status),
+              ),
+            };
+          }
+          return { disabled: true };
+        }}
+        toolBarActionsAfterCreate={materialCallToolbarActions}
         expandable={{
           columnWidth: 48,
           rowExpandable: (r) => r.task_type === 'material_call' && Array.isArray(r.items) && r.items.length > 0,

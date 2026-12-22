@@ -54,6 +54,8 @@ export interface PurchaseOrderChange {
   lifecycle?: Record<string, unknown>;
   header_changes?: Record<string, unknown>;
   notes?: string;
+  /** 单据头附件（上传字段 attachments） */
+  attachments?: import('../utils/documentAttachments').DocumentAttachmentFile[];
   capabilities?: PurchaseOrderChangeCapabilities;
   audit?: {
     phase?: string;
@@ -98,11 +100,25 @@ export async function getPurchaseOrderChange(id: number): Promise<PurchaseOrderC
   return apiRequest(`/apps/kuaizhizao/purchase-order-change-orders/${id}`);
 }
 
-export async function createPurchaseOrderChangeFromOrder(orderId: number, changeReason = '订单变更'): Promise<PurchaseOrderChange> {
+export async function createPurchaseOrderChangeFromOrder(
+  orderId: number,
+  changeReason = '订单变更',
+  changeCode?: string,
+): Promise<PurchaseOrderChange> {
   return apiRequest(`/apps/kuaizhizao/purchase-order-change-orders/from-order/${orderId}`, {
     method: 'POST',
-    params: { change_reason: changeReason },
+    params: { change_reason: changeReason, change_code: changeCode || undefined },
   });
+}
+
+/**
+ * 一次性创建采购变更单（携带表头与明细），用于「点保存才落库」的新建页。
+ * 与 createPurchaseOrderChangeFromOrder + update 的两步写法不同，保存失败不留半成品。
+ */
+export async function createPurchaseOrderChange(
+  data: Partial<PurchaseOrderChange> & { source_order_id: number },
+): Promise<PurchaseOrderChange> {
+  return apiRequest('/apps/kuaizhizao/purchase-order-change-orders', { method: 'POST', data });
 }
 
 export async function previewPurchaseOrderChangeFromOrder(orderId: number): Promise<DocumentPushPreview> {

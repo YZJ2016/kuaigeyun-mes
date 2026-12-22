@@ -1683,7 +1683,7 @@ const SalesContractsPage: React.FC = () => {
             </Row>
             {/* 交付：收货地址 / 发货方式随合同带到订单（条款模板的联系人 / 地址占位也取这两个值） */}
             <Row gutter={16} wrap={false}>
-              <Col flex="2 1 0" style={{ minWidth: 0 }}>
+              <Col flex="1 1 0" style={{ minWidth: 0 }}>
                 <ProFormText
                   name="shipping_address"
                   label={t('app.kuaizhizao.salesOrder.shippingAddress')}
@@ -3752,7 +3752,7 @@ const SalesContractsPage: React.FC = () => {
       <Modal
         title={t('app.kuaizhizao.salesOrder.pushPreviewTitle')}
         open={pushPreviewOpen}
-        width={1100}
+        width={MODAL_CONFIG.XL}
         onCancel={resetPushPreviewModal}
         okText={t('app.kuaizhizao.salesOrder.confirmPush')}
         cancelText={t('common.cancel')}

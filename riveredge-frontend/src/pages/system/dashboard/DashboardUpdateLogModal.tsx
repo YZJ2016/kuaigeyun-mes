@@ -51,6 +51,7 @@ import {
   resolveUpdateLogText,
 
 } from './platformUpdateLog';
+import { MODAL_CONFIG } from '../../../components/layout-templates';
 
 
 
@@ -939,7 +940,7 @@ export function DashboardUpdateLogModal({ open, onClose, t }: DashboardUpdateLog
 
       footer={null}
 
-      width={760}
+      width={MODAL_CONFIG.M}
 
       destroyOnHidden
 

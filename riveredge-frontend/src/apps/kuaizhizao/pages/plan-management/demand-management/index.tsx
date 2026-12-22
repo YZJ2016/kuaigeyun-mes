@@ -11,6 +11,7 @@
 
 import React, { useRef, useState, useCallback, useMemo, useEffect } from 'react';
 import { rowActionKind } from '../../../../../components/uni-action';
+import CodeField from '../../../../../components/code-field';
 import { ActionConfirmPopconfirm } from '../../../../../components/action-confirm';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useLocation, useNavigate } from 'react-router-dom';
@@ -349,6 +350,7 @@ const DemandManagementPage: React.FC = () => {
       }
       const created = await createDemand({
         demand_type: 'demand_plan',
+        demand_code: standardValues.demand_code,
         demand_name: standardValues.demand_name,
         business_mode: createBusinessMode,
         start_date: standardValues.start_date
@@ -1337,6 +1339,14 @@ const DemandManagementPage: React.FC = () => {
             {showFullDemandPlanForm ? (
               <Row gutter={SALES_FORM_ROW_GUTTER} wrap={false}>
                 <Col {...demandPlanFifthCol(0)}>
+                  <CodeField
+                    pageCode="kuaizhizao-demand-plan"
+                    name="demand_code"
+                    required
+                    formRef={demandPlanFormRef}
+                  />
+                </Col>
+                <Col {...demandPlanFifthCol(1)}>
                   <ProFormText
                     name="demand_name"
                     label={t('app.kuaizhizao.salesOrder.planName')}
@@ -1344,7 +1354,7 @@ const DemandManagementPage: React.FC = () => {
                     rules={[{ required: true, message: t('app.kuaizhizao.demandManagement.planNameRequired') }]}
                   />
                 </Col>
-                <Col {...demandPlanFifthCol(1)}>
+                <Col {...demandPlanFifthCol(2)}>
                   <ProFormDatePicker
                     name="start_date"
                     label={t('app.kuaizhizao.salesForecast.startDate')}
@@ -1352,7 +1362,7 @@ const DemandManagementPage: React.FC = () => {
                     fieldProps={{ style: { width: '100%' } }}
                   />
                 </Col>
-                <Col {...demandPlanFifthCol(2)}>
+                <Col {...demandPlanFifthCol(3)}>
                   <ProFormDatePicker
                     name="end_date"
                     label={t('app.kuaizhizao.demandManagement.endDateOptional')}
@@ -1365,7 +1375,7 @@ const DemandManagementPage: React.FC = () => {
                     })}
                   />
                 </Col>
-                <Col {...demandPlanFifthCol(3)}>
+                <Col {...demandPlanFifthCol(4)}>
                   <ProFormSelect
                     name="business_mode"
                     label={
@@ -1386,14 +1396,6 @@ const DemandManagementPage: React.FC = () => {
                     fieldProps={{ style: { width: '100%' } }}
                   />
                 </Col>
-                <Col {...demandPlanFifthCol(4)}>
-                  <ProFormSelect
-                    name="priority"
-                    label={t('app.kuaizhizao.demandManagement.priority')}
-                    options={priorityOptions}
-                    fieldProps={{ style: { width: '100%' } }}
-                  />
-                </Col>
               </Row>
             ) : (
               <Row gutter={SALES_FORM_ROW_GUTTER} wrap={false}>
@@ -1407,6 +1409,18 @@ const DemandManagementPage: React.FC = () => {
                 </Col>
               </Row>
             )}
+            {showFullDemandPlanForm ? (
+              <Row gutter={SALES_FORM_ROW_GUTTER} wrap={false}>
+                <Col {...demandPlanFifthCol(0)}>
+                  <ProFormSelect
+                    name="priority"
+                    label={t('app.kuaizhizao.demandManagement.priority')}
+                    options={priorityOptions}
+                    fieldProps={{ style: { width: '100%' } }}
+                  />
+                </Col>
+              </Row>
+            ) : null}
             {showFullDemandPlanForm ? (
               <Row gutter={SALES_FORM_ROW_GUTTER} wrap={false}>
                 <Col span={8}>
@@ -1464,7 +1478,7 @@ const DemandManagementPage: React.FC = () => {
         <CustomFieldsFormSection
           customFields={demandFormCustomFields}
           customFieldValues={demandFormCustomFieldValues}
-          gridColumns={2}
+          gridColumns={5}
         />
       </DetailDrawerSection>
 

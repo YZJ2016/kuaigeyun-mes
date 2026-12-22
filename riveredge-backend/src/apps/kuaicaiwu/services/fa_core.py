@@ -44,6 +44,16 @@ async def generate_daily_code(
     return f"{base}{count + 1:04d}"
 
 
+async def generate_fa_rule_code(tenant_id: int, rule_code: str) -> str:
+    """固定资产单据按编码规则发号（spec 499）。"""
+    from core.services.business.code_generation_service import CodeGenerationService
+
+    return await CodeGenerationService.generate_code(
+        tenant_id=tenant_id,
+        rule_code=rule_code,
+    )
+
+
 def quantize_money(value: Decimal | float | int | str) -> Decimal:
     return Decimal(str(value or 0)).quantize(Decimal("0.0001"), rounding=ROUND_HALF_UP)
 

@@ -18,6 +18,7 @@ import { ArrowLeftOutlined } from '@ant-design/icons';
 import { MarkerTag } from '../../../../../constants/statusBadges';
 import dayjs from 'dayjs';
 import { UniTable } from '../../../../../components/uni-table';
+import CodeField from '../../../../../components/code-field';
 import {
   DOCUMENT_DETAIL_PAGE_TITLE_STYLE,
   DocumentFormPageHeaderActions,
@@ -286,6 +287,7 @@ const RoutePatrolsPage: React.FC = () => {
         await loadRouteOptions();
         formRef.current?.resetFields();
         formRef.current?.setFieldsValue({
+          document_no: detail.document_no,
           route_id: detail.route_id,
           patrol_date: detail.patrol_date ? dayjs(detail.patrol_date) : dayjs(),
           inspector_uuid: inspectorUuid,
@@ -816,6 +818,17 @@ const RoutePatrolsPage: React.FC = () => {
   const renderRoutePatrolFormFields = () => (
     <>
       <Row gutter={16}>
+        <Col span={12}>
+          <CodeField
+            pageCode="kuaizhizao-equipment-route-patrol"
+            name="document_no"
+            label={t(`${P}.col.documentNo`)}
+            required
+            autoGenerateOnCreate={!isEditPage}
+            documentId={isEditPage ? editRouteId : undefined}
+            formRef={formRef}
+          />
+        </Col>
         <Col span={12}>
           <ProFormSelect
             name="route_id"

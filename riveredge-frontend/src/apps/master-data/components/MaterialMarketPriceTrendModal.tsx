@@ -5,6 +5,7 @@ import { useQuery } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
 import { formatBusinessDateOnly, formatPrice } from '../../../utils/format';
 import { materialMarketPriceApi } from '../services/material-market-price';
+import { MODAL_CONFIG } from '../../../components/layout-templates';
 
 const { Text } = Typography;
 
@@ -59,7 +60,7 @@ export const MaterialMarketPriceTrendModal: React.FC<MaterialMarketPriceTrendMod
     <Modal
       open={open}
       title={title}
-      width={720}
+      width={MODAL_CONFIG.M}
       footer={null}
       onCancel={onClose}
       destroyOnHidden

@@ -7,6 +7,7 @@ import { useTranslation } from 'react-i18next';
 import { Button, Checkbox, Empty, Input, Modal, Space, Spin, Typography } from 'antd';
 import type { InventoryPickOption } from './outboundConfirmInventoryOptions';
 import { MODAL_ISOLATE_POINTER_PROPS } from '../../../../../utils/modalEventIsolation';
+import { MODAL_CONFIG } from '../../../../../components/layout-templates';
 
 export type OutboundSerialPickerFieldProps = {
   value?: string[];
@@ -108,7 +109,7 @@ const OutboundSerialPickerField: React.FC<OutboundSerialPickerFieldProps> = ({
       <Modal
         title={t('app.kuaizhizao.warehouseOutbound.confirm.serialPicker.title')}
         open={open}
-        width={640}
+        width={MODAL_CONFIG.M}
         destroyOnHidden
         okText={t('common.confirm')}
         cancelText={t('common.cancel')}

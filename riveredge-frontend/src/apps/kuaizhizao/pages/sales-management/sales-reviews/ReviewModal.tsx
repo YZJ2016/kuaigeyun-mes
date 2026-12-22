@@ -6,7 +6,8 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { App, Button, Empty, Modal, Result, Space, Spin, Table } from 'antd';
 import { useTranslation } from 'react-i18next';
-import { DetailDrawerSection } from '../../../../../components/layout-templates';
+import {
+  MODAL_CONFIG, DetailDrawerSection } from '../../../../../components/layout-templates';
 import { getApiErrorMessage } from '../../../../../utils/errorHandler';
 import {
   salesReviewApi,
@@ -153,7 +154,7 @@ export const SalesReviewReviewModal: React.FC<SalesReviewReviewModalProps> = ({
       open={open}
       onCancel={onClose}
       footer={null}
-      width={960}
+      width={MODAL_CONFIG.L}
       destroyOnHidden
       mask={{ closable: true }}
       styles={{ body: { maxHeight: '75vh', overflowY: 'auto' } }}

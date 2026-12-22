@@ -24,6 +24,7 @@ import {
   type LlmProviderOut,
 } from '../../services/models';
 import { bareListPageTotal, KUAI_AI_OPTIONS_PREFIX } from '../../constants';
+import { MODAL_CONFIG } from '../../../../components/layout-templates';
 
 /** 厂商下拉/回显共用缓存 key（与 ModelsSection 的 providers 查询一致） */
 const PROVIDERS_QUERY_KEY = ['kuaiai', 'llmProviders'] as const;
@@ -257,7 +258,7 @@ export function ProvidersSection() {
             ? t('app.kuaiai.models.editProvider', { defaultValue: '编辑厂商' })
             : t('app.kuaiai.models.createProvider', { defaultValue: '新建厂商' })
         }
-        width={560}
+        width={MODAL_CONFIG.S}
         confirmLoading={submitting}
         onCancel={() => setOpen(false)}
         onOk={() => void handleOk()}

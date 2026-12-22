@@ -22,7 +22,8 @@ import OperationSyncFromSourceModal from '../../../components/OperationSyncFromS
 import OperationDocumentPushPanel from '../../../components/OperationDocumentPushPanel';
 import { getOperationSyncBinding } from '../../../services/process';
 import { NEW_SHORTCUT_HINT } from '../../../../../utils/globalNewShortcut';
-import { ListPageTemplate } from '../../../../../components/layout-templates';
+import {
+  MODAL_CONFIG, ListPageTemplate } from '../../../../../components/layout-templates';
 import { getApiErrorMessage } from '../../../../../utils/errorHandler';
 import { buildDetailDrawerEditExtra } from '../../../../kuaizhizao/pages/equipment-management/shared/equipmentMasterDataDetail';
 import { ProcessMasterDetailDrawer } from '../shared/processMasterDetailDrawer';
@@ -1014,7 +1015,7 @@ const OperationsPage: React.FC = () => {
         title={t('field.operation.loadPreset')}
         open={presetModalVisible}
         onCancel={() => setPresetModalVisible(false)}
-        width={760}
+        width={MODAL_CONFIG.M}
         footer={[
           <Button {...rowActionKind('revoke')} key="cancel" onClick={() => setPresetModalVisible(false)}>{t('common.cancel')}</Button>,
           <Button {...rowActionKind('audit')}

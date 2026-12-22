@@ -10,6 +10,7 @@ import { SearchOutlined } from '@ant-design/icons';
 import type { AdvancedSearchField } from './types';
 import { MODAL_ISOLATE_POINTER_PROPS } from '../../utils/modalEventIsolation';
 import dayjs from 'dayjs';
+import { MODAL_CONFIG } from '../layout-templates';
 
 export interface AdvancedSearchModalProps {
   open: boolean;
@@ -96,7 +97,7 @@ export const AdvancedSearchModal: React.FC<AdvancedSearchModalProps> = ({
       open={open}
       onCancel={handleClose}
       footer={null}
-      width={480}
+      width={MODAL_CONFIG.S}
       destroyOnHidden
       styles={{ body: { maxHeight: '70vh', overflow: 'auto' } }}
       maskProps={{ ...MODAL_ISOLATE_POINTER_PROPS }}

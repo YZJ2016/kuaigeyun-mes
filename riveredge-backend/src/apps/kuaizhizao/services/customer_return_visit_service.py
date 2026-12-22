@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import uuid
 from typing import Optional
 
 from tortoise.expressions import Q
@@ -20,15 +19,20 @@ from apps.kuaizhizao.schemas.after_sales_service import (
     CustomerReturnVisitUpdate,
 )
 from apps.master_data.models.customer import Customer
-from core.utils.timezone_utils import resolve_business_datetime, today_site_str
+from core.utils.timezone_utils import resolve_business_datetime
 from infra.exceptions.exceptions import BusinessLogicError, NotFoundError, ValidationError
 from infra.models.user import User
 
 
 class CustomerReturnVisitService:
     @staticmethod
-    def _gen_visit_code() -> str:
-        return f"KHHF{today_site_str()}{uuid.uuid4().hex[:6].upper()}"
+    async def _gen_visit_code(tenant_id: int) -> str:
+        from core.services.business.code_generation_service import CodeGenerationService
+
+        return await CodeGenerationService.generate_code(
+            tenant_id=tenant_id,
+            rule_code="CUSTOMER_RETURN_VISIT_CODE",
+        )
 
     @staticmethod
     def _validate_visit_method(value: str) -> str:
@@ -105,9 +109,10 @@ class CustomerReturnVisitService:
 
         # 下推或未评分 → 待登记；手工建单且已评分 → 已完成
         initial_status = "已完成" if data.satisfaction_score is not None else "待登记"
+        visit_code = await cls._gen_visit_code(tenant_id)
         payload = {
             "tenant_id": tenant_id,
-            "visit_code": cls._gen_visit_code(),
+            "visit_code": visit_code,
             "customer_id": customer.id,
             "customer_name": customer.name,
             "source_type": source_type,

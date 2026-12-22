@@ -62,6 +62,8 @@ export interface ApprovalInstanceListParams {
   submitter_id?: number;
   current_approver_id?: number;
   keyword?: string;
+  /** 组织审批记录口径：排除个人任务实例（19-51） */
+  exclude_personal?: boolean;
 }
 
 export interface CreateApprovalInstanceData {

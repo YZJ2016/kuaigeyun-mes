@@ -34,6 +34,7 @@ class PurchaseReceiptItem(
     # 采购订单明细关联
     purchase_order_item_id = fields.IntField(null=True, description="采购订单明细ID（空白建单可空）")
     receipt_notice_item_id = fields.IntField(null=True, description="收货通知明细ID")
+    incoming_inspection_id = fields.IntField(null=True, description="来源来料检验单ID")
 
     material_id = fields.IntField(description="物料ID")
     material_code = fields.CharField(max_length=50, description="物料编码")
@@ -114,4 +115,5 @@ class PurchaseReceiptItem(
             ("material_id",),
             ("location_id",),
             ("receipt_notice_item_id",),
+            ("incoming_inspection_id",),
         ]

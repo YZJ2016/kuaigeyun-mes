@@ -259,6 +259,7 @@ class OutsourceMaterialReturnService(AppBaseService[OutsourceMaterialReturn]):
                 returned_by=resolved_returned_by,
                 returned_by_name=resolved_returned_by_name,
                 remarks=return_data.remarks,
+                attachments=return_data.attachments,
                 created_by=created_by,
                 created_by_name=user_info["name"],
             )

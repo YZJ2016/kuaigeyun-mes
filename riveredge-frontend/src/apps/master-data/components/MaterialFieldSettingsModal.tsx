@@ -14,6 +14,7 @@ import {
   type MaterialFieldLayout,
   type MaterialFieldStorageCode,
 } from '../services/materialFieldLayout';
+import { MODAL_CONFIG } from '../../../components/layout-templates';
 
 const P = 'app.master-data.materials.fieldSettings';
 
@@ -199,7 +200,7 @@ export const MaterialFieldSettingsModal: React.FC<Props> = ({ open, onClose, onS
     <Modal
       open={open}
       title={t(`${P}.title`)}
-      width={560}
+      width={MODAL_CONFIG.S}
       destroyOnHidden
       onCancel={onClose}
       footer={

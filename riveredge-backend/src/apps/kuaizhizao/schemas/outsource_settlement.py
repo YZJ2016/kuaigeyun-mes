@@ -62,6 +62,7 @@ class OutsourceSettlementItemResponse(BaseSchema):
 
 
 class OutsourceSettlementCreate(BaseSchema):
+    settlement_code: Optional[str] = Field(None, max_length=50, description="结算单号（可选，不提供则按编号规则生成）")
     supplier_id: int = Field(..., description="供应商ID")
     business_date: Optional[date] = Field(None, description="业务日期")
     notes: Optional[str] = Field(None, description="备注")
@@ -69,6 +70,7 @@ class OutsourceSettlementCreate(BaseSchema):
 
 
 class OutsourceSettlementUpdate(BaseSchema):
+    settlement_code: Optional[str] = Field(None, max_length=50, description="结算单号")
     business_date: Optional[date] = Field(None, description="业务日期")
     notes: Optional[str] = Field(None, description="备注")
     items: Optional[List[OutsourceSettlementItemCreate]] = Field(None, description="结算明细")

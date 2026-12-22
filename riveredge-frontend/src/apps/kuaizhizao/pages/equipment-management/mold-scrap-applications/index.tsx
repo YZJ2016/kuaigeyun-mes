@@ -16,6 +16,7 @@ import dayjs from 'dayjs';
 import { EQUIPMENT_DATE_FIELD_PROPS } from '../../../utils/equipmentFormFieldProps';
 import { renderDocumentStatusTag } from '../../../../../utils/documentLifecycleStatusTag';
 import { UniTable } from '../../../../../components/uni-table';
+import CodeField from '../../../../../components/code-field';
 import {
   DOCUMENT_DETAIL_PAGE_TITLE_STYLE,
   DocumentFormPageHeaderActions,
@@ -171,6 +172,7 @@ const MoldScrapApplicationsPage: React.FC = () => {
         await loadMoldOptions();
         formRef.current?.resetFields();
         formRef.current?.setFieldsValue({
+          application_no: scrapDetail.application_no,
           mold_id: scrapDetail.mold_id,
           reason: scrapDetail.reason,
           scrap_date: scrapDetail.scrap_date ? dayjs(scrapDetail.scrap_date) : dayjs(),
@@ -496,6 +498,17 @@ const MoldScrapApplicationsPage: React.FC = () => {
 
   const renderMoldScrapFormFields = () => (
     <Row gutter={16}>
+      <Col span={12}>
+        <CodeField
+          pageCode="kuaizhizao-mold-scrap"
+          name="application_no"
+          label={t(`${P}.col.applicationNo`)}
+          required
+          autoGenerateOnCreate={!isEditPage}
+          documentId={isEditPage ? editRouteId : undefined}
+          formRef={formRef}
+        />
+      </Col>
       <Col span={24}>
         <ProFormSelect
           name="mold_id"

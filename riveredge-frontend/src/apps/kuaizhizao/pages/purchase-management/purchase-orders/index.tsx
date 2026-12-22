@@ -200,7 +200,7 @@ import {
   deletePurchaseOrder, approvePurchaseOrder, submitPurchaseOrder, submitPurchaseOrderForReview,
   withdrawPurchaseOrder,
   revokePurchaseOrder,
-  pushPurchaseOrderToReceiptNotice, pushPurchaseOrderToInvoice, pushPurchaseOrderToPrepayment, pushPurchaseOrderToPurchaseReturn,
+  pushPurchaseOrderToInvoice, pushPurchaseOrderToPrepayment,
   getPurchaseOrderStatistics,
   getPurchaseOrderSyncBinding,
   previewPushToReceiptNotice, previewPushToInvoice, previewPushToPrepayment,
@@ -214,6 +214,11 @@ import {
   type PurchaseOrderSalesOrderPullLine,
   type PurchaseOrderSalesOrderPullCandidate,
 } from '../../../services/purchase';
+import {
+  PURCHASE_RETURN_CREATE_PREFILL_KEY,
+  RECEIPT_NOTICE_CREATE_PREFILL_KEY,
+  setCreateFormPrefill,
+} from '../../../services/document-push';
 import {
   listPurchaseRequisitions,
   listPurchaseRequisitionPurchaseOrderPullLines,
@@ -2299,23 +2304,52 @@ const PurchaseOrdersPage: React.FC = () => {
     if (kind === 'receipt_notice') {
       setPushPreviewConfirming(true);
       try {
-        const result = await pushPurchaseOrderToReceiptNotice(target.id!, {
-          selected_item_ids: selectedIds,
-          notice_quantities: quantities,
-          line_warehouses: lineWarehouses,
+        // 下推只打开收货通知新建页并带出原单数据，点保存才落库；取消不留单据
+        const order = await getPurchaseOrder(target.id!);
+        const selectedSet = new Set(selectedIds.map((id) => Number(id)));
+        const items = (order.items ?? [])
+          .filter((it) => it.id != null && selectedSet.has(Number(it.id)))
+          .map((it, index) => ({
+            line_no: it.line_no ?? index + 1,
+            material_id: it.material_id,
+            material_code: it.material_code || '',
+            material_name: it.material_name || '',
+            material_spec: it.material_spec,
+            material_model: it.material_model,
+            material_unit: it.unit || it.material_unit || '',
+            aux_quantity: it.aux_quantity,
+            aux_unit: it.aux_unit,
+            unit_conversion_rate: it.unit_conversion_rate,
+            notice_quantity: quantities[Number(it.id)] ?? Number(it.ordered_quantity ?? 0) ?? 0,
+            unit_price: Number(it.unit_price ?? 0) || 0,
+            tax_rate: it.tax_rate,
+            inspection_required: (it as { inspection_required?: boolean }).inspection_required,
+            quality_requirements: it.quality_requirements,
+            required_date: (it as { required_date?: string | null }).required_date ?? undefined,
+            partner_material_code: (it as { partner_material_code?: string | null }).partner_material_code ?? undefined,
+            partner_material_name: (it as { partner_material_name?: string | null }).partner_material_name ?? undefined,
+            purchase_order_item_id: it.id,
+            notes: it.notes,
+          }));
+        const firstLineWh = lineWarehouses[selectedIds[0]] as number | undefined;
+        setCreateFormPrefill(RECEIPT_NOTICE_CREATE_PREFILL_KEY, {
+          purchase_order_id: order.id,
+          purchase_order_code: order.order_code || '',
+          supplier_id: order.supplier_id,
+          supplier_name: order.supplier_name,
+          supplier_contact: order.supplier_contact,
+          supplier_phone: order.supplier_phone,
+          department_id: order.department_id ?? undefined,
+          department_name: order.department_name ?? undefined,
+          currency: order.currency,
+          exchange_rate: order.exchange_rate,
+          warehouse_id: firstLineWh ?? order.warehouse_id ?? undefined,
+          warehouse_name: order.warehouse_name ?? undefined,
+          notes: pushPreviewNotes || undefined,
+          items,
         });
-        messageApi.success(
-          t('app.kuaizhizao.purchaseOrder.pushNoticeSuccess', {
-            code: result.notice_code || t('app.kuaizhizao.purchaseOrder.createdFallback'),
-          }),
-        );
         resetPushPreviewModal();
-        invalidateStatistics();
-        invalidateMenuBadgeCounts();
-    actionRef.current?.reload();
-        if (detailDrawerVisible && orderDetail?.id === target.id) {
-          getPurchaseOrder(target.id!).then(setOrderDetail);
-        }
+        navigate('/apps/kuaizhizao/purchase-management/receipt-notices/new');
       } catch (error: unknown) {
         messageApi.error(getApiErrorMessage(error, t('app.kuaizhizao.purchaseOrder.pushNoticeFailed')));
       } finally {
@@ -2525,33 +2559,48 @@ const PurchaseOrdersPage: React.FC = () => {
         return;
       }
     }
-    setPushToReturnLoading(true);
-    try {
-      const result = await pushPurchaseOrderToPurchaseReturn({
-        purchase_order_id: pushToReturnOrder.id,
-        warehouse_id: pushToReturnWarehouseId,
-        warehouse_name: pushToReturnWarehouseName || undefined,
-        return_quantities: pushToReturnQuantities,
-      });
-      messageApi.success(t('app.kuaizhizao.purchaseOrder.pushReturnSuccess', { code: result.return_code || t('app.kuaizhizao.purchaseOrder.createdFallback') }));
-      setPushToReturnVisible(false);
-      setPushToReturnOrder(null);
-      setPushToReturnQuantities({});
-      setPushToReturnLineMeta({});
-      setPushToReturnWarehouseId(undefined);
-      setPushToReturnWarehouseName('');
-      invalidateStatistics();
-      invalidateMenuBadgeCounts();
-
-      actionRef.current?.reload();
-      if (detailDrawerVisible && orderDetail?.id === pushToReturnOrder.id) {
-        getPurchaseOrder(pushToReturnOrder.id).then(setOrderDetail);
-      }
-    } catch (error: any) {
-      messageApi.error(error?.response?.data?.detail || error.message || t('app.kuaizhizao.purchaseOrder.pushReturnFailed'));
-    } finally {
-      setPushToReturnLoading(false);
-    }
+    // 下推只打开采购退货新建页并带出原单数据，点保存才落库；取消不留单据
+    const prefillItems = items
+      .filter((it: PurchaseOrderItem) => it.id != null && (pushToReturnQuantities[it.id] ?? 0) > 0)
+      .map((it: PurchaseOrderItem) => ({
+        purchase_order_item_id: it.id,
+        material_id: it.material_id,
+        material_code: it.material_code || '',
+        material_name: it.material_name || '',
+        material_spec: it.material_spec ?? undefined,
+        material_model: it.material_model ?? undefined,
+        material_unit: it.unit || it.material_unit || '',
+        aux_quantity: it.aux_quantity,
+        aux_unit: it.aux_unit,
+        unit_conversion_rate: it.unit_conversion_rate,
+        return_quantity: pushToReturnQuantities[it.id!] ?? 0,
+        unit_price: Number(it.unit_price ?? 0) || 0,
+        tax_rate: it.tax_rate,
+        partner_material_code: (it as { partner_material_code?: string | null }).partner_material_code ?? undefined,
+        partner_material_name: (it as { partner_material_name?: string | null }).partner_material_name ?? undefined,
+        notes: it.notes,
+      }));
+    setCreateFormPrefill(PURCHASE_RETURN_CREATE_PREFILL_KEY, {
+      supplier_id: pushToReturnOrder.supplier_id,
+      supplier_name: pushToReturnOrder.supplier_name,
+      supplier_contact: pushToReturnOrder.supplier_contact,
+      supplier_phone: pushToReturnOrder.supplier_phone,
+      department_id: pushToReturnOrder.department_id ?? undefined,
+      department_name: pushToReturnOrder.department_name ?? undefined,
+      currency: pushToReturnOrder.currency,
+      exchange_rate: pushToReturnOrder.exchange_rate,
+      warehouse_id: pushToReturnWarehouseId,
+      warehouse_name: pushToReturnWarehouseName || undefined,
+      return_time: dayjs(),
+      items: prefillItems,
+    });
+    setPushToReturnVisible(false);
+    setPushToReturnOrder(null);
+    setPushToReturnQuantities({});
+    setPushToReturnLineMeta({});
+    setPushToReturnWarehouseId(undefined);
+    setPushToReturnWarehouseName('');
+    navigate('/apps/kuaizhizao/purchase-management/purchase-returns/new');
   };
 
   const selectedOrderForToolbar = useMemo(() => {
@@ -4976,7 +5025,7 @@ const PurchaseOrdersPage: React.FC = () => {
           <CustomFieldsFormSection
             customFields={purchaseOrderFormCustomFields}
             customFieldValues={purchaseOrderFormCustomFieldValues}
-            gridColumns={4}
+            gridColumns={5}
           />
         </div>
         <ProFormText name="supplier_name" hidden />

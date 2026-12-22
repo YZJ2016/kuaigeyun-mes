@@ -161,7 +161,7 @@ export const inboundProductionReturnEntryPath = (
   workOrderId: number,
   listPath: string = INBOUND_LIST_PATH,
 ) =>
-  `${INBOUND_LIST_PATH}/entry/production-return/${workOrderId}?listPath=${encodeURIComponent(listPath)}`;
+  `${listPath}/entry/production-return/${workOrderId}?listPath=${encodeURIComponent(listPath)}`;
 
 export function inboundSalesReturnEntryPath(
   salesOrderId: number,

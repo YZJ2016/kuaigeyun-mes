@@ -28,6 +28,7 @@ import {
   DocumentFormPageLayout,
 } from '../../../../../components/layout-templates';
 import { useLeaveFormTab } from '../../../../../components/uni-tabs/navigateClosingTab';
+import CodeField from '../../../../../components/code-field';
 import { setCustomPageTitle, removeCustomPageTitle } from '../../../../../utils/customPageTitle';
 import { useSubmitShortcut } from '../../../../../hooks/useSubmitShortcut';
 import { useDocumentFormCommitAndSubmitReview } from '../../../../../hooks/useDocumentFormCommitAndSubmitReview';
@@ -1012,6 +1013,8 @@ export const PurchaseReceiptCreateModal: React.FC = () => {
             });
             formItems.push({
               purchase_order_item_id: lineId,
+              receipt_notice_item_id: poCompose.receiptNoticeItemByPoItem?.[lineId],
+              incoming_inspection_id: poCompose.incomingInspectionByPoItem?.[lineId],
               line_no: it.line_no ?? undefined,
               inspection_required:
                 (it as { inspection_required?: boolean | null }).inspection_required ?? undefined,
@@ -1277,6 +1280,7 @@ export const PurchaseReceiptCreateModal: React.FC = () => {
         }
         setIncludeLegacyCreditOption(formPayMode === 'CREDIT');
         formRef.current?.setFieldsValue({
+          receipt_code: String(detail.receipt_code ?? ''),
           order_type: String(detail.order_type ?? '标准采购').trim() || '标准采购',
           supplier_id: positiveId(detail.supplier_id) ?? undefined,
           supplier_name: String(detail.supplier_name ?? ''),
@@ -1377,6 +1381,9 @@ export const PurchaseReceiptCreateModal: React.FC = () => {
               <Input />
             </AntForm.Item>
             <AntForm.Item name={[index, 'receipt_notice_item_id']} hidden>
+              <Input />
+            </AntForm.Item>
+            <AntForm.Item name={[index, 'incoming_inspection_id']} hidden>
               <Input />
             </AntForm.Item>
             <AntForm.Item name={[index, 'serial_numbers_json']} hidden>
@@ -2012,6 +2019,7 @@ export const PurchaseReceiptCreateModal: React.FC = () => {
     const payload = {
         purchase_order_id: linkedPoId,
         purchase_order_code: linkedPoCode,
+        receipt_code: String(values.receipt_code ?? '').trim() || undefined,
         order_type: String(values.order_type ?? '标准采购').trim() || '标准采购',
         supplier_id: supplierId,
         supplier_name: String(values.supplier_name ?? '').trim(),
@@ -2115,6 +2123,7 @@ export const PurchaseReceiptCreateModal: React.FC = () => {
           return {
             purchase_order_item_id: positiveId(it.purchase_order_item_id),
             receipt_notice_item_id: positiveId(it.receipt_notice_item_id),
+            incoming_inspection_id: positiveId(it.incoming_inspection_id),
             line_no: positiveId(it.line_no),
             inspection_required:
               it.inspection_required === true ? true : it.inspection_required === false ? false : undefined,
@@ -2341,9 +2350,20 @@ export const PurchaseReceiptCreateModal: React.FC = () => {
       <DetailDrawerSection titleAccent title={t('app.uniDetail.sectionBasic')}>
         <div className="document-form-untitled-groups">
           <div className="document-form-untitled-group">
-      {/* 一行 5 格：对齐采购订单；行1 身份/往来/人员/日期，行2 结算/组织/验收 */}
+      {/* 一行 5 格：行1 编码/身份/往来/人员/组织，行2 日期/结算，末行不足五格按单格宽，不用空列凑数 */}
       <Row gutter={16} wrap={false}>
-        <Col flex="1 1 0" style={{ minWidth: 0 }}>
+        <Col flex="0 0 20%" style={{ minWidth: 0 }}>
+          <CodeField
+            pageCode="kuaizhizao-purchase-receipt"
+            name="receipt_code"
+            label={t('app.kuaizhizao.warehouseInbound.field.receiptCode')}
+            required
+            autoGenerateOnCreate={!editingId}
+            documentId={editingId ?? undefined}
+            formRef={formRef}
+          />
+        </Col>
+        <Col flex="0 0 20%" style={{ minWidth: 0 }}>
           <ProFormItem
             name="order_type"
             label={t('app.kuaizhizao.purchaseReceipt.field.orderType')}
@@ -2363,7 +2383,7 @@ export const PurchaseReceiptCreateModal: React.FC = () => {
             />
           </ProFormItem>
         </Col>
-        <Col flex="1 1 0" style={{ minWidth: 0 }}>
+        <Col flex="0 0 20%" style={{ minWidth: 0 }}>
           <ProFormItem
             name="supplier_id"
             label={t('app.kuaizhizao.warehouseInbound.field.supplier')}
@@ -2433,7 +2453,7 @@ export const PurchaseReceiptCreateModal: React.FC = () => {
           </ProFormItem>
           <ProFormText name="supplier_name" hidden />
         </Col>
-        <Col flex="1 1 0" style={{ minWidth: 0 }}>
+        <Col flex="0 0 20%" style={{ minWidth: 0 }}>
           <UserPickField
             name="buyer_id"
             nameField="buyer_name"
@@ -2461,7 +2481,7 @@ export const PurchaseReceiptCreateModal: React.FC = () => {
           />
           <ProFormText name="buyer_operator_number" hidden />
         </Col>
-        <Col flex="1 1 0" style={{ minWidth: 0 }}>
+        <Col flex="0 0 20%" style={{ minWidth: 0 }}>
           <PurchaseDepartmentFormField
             options={filterPurchaseDepartmentOptionsByMembershipUuids(
               buyerDeptMembershipUuids,
@@ -2470,7 +2490,9 @@ export const PurchaseReceiptCreateModal: React.FC = () => {
             loading={departmentOptionsLoading}
           />
         </Col>
-        <Col flex="1 1 0" style={{ minWidth: 0 }}>
+      </Row>
+      <Row gutter={16} wrap={false}>
+        <Col flex="0 0 20%" style={{ minWidth: 0 }}>
           <ProFormDatePicker
             name="receipt_time"
             label={t('app.kuaizhizao.warehouseInbound.field.receiptDate')}
@@ -2492,16 +2514,14 @@ export const PurchaseReceiptCreateModal: React.FC = () => {
             }}
           />
         </Col>
-        <Col flex="1 1 0" style={{ minWidth: 0 }}>
+        <Col flex="0 0 20%" style={{ minWidth: 0 }}>
           <ProFormText
             name="delivery_note"
             label={t('app.kuaizhizao.warehouseInbound.field.deliveryNote')}
             placeholder={t('app.kuaizhizao.warehouseInbound.field.deliveryNotePlaceholder')}
           />
         </Col>
-      </Row>
-      <Row gutter={16} wrap={false}>
-        <Col flex="1 1 0" style={{ minWidth: 0 }}>
+        <Col flex="0 0 20%" style={{ minWidth: 0 }}>
           <ProFormItem
             name="payable_recognition"
             label={t('field.document.ledgerRecognition')}
@@ -2511,7 +2531,7 @@ export const PurchaseReceiptCreateModal: React.FC = () => {
             <UniDropdown options={payableLedgerRecognitionOptions} style={{ width: '100%' }} />
           </ProFormItem>
         </Col>
-        <Col flex="1 1 0" style={{ minWidth: 0 }}>
+        <Col flex="0 0 20%" style={{ minWidth: 0 }}>
           <PaymentMethodWithMixFormItems
             formRef={formRef}
             options={payModeOptions}
@@ -2520,7 +2540,7 @@ export const PurchaseReceiptCreateModal: React.FC = () => {
             methodField="pay_mode"
           />
         </Col>
-        <Col flex="1 1 0" style={{ minWidth: 0 }}>
+        <Col flex="0 0 20%" style={{ minWidth: 0 }}>
           <ProFormText
             name="currency"
             label={t('app.kuaizhizao.warehouseInbound.field.currency')}
@@ -2528,7 +2548,9 @@ export const PurchaseReceiptCreateModal: React.FC = () => {
             rules={[{ required: true, message: t('app.kuaizhizao.warehouseInbound.field.currencyRequired') }]}
           />
         </Col>
-        <Col flex="1 1 0" style={{ minWidth: 0 }}>
+      </Row>
+      <Row gutter={16} wrap={false}>
+        <Col flex="0 0 20%" style={{ minWidth: 0 }}>
           <ProFormDigit
             name="exchange_rate"
             label={t('app.kuaizhizao.purchaseOrder.form.exchangeRate')}
@@ -2538,7 +2560,7 @@ export const PurchaseReceiptCreateModal: React.FC = () => {
             fieldProps={{ precision: 6, style: { width: '100%' } }}
           />
         </Col>
-        <Col flex="1 1 0" style={{ minWidth: 0 }}>
+        <Col flex="0 0 20%" style={{ minWidth: 0 }}>
           <UserPickField
             name="receiver_id"
             nameField="receiver_name"

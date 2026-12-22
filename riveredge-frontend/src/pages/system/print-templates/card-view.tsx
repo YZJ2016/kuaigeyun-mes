@@ -635,7 +635,7 @@ const CardView: React.FC = () => {
           setPreviewContent('');
         }}
         footer={null}
-        width={900}
+        width={MODAL_CONFIG.L}
       >
         {currentTemplate && (
           <div>
@@ -679,7 +679,7 @@ const CardView: React.FC = () => {
           setCurrentTemplate(null);
         }}
         footer={null}
-        width={700}
+        width={MODAL_CONFIG.M}
       >
         {currentTemplate && (
           <div>
@@ -753,7 +753,7 @@ const CardView: React.FC = () => {
             {t('pages.system.printTemplates.submitRender')}
           </Button>,
         ]}
-        width={700}
+        width={MODAL_CONFIG.M}
       >
         {currentTemplate && (
           <div>

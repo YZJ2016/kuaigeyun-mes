@@ -579,7 +579,7 @@ const VariantAttributesPage: React.FC = () => {
         title={t('app.master-data.variantAttributes.loadPresetModalTitle')}
         open={presetModalVisible}
         onCancel={() => setPresetModalVisible(false)}
-        width={640}
+        width={MODAL_CONFIG.M}
         footer={[
           <Button {...rowActionKind('revoke')} key="cancel" onClick={() => setPresetModalVisible(false)}>
             {t('common.cancel')}

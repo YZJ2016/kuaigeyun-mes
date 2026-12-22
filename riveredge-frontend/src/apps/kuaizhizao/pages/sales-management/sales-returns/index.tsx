@@ -31,6 +31,7 @@ import { App, Button, Space, Table, Row, Col, Form as AntForm, InputNumber, Inpu
 import { ArrowLeftOutlined, EyeOutlined, CheckCircleOutlined, PlusOutlined, AppstoreAddOutlined, ImportOutlined, MoreOutlined, CopyOutlined, EditOutlined, PrinterOutlined } from '@ant-design/icons';
 import { theme as AntdTheme } from 'antd';
 import { UniTable, readPersistedUniTableViewType, type UniTableRequestMeta} from '../../../../../components/uni-table';
+import CodeField from '../../../../../components/code-field';
 import {
   UniTableStackedPrimaryCell,
   MaterialStackedCell,
@@ -180,6 +181,10 @@ import { capDocumentBatchPrintRows } from '../../../utils/documentBatchPrint';
 import { formatBusinessDateOnly, formatDateTime, formatQuantity, formatAmount } from '../../../../../utils/format';
 import { useNumericPrecision } from '../../../../../hooks/useNumericPrecision';
 import type { SalesReturnDeliveryPullLine, SalesReturnOrderPullLine } from '../../../services/warehouse-execution';
+import {
+  SALES_RETURN_CREATE_PREFILL_KEY,
+  takeCreateFormPrefill,
+} from '../../../services/document-push';
 import { QuantityWithUnitDisplay, buildDocumentLineDualQuantityFormColumns } from '../../../../../components/quantity-with-unit';
 import { pickDocumentLineDualQuantityFields } from '../../../../../utils/materialDualQuantity';
 import { extractProTableSort } from '../../../../../utils/tableQueryKey';
@@ -1214,6 +1219,8 @@ const SalesReturnsPage: React.FC = () => {
       return {
         line_no: Number(it.line_no) || index + 1,
         sales_delivery_item_id: it.sales_delivery_item_id ?? undefined,
+        // 订单行回链：销售订单取单带入，退货数量计入订单行
+        sales_order_item_id: it.sales_order_item_id ?? undefined,
         material_id: it.material_id,
         material_code: it.material_code || '',
         material_name: it.material_name || '',
@@ -1240,6 +1247,8 @@ const SalesReturnsPage: React.FC = () => {
   // 处理新增
   const handleCreate = () => {
     pendingCreateFormValuesRef.current = null;
+    // 手工新建不消费下推 / 取单预填，避免误带入旧来源数据
+    takeCreateFormPrefill(SALES_RETURN_CREATE_PREFILL_KEY);
     navigate(`${SALES_RETURN_LIST_PATH}/new`);
   };
 
@@ -1472,22 +1481,46 @@ const SalesReturnsPage: React.FC = () => {
     },
     isRowDisabled: (record) => !isPullLineSelectable(record),
     onConfirm: async (_keys, rows) => {
-      const selectedIds = rows
-        .filter((row) => isPullLineSelectable(row))
+      const selectable = rows.filter((row) => isPullLineSelectable(row));
+      const selectedIds = selectable
         .map((row) => Number(row.id))
         .filter((id) => id > 0);
       if (!selectedIds.length) {
         messageApi.warning(t('app.kuaizhizao.salesReturn.pull.selectLinesFirst'));
         return;
       }
-      try {
-        const res = await warehouseApi.salesReturn.pullFromSalesOrderItems(selectedIds);
-        messageApi.success(res.message || t('app.kuaizhizao.salesReturn.pullSuccess'));
-        pullFromSalesOrderQuery.closeModal();
-        invalidateMenuBadgeCounts();
-    actionRef.current?.reload();
-      } catch (error: unknown) {
-        messageApi.error(getApiErrorMessage(error, t('app.kuaizhizao.salesReturn.pullFailed')));
+      // 取单只打开新建页并带出原单数据，点保存才落库；跨多张来源单时先开第一张，其余再次取单
+      const firstSourceOrderId = Number(selectable[0]?.sales_order_id ?? 0);
+      const firstRows =
+        firstSourceOrderId > 0
+          ? selectable.filter((row) => Number(row.sales_order_id) === firstSourceOrderId)
+          : selectable;
+      pendingCreateFormValuesRef.current = {
+        customer_id: firstRows[0]?.customer_id,
+        customer_name: firstRows[0]?.customer_name,
+        return_time: dayjs(),
+        items: firstRows.map((row) => ({
+          sales_order_item_id: Number(row.id),
+          material_id: row.material_id,
+          material_code: row.material_code || '',
+          material_name: row.material_name || '',
+          material_spec: row.material_spec ?? undefined,
+          material_unit: row.unit || t('app.kuaizhizao.salesReturn.defaultUnit'),
+          return_quantity: Number(row.remaining_quantity ?? row.suggested_quantity ?? 0) || 0,
+          unit_price: Number(row.unit_price ?? 0) || 0,
+          tax_rate: Number(row.tax_rate ?? 0) || 0,
+          is_gift: Boolean(row.is_gift),
+          variant_attributes: parseVariantAttributesValue(row.variant_attributes),
+          aux_quantity:
+            row.remaining_aux_quantity != null ? Number(row.remaining_aux_quantity) : undefined,
+          aux_unit: row.aux_unit ?? undefined,
+        })),
+      };
+      pullFromSalesOrderQuery.closeModal();
+      formPageInitKeyRef.current = null;
+      navigate(`${SALES_RETURN_LIST_PATH}/new`);
+      if (new Set(selectable.map((row) => Number(row.sales_order_id))).size > 1) {
+        messageApi.info(t('components.uniPullQuery.multiSelectedFirstOnly'));
       }
     },
   });
@@ -1531,22 +1564,46 @@ const SalesReturnsPage: React.FC = () => {
     },
     isRowDisabled: (record) => !isPullLineSelectable(record),
     onConfirm: async (_keys, rows) => {
-      const selectedIds = rows
-        .filter((row) => isPullLineSelectable(row))
+      const selectable = rows.filter((row) => isPullLineSelectable(row));
+      const selectedIds = selectable
         .map((row) => Number(row.id))
         .filter((id) => id > 0);
       if (!selectedIds.length) {
         messageApi.warning(t('app.kuaizhizao.salesReturn.pull.selectLinesFirst'));
         return;
       }
-      try {
-        const res = await warehouseApi.salesReturn.pullFromSalesDeliveryItems(selectedIds);
-        messageApi.success(res.message || t('app.kuaizhizao.salesReturn.pullSuccess'));
-        pullFromSalesDeliveryQuery.closeModal();
-        invalidateMenuBadgeCounts();
-    actionRef.current?.reload();
-      } catch (error: unknown) {
-        messageApi.error(getApiErrorMessage(error, t('app.kuaizhizao.salesReturn.pullFailed')));
+      // 取单只打开新建页并带出原单数据，点保存才落库；跨多张来源单时先开第一张，其余再次取单
+      const firstSourceDeliveryId = Number(selectable[0]?.sales_delivery_id ?? 0);
+      const firstRows =
+        firstSourceDeliveryId > 0
+          ? selectable.filter((row) => Number(row.sales_delivery_id) === firstSourceDeliveryId)
+          : selectable;
+      pendingCreateFormValuesRef.current = {
+        customer_id: firstRows[0]?.customer_id,
+        customer_name: firstRows[0]?.customer_name,
+        return_time: dayjs(),
+        items: firstRows.map((row) => ({
+          sales_delivery_item_id: Number(row.id),
+          material_id: row.material_id,
+          material_code: row.material_code || '',
+          material_name: row.material_name || '',
+          material_spec: row.material_spec ?? undefined,
+          material_unit: row.unit || t('app.kuaizhizao.salesReturn.defaultUnit'),
+          return_quantity: Number(row.remaining_quantity ?? row.suggested_quantity ?? 0) || 0,
+          unit_price: Number(row.unit_price ?? 0) || 0,
+          tax_rate: Number(row.tax_rate ?? 0) || 0,
+          is_gift: Boolean(row.is_gift),
+          variant_attributes: parseVariantAttributesValue(row.variant_attributes),
+          aux_quantity:
+            row.remaining_aux_quantity != null ? Number(row.remaining_aux_quantity) : undefined,
+          aux_unit: row.aux_unit ?? undefined,
+        })),
+      };
+      pullFromSalesDeliveryQuery.closeModal();
+      formPageInitKeyRef.current = null;
+      navigate(`${SALES_RETURN_LIST_PATH}/new`);
+      if (new Set(selectable.map((row) => Number(row.sales_delivery_id))).size > 1) {
+        messageApi.info(t('components.uniPullQuery.multiSelectedFirstOnly'));
       }
     },
   });
@@ -1581,6 +1638,7 @@ const SalesReturnsPage: React.FC = () => {
         const rt = detail.return_time ? dayjs(detail.return_time) : dayjs();
         formRef.current?.resetFields?.();
         formRef.current?.setFieldsValue({
+          return_code: detail.return_code,
           customer_id: detail.customer_id,
           customer_name: detail.customer_name,
           customer_contact: detail.customer_contact,
@@ -1649,7 +1707,8 @@ const SalesReturnsPage: React.FC = () => {
     resetSalesReturnFormFieldValues();
     resetSelectedWarehouseId();
     formRef.current?.resetFields?.();
-    const pending = pendingCreateFormValuesRef.current;
+    const pending =
+      pendingCreateFormValuesRef.current ?? takeCreateFormPrefill(SALES_RETURN_CREATE_PREFILL_KEY);
     if (pending) {
       pendingCreateFormValuesRef.current = null;
       formRef.current?.setFieldsValue(pending);
@@ -1774,6 +1833,7 @@ const SalesReturnsPage: React.FC = () => {
           return;
         }
         await warehouseApi.salesReturn.update(String(saveId), {
+          return_code: standardValues.return_code,
           customer_id: standardValues.customer_id,
           customer_name:
             customerName || resolveSalesReturnSnapshotName(detail.customer_name),
@@ -2519,6 +2579,16 @@ const SalesReturnsPage: React.FC = () => {
           <div className="document-form-untitled-group">
             <Row gutter={SALES_FORM_ROW_GUTTER} wrap={false}>
               <Col {...salesReturnFifthCol(0)}>
+                <CodeField
+                  pageCode="kuaizhizao-sales-return"
+                  name="return_code"
+                  required
+                  formRef={formRef}
+                  documentId={isEditPage ? editRouteId : null}
+                  autoGenerateOnCreate={!isEditPage}
+                />
+              </Col>
+              <Col {...salesReturnFifthCol(1)}>
                 <ProForm.Item
                   name="customer_id"
                   label={t('app.kuaizhizao.salesReturn.customer')}
@@ -2549,7 +2619,7 @@ const SalesReturnsPage: React.FC = () => {
                 </ProForm.Item>
                 <ProFormText name="customer_name" hidden />
               </Col>
-              <Col {...salesReturnFifthCol(1)}>
+              <Col {...salesReturnFifthCol(2)}>
                 <UniWarehouseSelect
                   name="warehouse_id"
                   label={t('app.kuaizhizao.salesReturn.returnWarehouse')}
@@ -2563,7 +2633,7 @@ const SalesReturnsPage: React.FC = () => {
                 />
                 <ProFormText name="warehouse_name" hidden />
               </Col>
-              <Col {...salesReturnFifthCol(2)}>
+              <Col {...salesReturnFifthCol(3)}>
                 <ProFormDatePicker
                   name="return_time"
                   label={t('app.kuaizhizao.salesReturn.returnDate')}
@@ -2586,7 +2656,7 @@ const SalesReturnsPage: React.FC = () => {
                   initialValue={dayjs()}
                 />
               </Col>
-              <Col {...salesReturnFifthCol(3)}>
+              <Col {...salesReturnFifthCol(4)}>
                 <ProFormSelect
                   name="return_reason"
                   label={t('app.kuaizhizao.salesReturn.returnReason')}
@@ -2595,7 +2665,9 @@ const SalesReturnsPage: React.FC = () => {
                   fieldProps={{ showSearch: true, allowClear: true, loading: dictOptionsLoading }}
                 />
               </Col>
-              <Col {...salesReturnFifthCol(4)}>
+            </Row>
+            <Row gutter={SALES_FORM_ROW_GUTTER} wrap={false}>
+              <Col {...salesReturnFifthCol(0)}>
                 <ProFormSelect
                   name="return_type"
                   label={t('app.kuaizhizao.salesReturn.returnType')}
@@ -2604,30 +2676,28 @@ const SalesReturnsPage: React.FC = () => {
                   fieldProps={{ showSearch: true, allowClear: true, loading: dictOptionsLoading }}
                 />
               </Col>
-            </Row>
-            <Row gutter={SALES_FORM_ROW_GUTTER} wrap={false}>
-              <Col {...salesReturnFifthCol(0)}>
+              <Col {...salesReturnFifthCol(1)}>
                 <ProFormText
                   name="customer_order_no"
                   label={t('app.kuaizhizao.salesOrder.customerOrderNo')}
                   fieldProps={{ maxLength: 100 }}
                 />
               </Col>
-              <Col {...salesReturnFifthCol(1)}>
+              <Col {...salesReturnFifthCol(2)}>
                 <ProFormText
                   name="customer_contact"
                   label={t('field.customer.contactPerson')}
                   fieldProps={{ maxLength: 100 }}
                 />
               </Col>
-              <Col {...salesReturnFifthCol(2)}>
+              <Col {...salesReturnFifthCol(3)}>
                 <ProFormText
                   name="customer_phone"
                   label={t('field.customer.phone')}
                   fieldProps={{ maxLength: 50 }}
                 />
               </Col>
-              <Col {...salesReturnFifthCol(3)}>
+              <Col {...salesReturnFifthCol(4)}>
                 <ProFormSelect
                   name="shipping_method"
                   label={t('app.kuaizhizao.salesOrder.shippingMethod')}
@@ -2636,7 +2706,9 @@ const SalesReturnsPage: React.FC = () => {
                   fieldProps={{ showSearch: true, allowClear: true, loading: dictOptionsLoading }}
                 />
               </Col>
-              <Col {...salesReturnFifthCol(4)}>
+            </Row>
+            <Row gutter={SALES_FORM_ROW_GUTTER} wrap={false}>
+              <Col {...salesReturnFifthCol(0)}>
                 <ProFormText
                   name="tracking_number"
                   label={t('app.kuaizhizao.salesReturn.trackingNumber')}
@@ -2644,9 +2716,7 @@ const SalesReturnsPage: React.FC = () => {
                   fieldProps={{ maxLength: 100 }}
                 />
               </Col>
-            </Row>
-            <Row gutter={SALES_FORM_ROW_GUTTER} wrap={false}>
-              <Col {...salesReturnFifthCol(0)}>
+              <Col {...salesReturnFifthCol(1)}>
                 <DictionarySelect
                   dictionaryCode="CURRENCY"
                   name="currency_code"
@@ -2659,10 +2729,10 @@ const SalesReturnsPage: React.FC = () => {
                   }}
                 />
               </Col>
-              <Col {...salesReturnFifthCol(1)}>
+              <Col {...salesReturnFifthCol(2)}>
                 <SalesDocumentExchangeRateField baseCurrency={salesReturnBaseCurrency} />
               </Col>
-              <Col {...salesReturnFifthCol(2)}>
+              <Col {...salesReturnFifthCol(3)}>
                 <ProForm.Item
                   name="revenue_recognition"
                   label={t('field.document.ledgerRecognition')}
@@ -2671,7 +2741,7 @@ const SalesReturnsPage: React.FC = () => {
                   <UniDropdown options={revenueLedgerRecognitionOptions} style={{ width: '100%' }} />
                 </ProForm.Item>
               </Col>
-              <Col span={salesReturnFormColSpans[3] + salesReturnFormColSpans[4]}>
+              <Col {...salesReturnFifthCol(4)}>
                 <ProFormText
                   name="shipping_address"
                   label={t('app.kuaizhizao.salesReturn.shippingAddress')}
@@ -2685,7 +2755,7 @@ const SalesReturnsPage: React.FC = () => {
         <CustomFieldsFormSection
           customFields={salesReturnFormCustomFields}
           customFieldValues={salesReturnFormCustomFieldValues}
-          gridColumns={4}
+          gridColumns={5}
         />
       </DetailDrawerSection>
 

@@ -1,5 +1,6 @@
 import React, { forwardRef, useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
+import { useNavigate } from 'react-router-dom';
 import { App, InputNumber, Select } from 'antd';
 import { formatQuantity, formatBusinessDateOnly } from '../../../../../utils/format';
 import { resolveKuaizhizaoDocumentAction } from '../../../constants/documentActionRegistry';
@@ -30,6 +31,7 @@ import {
 } from '../../../services/warehouse-execution';
 import { getApiErrorMessage } from '../../../../../utils/errorHandler';
 import type { OutboundQuickPullKey } from './outboundPullEntryTypes';
+import { outboundWorkOrderEntryPath, outboundOutsourceEntryPath } from './outboundPaths';
 import type { SalesDeliveryCreateDraft } from './SalesDeliveryCreateModal';
 
 export type { OutboundQuickPullKey };
@@ -52,6 +54,17 @@ type PullSalesOrderCandidate = SalesDeliveryOrderPullLine;
 type PullShipmentNoticeCandidate = SalesDeliveryNoticePullLine;
 type PullDeliveryNoticeCandidate = DeliveryNoticePullLine;
 
+/** 独立录入页按一张来源单打开；跨来源多选时沿用“仅首条生效”的既有取单提示口径。 */
+function rowsBelongingToFirstSource<T>(
+  rows: T[],
+  sourceId: (row: T) => number | undefined,
+): { rows: T[]; omitted: boolean; sourceId?: number } {
+  const firstId = rows.map((row) => Number(sourceId(row))).find((id) => Number.isFinite(id) && id > 0);
+  if (firstId == null || !(firstId > 0)) return { rows: [], omitted: rows.length > 0 };
+  const kept = rows.filter((row) => Number(sourceId(row)) === firstId);
+  return { rows: kept, omitted: kept.length !== rows.length, sourceId: firstId };
+}
+
 type OutboundQuickPullModalsProps = {
   onSuccess?: (detail?: OutboundQuickPullSuccessDetail) => void;
 };
@@ -59,6 +72,7 @@ type OutboundQuickPullModalsProps = {
 const OutboundQuickPullModals = forwardRef<OutboundQuickPullModalsRef, OutboundQuickPullModalsProps>(
   ({ onSuccess }, ref) => {
     const { t } = useTranslation();
+    const navigate = useNavigate();
     const { message: messageApi } = App.useApp();
     const invalidateMenuBadgeCounts = useInvalidateMenuBadgeCounts();
     const pullFromWorkOrderAction = resolveKuaizhizaoDocumentAction(t, 'outbound.pull_from_work_order');
@@ -141,44 +155,26 @@ const OutboundQuickPullModals = forwardRef<OutboundQuickPullModalsRef, OutboundQ
       },
       isRowDisabled: (record) => !isPullLineSelectable(record),
       onConfirm: async (_keys, rows) => {
-        const selectedIds = rows
-          .filter((row) => isPullLineSelectable(row))
-          .map((row) => Number(row.id))
-          .filter((id) => id > 0);
-        if (!selectedIds.length) {
+        const selectable = rows.filter((row) => isPullLineSelectable(row));
+        if (!selectable.length) {
           messageApi.warning(t('app.kuaizhizao.warehouseOutbound.pull.wo.selectLinesFirst'));
           return;
         }
-        try {
-          const res = await warehouseApi.productionPicking.pullFromWorkOrderItems(selectedIds);
-          messageApi.success(
-            res.message ||
-              t('app.kuaizhizao.shipmentNotice.createFromSourceSuccess', {
-                source: pullFromWorkOrderAction.sourceLabel,
-                target: pullFromWorkOrderAction.targetLabel,
-              }),
-          );
-          pullFromWorkOrderQuery.closeModal();
-          invalidateMenuBadgeCounts();
-          const pickingId = Number(res.picking_id ?? res.pickings?.[0]?.picking_id ?? 0);
-          onSuccess?.({
-            pullKey: 'work_order',
-            createdCount: res.pickings?.length ?? selectedIds.length,
-            pickingId: pickingId > 0 ? pickingId : undefined,
-            pickingCode:
-              String(res.picking_code ?? res.pickings?.[0]?.picking_code ?? '').trim() || undefined,
-          });
-        } catch (error: unknown) {
-          messageApi.error(
-            getApiErrorMessage(
-              error,
-              t('app.kuaizhizao.shipmentNotice.createFromSourceFailed', {
-                source: pullFromWorkOrderAction.sourceLabel,
-                target: pullFromWorkOrderAction.targetLabel,
-              }),
-            ),
-          );
+        const source = rowsBelongingToFirstSource(selectable, (row) => row.work_order_id);
+        if (!source.sourceId || !source.rows.length) {
+          messageApi.warning(t('app.kuaizhizao.warehouseOutbound.pull.wo.selectLinesFirst'));
+          return;
         }
+        if (source.omitted) {
+          messageApi.info(t('components.uniPullQuery.multiSelectedFirstOnly'));
+        }
+        const selectedMaterialIds = source.rows
+          .map((row) => Number(row.material_id))
+          .filter((id) => id > 0);
+        pullFromWorkOrderQuery.closeModal();
+        navigate(outboundWorkOrderEntryPath(source.sourceId), {
+          state: { selectedMaterialIds },
+        });
       },
     });
 
@@ -431,34 +427,109 @@ const OutboundQuickPullModals = forwardRef<OutboundQuickPullModalsRef, OutboundQ
           }
           lineWarehouses[id] = wh;
         }
-        try {
-          const res = await warehouseApi.salesDelivery.pullFromShipmentNoticeItems(selectedIds, {
-            lineWarehouses,
-            pushMode: 'draft',
+        const draftItems: Array<Record<string, unknown>> = [];
+        for (const row of selectedRows) {
+          const id = Number(row.id);
+          if (!Number.isFinite(id) || id <= 0) continue;
+          const qty = Number(row.remaining_quantity ?? row.suggested_quantity ?? 0);
+          if (!(qty > 0)) continue;
+          const remainingAux =
+            row.remaining_aux_quantity != null ? Number(row.remaining_aux_quantity) : NaN;
+          const auxQuantity = Number.isFinite(remainingAux) ? remainingAux : undefined;
+          draftItems.push({
+            shipment_notice_item_id: id,
+            sales_order_item_id:
+              row.sales_order_item_id != null && Number(row.sales_order_item_id) > 0
+                ? Number(row.sales_order_item_id)
+                : undefined,
+            line_no: row.line_no != null && Number(row.line_no) > 0 ? Number(row.line_no) : undefined,
+            material_id: row.material_id,
+            material_code: row.material_code,
+            material_name: row.material_name,
+            material_spec: row.material_spec ?? undefined,
+            material_model:
+              row.material_model != null ? String(row.material_model).trim() || undefined : undefined,
+            partner_material_code:
+              row.partner_material_code != null ? String(row.partner_material_code).trim() : '',
+            partner_material_name:
+              row.partner_material_name != null ? String(row.partner_material_name).trim() : '',
+            material_unit: row.unit,
+            delivery_quantity: qty,
+            unit_price: Number(row.unit_price ?? 0),
+            tax_rate: Number(row.tax_rate ?? 0),
+            warehouse_id: lineWarehouses[id],
+            warehouse_name:
+              salesDeliveryPullWarehouseOptions.find((opt) => Number(opt.value) === Number(lineWarehouses[id]))
+                ?.label ?? row.warehouse_name ?? undefined,
+            customer_order_no:
+              row.customer_order_no != null && String(row.customer_order_no).trim()
+                ? String(row.customer_order_no).trim()
+                : undefined,
+            notes: row.line_notes != null && String(row.line_notes).trim() ? String(row.line_notes) : undefined,
+            is_gift: Boolean(row.is_gift),
+            gift_ref_unit_price:
+              row.gift_ref_unit_price != null && Number.isFinite(Number(row.gift_ref_unit_price))
+                ? Number(row.gift_ref_unit_price)
+                : undefined,
+            variant_attributes: row.variant_attributes ?? undefined,
+            aux_quantity: auxQuantity,
+            aux_unit: row.aux_unit != null ? String(row.aux_unit).trim() || undefined : undefined,
+            unit_conversion_rate:
+              row.unit_conversion_rate != null && Number.isFinite(Number(row.unit_conversion_rate))
+                ? Number(row.unit_conversion_rate)
+                : undefined,
           });
-          messageApi.success(
-            res.message ||
-              t('app.kuaizhizao.shipmentNotice.createFromSourceSuccess', {
-                source: pullFromShipmentNoticeAction.sourceLabel,
-                target: pullFromShipmentNoticeAction.targetLabel,
-              }),
-          );
-          pullFromShipmentNoticeQuery.closeModal();
-          onSuccess?.({
-            pullKey: 'shipment_notice',
-            createdCount: res.deliveries?.length ?? selectedIds.length,
-          });
-        } catch (error: unknown) {
-          messageApi.error(
-            getApiErrorMessage(
-              error,
-              t('app.kuaizhizao.shipmentNotice.createFromSourceFailed', {
-                source: pullFromShipmentNoticeAction.sourceLabel,
-                target: pullFromShipmentNoticeAction.targetLabel,
-              }),
-            ),
-          );
         }
+        if (!draftItems.length) {
+          messageApi.warning(t('app.kuaizhizao.warehouseOutbound.pull.snSelectLinesFirst'));
+          return;
+        }
+        const orderIds = [
+          ...new Set(selectedRows.map((row) => Number(row.sales_order_id)).filter((id) => id > 0)),
+        ];
+        const orderCodes = [
+          ...new Set(selectedRows.map((row) => String(row.sales_order_code ?? '').trim()).filter(Boolean)),
+        ];
+        const noticeCodes = [
+          ...new Set(selectedRows.map((row) => String(row.notice_code ?? '').trim()).filter(Boolean)),
+        ];
+        const headerRow = selectedRows[0];
+        pullFromShipmentNoticeQuery.closeModal();
+        onSuccess?.({
+          pullKey: 'shipment_notice',
+          createdCount: 0,
+          salesDeliveryDraft: {
+            salesOrderId: orderIds.length === 1 ? orderIds[0] : orderIds[0] ?? null,
+            salesOrderCode: orderCodes.length === 1 ? orderCodes[0] : orderCodes[0] ?? '',
+            customerOrderNo:
+              headerRow?.customer_order_no != null && String(headerRow.customer_order_no).trim()
+                ? String(headerRow.customer_order_no).trim()
+                : undefined,
+            customerId: headerRow?.customer_id,
+            customerName: headerRow?.customer_name,
+            customerContact:
+              headerRow?.customer_contact != null ? String(headerRow.customer_contact) : undefined,
+            customerPhone:
+              headerRow?.customer_phone != null ? String(headerRow.customer_phone) : undefined,
+            currencyCode:
+              headerRow?.currency_code != null ? String(headerRow.currency_code) : undefined,
+            exchangeRate:
+              headerRow?.exchange_rate != null && Number.isFinite(Number(headerRow.exchange_rate))
+                ? Number(headerRow.exchange_rate)
+                : undefined,
+            shippingAddress:
+              headerRow?.shipping_address != null ? String(headerRow.shipping_address) : undefined,
+            shippingMethod:
+              headerRow?.shipping_method != null ? String(headerRow.shipping_method) : undefined,
+            priceType: headerRow?.price_type,
+            notes: noticeCodes.length
+              ? t('app.kuaizhizao.warehouseOutbound.pull.shipmentNoticeComposeNotes', {
+                  codes: noticeCodes.join(' '),
+                })
+              : undefined,
+            items: draftItems,
+          },
+        });
       },
     });
 
@@ -544,36 +615,26 @@ const OutboundQuickPullModals = forwardRef<OutboundQuickPullModalsRef, OutboundQ
       },
       isRowDisabled: (record) => !isPullLineSelectable(record),
       onConfirm: async (_keys, rows) => {
-        const selectedIds = rows
-          .filter((row) => isPullLineSelectable(row))
-          .map((row) => Number(row.id))
-          .filter((id) => id > 0);
-        if (!selectedIds.length) {
+        const selectable = rows.filter((row) => isPullLineSelectable(row));
+        if (!selectable.length) {
           messageApi.warning(t('app.kuaizhizao.warehouseOutbound.pull.os.selectLinesFirst'));
           return;
         }
-        try {
-          const res = await warehouseApi.outsourceIssue.pullFromWorkOrderItems(selectedIds);
-          messageApi.success(
-            res.message ||
-              t('app.kuaizhizao.shipmentNotice.createFromSourceSuccess', {
-                source: pullFromOutsourceWorkOrderAction.sourceLabel,
-                target: pullFromOutsourceWorkOrderAction.targetLabel,
-              }),
-          );
-          pullFromOutsourceWorkOrderQuery.closeModal();
-          onSuccess();
-        } catch (error: unknown) {
-          messageApi.error(
-            getApiErrorMessage(
-              error,
-              t('app.kuaizhizao.shipmentNotice.createFromSourceFailed', {
-                source: pullFromOutsourceWorkOrderAction.sourceLabel,
-                target: pullFromOutsourceWorkOrderAction.targetLabel,
-              }),
-            ),
-          );
+        const source = rowsBelongingToFirstSource(selectable, (row) => row.outsource_work_order_id);
+        if (!source.sourceId || !source.rows.length) {
+          messageApi.warning(t('app.kuaizhizao.warehouseOutbound.pull.os.selectLinesFirst'));
+          return;
         }
+        if (source.omitted) {
+          messageApi.info(t('components.uniPullQuery.multiSelectedFirstOnly'));
+        }
+        const selectedMaterialIds = source.rows
+          .map((row) => Number(row.material_id))
+          .filter((id) => id > 0);
+        pullFromOutsourceWorkOrderQuery.closeModal();
+        navigate(outboundOutsourceEntryPath(source.sourceId), {
+          state: { selectedMaterialIds },
+        });
       },
     });
 

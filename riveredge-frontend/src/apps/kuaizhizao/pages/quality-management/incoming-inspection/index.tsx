@@ -38,6 +38,7 @@ import {
   Empty,
   Spin,
   Table,
+  type TableColumnsType,
   Typography,
   InputNumber,
 } from 'antd';
@@ -242,6 +243,12 @@ interface IncomingInspection {
     update?: { allowed?: boolean; reason?: string };
   };
 }
+
+type BatchInboundPreviewRow = {
+  inspection: IncomingInspection;
+  preview: PushPreviewResponse & { warehouse_id?: number };
+  quantity: number;
+};
 
 const IncomingInspectionPage: React.FC = () => {
   const navigate = useNavigate();
@@ -451,6 +458,14 @@ const IncomingInspectionPage: React.FC = () => {
   const [pushInboundPreviewSourceId, setPushInboundPreviewSourceId] = useState<number | null>(null);
   const [pushInboundPreviewData, setPushInboundPreviewData] = useState<PushPreviewResponse | null>(null);
   const [pushInboundPreviewQuantity, setPushInboundPreviewQuantity] = useState(0);
+  const [batchInboundPreviewOpen, setBatchInboundPreviewOpen] = useState(false);
+  const [batchInboundPreviewLoading, setBatchInboundPreviewLoading] = useState(false);
+  const [batchInboundPreviewConfirming, setBatchInboundPreviewConfirming] = useState(false);
+  const [batchInboundPreviewRows, setBatchInboundPreviewRows] = useState<BatchInboundPreviewRow[]>([]);
+  const [batchReturnPreviewOpen, setBatchReturnPreviewOpen] = useState(false);
+  const [batchReturnPreviewLoading, setBatchReturnPreviewLoading] = useState(false);
+  const [batchReturnPreviewConfirming, setBatchReturnPreviewConfirming] = useState(false);
+  const [batchReturnPreviewRows, setBatchReturnPreviewRows] = useState<BatchInboundPreviewRow[]>([]);
 
   /** 已入库补检：未配置 IQC 物料须临时选择检验方案 */
   const [postedRecheckPlanModalOpen, setPostedRecheckPlanModalOpen] = useState(false);
@@ -886,6 +901,30 @@ const IncomingInspectionPage: React.FC = () => {
       pull_incoming_inspection?: { allowed?: boolean; reason?: string };
     };
   };
+  type IncomingPullSaveKind = 'purchase_order' | 'purchase_receipt' | 'posted_receipt' | 'customer_material';
+
+  const [pullSaveOpen, setPullSaveOpen] = useState(false);
+  const [pullSaveSubmitting, setPullSaveSubmitting] = useState(false);
+  const [pullSaveKind, setPullSaveKind] = useState<IncomingPullSaveKind | null>(null);
+  const [pullSaveRows, setPullSaveRows] = useState<PullSourceCandidate[]>([]);
+
+  const openIncomingPullSave = useCallback((kind: IncomingPullSaveKind, rows: PullSourceCandidate[]) => {
+    setPullSaveKind(kind);
+    setPullSaveRows(rows);
+    setPullSaveSubmitting(false);
+    setPullSaveOpen(true);
+  }, []);
+
+  const resetIncomingPullSave = useCallback(() => {
+    setPullSaveOpen(false);
+    setPullSaveKind(null);
+    setPullSaveRows([]);
+  }, []);
+
+  const closeIncomingPullSave = useCallback(() => {
+    if (pullSaveSubmitting) return;
+    resetIncomingPullSave();
+  }, [pullSaveSubmitting, resetIncomingPullSave]);
 
   const purchaseOrderPullColumns = useMemo(
     () => buildIncomingPurchaseOrderPullColumns(t),
@@ -966,39 +1005,13 @@ const IncomingInspectionPage: React.FC = () => {
     },
     isRowDisabled: (row) => !isPullIncomingInspectionSelectable(row),
     onConfirm: async (_keys, rows) => {
-      const selectedIds = rows
-        .filter((row) => isPullIncomingInspectionSelectable(row))
-        .map((row) => Number(row.id))
-        .filter((id) => id > 0);
-      if (!selectedIds.length) {
+      const selectedRows = rows.filter((row) => isPullIncomingInspectionSelectable(row) && Number(row.id) > 0);
+      if (!selectedRows.length) {
         messageApi.warning(t('app.kuaizhizao.quality.incoming.form.selectPurchaseOrder'));
         return;
       }
-      try {
-        const createdRows: unknown[] = [];
-        let count = 0;
-        for (const orderId of selectedIds) {
-          const created = await qualityApi.incomingInspection.createFromPurchaseOrder(orderId);
-          createdRows.push(created);
-          count += Array.isArray(created) ? created.length : 0;
-        }
-        if (!count) {
-          messageApi.warning(t('app.kuaizhizao.quality.incoming.messages.createFailed'));
-          return;
-        }
-        const linked = await linkCreatedInspections(createdRows);
-        if (linked) return;
-        messageApi.success(
-          t('app.kuaizhizao.quality.incoming.messages.createFromPurchaseOrderSuccess', {
-            count,
-          }),
-        );
-        pullFromPurchaseOrderQuery.closeModal();
-        invalidateStats();
-        actionRef.current?.reload();
-      } catch (error: unknown) {
-        messageApi.error(getApiErrorMessage(error, t('app.kuaizhizao.quality.incoming.messages.createFailed')));
-      }
+      pullFromPurchaseOrderQuery.closeModal();
+      openIncomingPullSave('purchase_order', selectedRows);
     },
   });
 
@@ -1036,35 +1049,13 @@ const IncomingInspectionPage: React.FC = () => {
     },
     isRowDisabled: (row) => !isPullIncomingInspectionSelectable(row),
     onConfirm: async (_keys, rows) => {
-      const selectedIds = rows
-        .filter((row) => isPullIncomingInspectionSelectable(row))
-        .map((row) => Number(row.id))
-        .filter((id) => id > 0);
-      if (!selectedIds.length) {
+      const selectedRows = rows.filter((row) => isPullIncomingInspectionSelectable(row) && Number(row.id) > 0);
+      if (!selectedRows.length) {
         messageApi.warning(t('app.kuaizhizao.quality.incoming.form.selectReceipt'));
         return;
       }
-      try {
-        const createdRows: unknown[] = [];
-        let count = 0;
-        for (const receiptId of selectedIds) {
-          const created = await qualityApi.incomingInspection.createFromPurchaseReceipt(String(receiptId));
-          createdRows.push(created);
-          count += Array.isArray(created) ? created.length : 0;
-        }
-        if (!count) {
-          messageApi.warning(t('app.kuaizhizao.quality.incoming.messages.createFailed'));
-          return;
-        }
-        const linked = await linkCreatedInspections(createdRows);
-        if (linked) return;
-        messageApi.success(t('app.kuaizhizao.quality.incoming.messages.createSuccess'));
-        pullFromPurchaseReceiptQuery.closeModal();
-        invalidateStats();
-    actionRef.current?.reload();
-      } catch (error: unknown) {
-        messageApi.error(getApiErrorMessage(error, t('app.kuaizhizao.quality.incoming.messages.createFailed')));
-      }
+      pullFromPurchaseReceiptQuery.closeModal();
+      openIncomingPullSave('purchase_receipt', selectedRows);
     },
   });
 
@@ -1188,16 +1179,8 @@ const IncomingInspectionPage: React.FC = () => {
         await openPostedRecheckPlanModal(selectedIds);
         return;
       }
-      try {
-        const ok = await createFromPostedReceipts(selectedIds);
-        if (ok) {
-          pullFromPostedPurchaseReceiptQuery.closeModal();
-          invalidateStats();
-    actionRef.current?.reload();
-        }
-      } catch (error: unknown) {
-        messageApi.error(getApiErrorMessage(error, t('app.kuaizhizao.quality.incoming.messages.createFailed')));
-      }
+      pullFromPostedPurchaseReceiptQuery.closeModal();
+      openIncomingPullSave('posted_receipt', selected);
     },
   });
 
@@ -1251,31 +1234,13 @@ const IncomingInspectionPage: React.FC = () => {
     },
     isRowDisabled: (row) => !isPullIncomingInspectionSelectable(row),
     onConfirm: async (_keys, rows) => {
-      const selectedIds = rows
-        .filter((row) => isPullIncomingInspectionSelectable(row))
-        .map((row) => Number(row.id))
-        .filter((id) => id > 0);
-      if (!selectedIds.length) {
+      const selectedRows = rows.filter((row) => isPullIncomingInspectionSelectable(row) && Number(row.id) > 0);
+      if (!selectedRows.length) {
         messageApi.warning(t('app.kuaizhizao.quality.incoming.form.selectCustomerMaterial'));
         return;
       }
-      try {
-        let count = 0;
-        for (const registrationId of selectedIds) {
-          const created = await qualityApi.incomingInspection.createFromCustomerMaterial(String(registrationId));
-          count += Array.isArray(created) ? created.length : 0;
-        }
-        if (!count) {
-          messageApi.warning(t('app.kuaizhizao.quality.incoming.messages.createFailed'));
-          return;
-        }
-        messageApi.success(t('app.kuaizhizao.quality.incoming.messages.createFromCustomerMaterialSuccess'));
-        pullFromCustomerMaterialQuery.closeModal();
-        invalidateStats();
-    actionRef.current?.reload();
-      } catch (error: unknown) {
-        messageApi.error(getApiErrorMessage(error, t('app.kuaizhizao.quality.incoming.messages.createFailed')));
-      }
+      pullFromCustomerMaterialQuery.closeModal();
+      openIncomingPullSave('customer_material', selectedRows);
     },
   });
   useNewShortcut(
@@ -1309,6 +1274,81 @@ const IncomingInspectionPage: React.FC = () => {
       pullFromPurchaseOrderQuery.openModal,
     ],
   );
+
+  const handleIncomingPullSaveConfirm = async () => {
+    if (!pullSaveKind || !pullSaveRows.length) return;
+    const selectedIds = pullSaveRows.map((row) => Number(row.id)).filter((id) => id > 0);
+    if (!selectedIds.length) return;
+    setPullSaveSubmitting(true);
+    try {
+      if (pullSaveKind === 'posted_receipt') {
+        const ok = await createFromPostedReceipts(selectedIds);
+        if (!ok) return;
+        resetIncomingPullSave();
+        invalidateStats();
+        actionRef.current?.reload();
+        return;
+      }
+
+      const createdRows: unknown[] = [];
+      let count = 0;
+      if (pullSaveKind === 'purchase_order') {
+        for (const orderId of selectedIds) {
+          const created = await qualityApi.incomingInspection.createFromPurchaseOrder(orderId);
+          createdRows.push(created);
+          count += Array.isArray(created) ? created.length : 0;
+        }
+      } else if (pullSaveKind === 'purchase_receipt') {
+        for (const receiptId of selectedIds) {
+          const created = await qualityApi.incomingInspection.createFromPurchaseReceipt(String(receiptId));
+          createdRows.push(created);
+          count += Array.isArray(created) ? created.length : 0;
+        }
+      } else {
+        for (const registrationId of selectedIds) {
+          const created = await qualityApi.incomingInspection.createFromCustomerMaterial(String(registrationId));
+          count += Array.isArray(created) ? created.length : 0;
+        }
+      }
+      if (!count) {
+        messageApi.warning(t('app.kuaizhizao.quality.incoming.messages.createFailed'));
+        return;
+      }
+      if (pullSaveKind === 'purchase_order' || pullSaveKind === 'purchase_receipt') {
+        const linked = await linkCreatedInspections(createdRows);
+        if (linked) {
+          resetIncomingPullSave();
+          return;
+        }
+      }
+      if (pullSaveKind === 'purchase_order') {
+        messageApi.success(
+          t('app.kuaizhizao.quality.incoming.messages.createFromPurchaseOrderSuccess', { count }),
+        );
+      } else if (pullSaveKind === 'customer_material') {
+        messageApi.success(t('app.kuaizhizao.quality.incoming.messages.createFromCustomerMaterialSuccess'));
+      } else {
+        messageApi.success(t('app.kuaizhizao.quality.incoming.messages.createSuccess'));
+      }
+      resetIncomingPullSave();
+      invalidateStats();
+      actionRef.current?.reload();
+    } catch (error: unknown) {
+      messageApi.error(getApiErrorMessage(error, t('app.kuaizhizao.quality.incoming.messages.createFailed')));
+    } finally {
+      setPullSaveSubmitting(false);
+    }
+  };
+
+  const pullSaveColumns = useMemo<TableColumnsType<PullSourceCandidate>>(() => {
+    const columns =
+      pullSaveKind === 'purchase_order'
+        ? purchaseOrderPullColumns
+        : pullSaveKind === 'customer_material'
+          ? customerMaterialPullColumns
+          : purchaseReceiptPullColumns;
+    return columns as unknown as TableColumnsType<PullSourceCandidate>;
+  }, [customerMaterialPullColumns, purchaseOrderPullColumns, purchaseReceiptPullColumns, pullSaveKind]);
 
   // 处理创建不合格品记录
   const handleCreateDefect = (record: IncomingInspection) => {
@@ -1374,65 +1414,140 @@ const IncomingInspectionPage: React.FC = () => {
     t,
   ]);
 
-  const batchPushInboundDirect = async (rows: IncomingInspection[]) => {
-    let ok = 0;
-    let fail = 0;
-    for (const row of rows) {
-      if (!row.id || row.capabilities?.push_inbound?.allowed !== true) continue;
-      try {
-        const preview = await qualityApi.incomingInspection.previewPushToPurchaseReceipt(String(row.id));
-        const maxQty = Number(preview.items?.[0]?.max_push_quantity ?? 0);
-        if (!Number.isFinite(maxQty) || maxQty <= 0) {
-          fail += 1;
-          continue;
-        }
-        const warehouseId =
-          preview.warehouse_id ?? preview.items?.[0]?.warehouse_id;
-        await qualityApi.incomingInspection.pushToPurchaseReceipt(String(row.id), {
-          quantity: maxQty,
-          warehouse_id: warehouseId,
-        });
-        ok += 1;
-      } catch {
-        fail += 1;
-      }
-    }
-    if (ok > 0) {
-      messageApi.success(t('app.kuaizhizao.quality.incoming.batchPushInboundSuccess', { count: ok }));
-    }
-    if (fail > 0) {
-      messageApi.warning(t('app.kuaizhizao.quality.incoming.batchPushPartialFailed', { count: fail }));
-    }
-    invalidateStats();
-    actionRef.current?.reload();
+  const resetBatchInboundPreview = () => {
+    setBatchInboundPreviewOpen(false);
+    setBatchInboundPreviewRows([]);
   };
 
-  const batchPushPurchaseReturnDirect = async (rows: IncomingInspection[]) => {
+  const openBatchPushInboundPreview = async (rows: IncomingInspection[]) => {
+    const candidates = rows.filter((row) => row.id && row.capabilities?.push_inbound?.allowed === true);
+    if (!candidates.length) return;
+    setBatchInboundPreviewOpen(true);
+    setBatchInboundPreviewLoading(true);
+    setBatchInboundPreviewConfirming(false);
+    setBatchInboundPreviewRows([]);
+    try {
+      const previewRows: BatchInboundPreviewRow[] = [];
+      for (const inspection of candidates) {
+        const preview = (await qualityApi.incomingInspection.previewPushToPurchaseReceipt(
+          String(inspection.id),
+        )) as PushPreviewResponse & { warehouse_id?: number };
+        const maxQty = Number(preview.items?.[0]?.max_push_quantity ?? 0);
+        previewRows.push({
+          inspection,
+          preview,
+          quantity: Number.isFinite(maxQty) && maxQty > 0 ? maxQty : 0,
+        });
+      }
+      setBatchInboundPreviewRows(previewRows);
+    } catch (error: any) {
+      messageApi.error(error?.message || t('app.kuaizhizao.purchaseReturn.pull.previewFailed'));
+      resetBatchInboundPreview();
+    } finally {
+      setBatchInboundPreviewLoading(false);
+    }
+  };
+
+  const handleBatchPushInboundConfirm = async () => {
     let ok = 0;
     let fail = 0;
-    for (const row of rows) {
-      if (!row.id || row.capabilities?.push_purchase_return?.allowed !== true) continue;
-      try {
-        const preview = await qualityApi.incomingInspection.previewPushToPurchaseReturn(String(row.id));
-        const maxQty = Number(preview.items?.[0]?.max_push_quantity ?? 0);
-        if (!Number.isFinite(maxQty) || maxQty <= 0) {
+    setBatchInboundPreviewConfirming(true);
+    try {
+      for (const row of batchInboundPreviewRows) {
+        const qty = Number(row.quantity);
+        const maxQty = Number(row.preview.items?.[0]?.max_push_quantity ?? 0);
+        if (!row.inspection.id || !Number.isFinite(qty) || qty <= 0 || qty > maxQty) continue;
+        try {
+          const warehouseId = row.preview.warehouse_id ?? row.preview.items?.[0]?.warehouse_id;
+          await qualityApi.incomingInspection.pushToPurchaseReceipt(String(row.inspection.id), {
+            quantity: qty,
+            warehouse_id: warehouseId,
+          });
+          ok += 1;
+        } catch {
           fail += 1;
-          continue;
         }
-        await qualityApi.incomingInspection.pushToPurchaseReturn(String(row.id), { quantity: maxQty });
-        ok += 1;
-      } catch {
-        fail += 1;
       }
+      if (ok > 0) {
+        messageApi.success(t('app.kuaizhizao.quality.incoming.batchPushInboundSuccess', { count: ok }));
+      }
+      if (fail > 0) {
+        messageApi.warning(t('app.kuaizhizao.quality.incoming.batchPushPartialFailed', { count: fail }));
+      }
+      if (ok > 0) {
+        resetBatchInboundPreview();
+        invalidateStats();
+        actionRef.current?.reload();
+      }
+    } finally {
+      setBatchInboundPreviewConfirming(false);
     }
-    if (ok > 0) {
-      messageApi.success(t('app.kuaizhizao.quality.incoming.batchPushReturnSuccess', { count: ok }));
+  };
+
+  const resetBatchReturnPreview = () => {
+    setBatchReturnPreviewOpen(false);
+    setBatchReturnPreviewRows([]);
+  };
+
+  const openBatchPushReturnPreview = async (rows: IncomingInspection[]) => {
+    const candidates = rows.filter((row) => row.id && row.capabilities?.push_purchase_return?.allowed === true);
+    if (!candidates.length) return;
+    setBatchReturnPreviewOpen(true);
+    setBatchReturnPreviewLoading(true);
+    setBatchReturnPreviewConfirming(false);
+    setBatchReturnPreviewRows([]);
+    try {
+      const previewRows: BatchInboundPreviewRow[] = [];
+      for (const inspection of candidates) {
+        const preview = (await qualityApi.incomingInspection.previewPushToPurchaseReturn(
+          String(inspection.id),
+        )) as PushPreviewResponse & { warehouse_id?: number };
+        const maxQty = Number(preview.items?.[0]?.max_push_quantity ?? 0);
+        previewRows.push({
+          inspection,
+          preview,
+          quantity: Number.isFinite(maxQty) && maxQty > 0 ? maxQty : 0,
+        });
+      }
+      setBatchReturnPreviewRows(previewRows);
+    } catch (error: any) {
+      messageApi.error(error?.message || t('app.kuaizhizao.purchaseReturn.pull.previewFailed'));
+      resetBatchReturnPreview();
+    } finally {
+      setBatchReturnPreviewLoading(false);
     }
-    if (fail > 0) {
-      messageApi.warning(t('app.kuaizhizao.quality.incoming.batchPushPartialFailed', { count: fail }));
+  };
+
+  const handleBatchPushReturnConfirm = async () => {
+    let ok = 0;
+    let fail = 0;
+    setBatchReturnPreviewConfirming(true);
+    try {
+      for (const row of batchReturnPreviewRows) {
+        const qty = Number(row.quantity);
+        const maxQty = Number(row.preview.items?.[0]?.max_push_quantity ?? 0);
+        if (!row.inspection.id || !Number.isFinite(qty) || qty <= 0 || qty > maxQty) continue;
+        try {
+          await qualityApi.incomingInspection.pushToPurchaseReturn(String(row.inspection.id), { quantity: qty });
+          ok += 1;
+        } catch {
+          fail += 1;
+        }
+      }
+      if (ok > 0) {
+        messageApi.success(t('app.kuaizhizao.quality.incoming.batchPushReturnSuccess', { count: ok }));
+      }
+      if (fail > 0) {
+        messageApi.warning(t('app.kuaizhizao.quality.incoming.batchPushPartialFailed', { count: fail }));
+      }
+      if (ok > 0) {
+        resetBatchReturnPreview();
+        invalidateStats();
+        actionRef.current?.reload();
+      }
+    } finally {
+      setBatchReturnPreviewConfirming(false);
     }
-    invalidateStats();
-    actionRef.current?.reload();
   };
 
   const toolbarPushMenuItems = useMemo(
@@ -1441,7 +1556,7 @@ const IncomingInspectionPage: React.FC = () => {
         {
           key: 'push-inbound',
           label: pushToInboundAction.label,
-          disabled: !selectedIncomingForToolbar || !canPushInboundToolbar,
+          disabled: !canPushInboundToolbar,
           title:
             selectedIncomingForToolbar && !canPushInboundToolbar
               ? !inboundPerms.canCreate
@@ -1457,13 +1572,13 @@ const IncomingInspectionPage: React.FC = () => {
               void openPushInboundPreview(selectedIncomingForToolbar);
               return;
             }
-            void batchPushInboundDirect(selectedRecordsForBatch);
+            void openBatchPushInboundPreview(selectedRecordsForBatch);
           },
         },
         {
           key: 'push-purchase-return',
           label: pushToPurchaseReturnAction.label,
-          disabled: !selectedIncomingForToolbar || !canPushPurchaseReturnToolbar,
+          disabled: !canPushPurchaseReturnToolbar,
           title:
             selectedIncomingForToolbar && !canPushPurchaseReturnToolbar
               ? qualityInspectionCapabilityReasonMessage(
@@ -1477,7 +1592,7 @@ const IncomingInspectionPage: React.FC = () => {
               void pushPurchaseReturnDirect(selectedIncomingForToolbar);
               return;
             }
-            void batchPushPurchaseReturnDirect(selectedRecordsForBatch);
+            void openBatchPushReturnPreview(selectedRecordsForBatch);
           },
         },
       ]),
@@ -2328,7 +2443,7 @@ const IncomingInspectionPage: React.FC = () => {
         destroyOnHidden
         zIndex={postedRecheckPlanModalZIndex}
         confirmLoading={postedRecheckCreating}
-        okText={t('app.kuaizhizao.quality.incoming.pull.ok')}
+        okText={t('common.save')}
         cancelText={t('common.cancel')}
         onCancel={() => {
           setPostedRecheckPlanModalOpen(false);
@@ -2388,12 +2503,34 @@ const IncomingInspectionPage: React.FC = () => {
       />
 
       <Modal
+        title={t('app.kuaizhizao.quality.incoming.createButton')}
+        open={pullSaveOpen}
+        destroyOnHidden
+        width={MODAL_CONFIG.EXTRA_LARGE_WIDTH}
+        onCancel={closeIncomingPullSave}
+        okText={t('common.save')}
+        cancelText={t('common.cancel')}
+        confirmLoading={pullSaveSubmitting}
+        onOk={() => void handleIncomingPullSaveConfirm()}
+        okButtonProps={{ disabled: !pullSaveRows.length }}
+      >
+        <Table<PullSourceCandidate>
+          size="small"
+          dataSource={pullSaveRows}
+          rowKey={(row) => String(row.id)}
+          columns={pullSaveColumns}
+          pagination={false}
+          scroll={{ x: 860 }}
+        />
+      </Modal>
+
+      <Modal
         title={t('app.kuaizhizao.salesOrder.pushPreviewTitle')}
         open={pushReturnPreviewOpen}
         destroyOnHidden
         width={MODAL_CONFIG.EXTRA_LARGE_WIDTH}
         onCancel={resetPushReturnPreview}
-        okText={t('app.kuaizhizao.salesOrder.confirmPush')}
+        okText={t('common.save')}
         cancelText={t('common.cancel')}
         confirmLoading={pushReturnPreviewConfirming}
         onOk={() => void handlePushReturnPreviewConfirm()}
@@ -2470,12 +2607,194 @@ const IncomingInspectionPage: React.FC = () => {
       </Modal>
 
       <Modal
+        title={pushToPurchaseReturnAction.label}
+        open={batchReturnPreviewOpen}
+        destroyOnHidden
+        width={MODAL_CONFIG.EXTRA_LARGE_WIDTH}
+        onCancel={resetBatchReturnPreview}
+        okText={t('common.save')}
+        cancelText={t('common.cancel')}
+        confirmLoading={batchReturnPreviewConfirming}
+        onOk={() => void handleBatchPushReturnConfirm()}
+        okButtonProps={{
+          disabled:
+            batchReturnPreviewLoading ||
+            !batchReturnPreviewRows.some((row) => {
+              const maxQty = Number(row.preview.items?.[0]?.max_push_quantity ?? 0);
+              const qty = Number(row.quantity);
+              return qty > 0 && qty <= maxQty;
+            }),
+        }}
+      >
+        {batchReturnPreviewLoading ? (
+          <div style={{ minHeight: 120, display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', gap: 12 }}>
+            <Spin description={t('app.kuaizhizao.salesOrder.loadingPreview')} />
+          </div>
+        ) : (
+          <Table<BatchInboundPreviewRow>
+            size="small"
+            dataSource={batchReturnPreviewRows}
+            rowKey={(row) => String(row.inspection.id)}
+            pagination={false}
+            scroll={{ x: 820 }}
+            columns={[
+              {
+                title: t('app.kuaizhizao.quality.common.columns.inspectionCode'),
+                width: 150,
+                ellipsis: true,
+                render: (_, row) => row.inspection.inspection_code || row.inspection.id,
+              },
+              {
+                title: t('app.kuaizhizao.salesOrder.materialName'),
+                width: 180,
+                ellipsis: true,
+                render: (_, row) => row.preview.items?.[0]?.material_name || row.inspection.material_name,
+              },
+              {
+                title: t('app.kuaizhizao.salesOrder.colPushableQty'),
+                width: 100,
+                align: 'right',
+                render: (_, row) => formatQuantity(Number(row.preview.items?.[0]?.max_push_quantity ?? 0)),
+              },
+              {
+                title: t('app.kuaizhizao.salesOrder.colPushQty'),
+                width: 140,
+                render: (_, row) => {
+                  const maxQty = Number(row.preview.items?.[0]?.max_push_quantity ?? 0);
+                  return (
+                    <InputNumber
+                      min={0}
+                      max={maxQty > 0 ? maxQty : undefined}
+                      precision={2}
+                      style={{ width: '100%' }}
+                      disabled={!(maxQty > 0) || !!row.preview.has_blocking_issues}
+                      value={row.quantity}
+                      onChange={(val) => {
+                        const nextQty = Number(val ?? 0);
+                        setBatchReturnPreviewRows((current) =>
+                          current.map((item) =>
+                            item.inspection.id === row.inspection.id ? { ...item, quantity: nextQty } : item,
+                          ),
+                        );
+                      }}
+                    />
+                  );
+                },
+              },
+              {
+                title: t('common.status'),
+                width: 180,
+                render: (_, row) =>
+                  row.preview.has_blocking_issues
+                    ? qualityInspectionCapabilityReasonMessage(row.preview.blocking_reason, t) || row.preview.blocking_reason
+                    : row.preview.summary,
+              },
+            ]}
+          />
+        )}
+      </Modal>
+
+      <Modal
+        title={pushToInboundAction.label}
+        open={batchInboundPreviewOpen}
+        destroyOnHidden
+        width={MODAL_CONFIG.EXTRA_LARGE_WIDTH}
+        onCancel={resetBatchInboundPreview}
+        okText={t('common.save')}
+        cancelText={t('common.cancel')}
+        confirmLoading={batchInboundPreviewConfirming}
+        onOk={() => void handleBatchPushInboundConfirm()}
+        okButtonProps={{
+          disabled:
+            batchInboundPreviewLoading ||
+            !batchInboundPreviewRows.some((row) => {
+              const maxQty = Number(row.preview.items?.[0]?.max_push_quantity ?? 0);
+              const qty = Number(row.quantity);
+              return qty > 0 && qty <= maxQty;
+            }),
+        }}
+      >
+        {batchInboundPreviewLoading ? (
+          <div style={{ minHeight: 120, display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', gap: 12 }}>
+            <Spin description={t('app.kuaizhizao.salesOrder.loadingPreview')} />
+          </div>
+        ) : (
+          <Table<BatchInboundPreviewRow>
+            size="small"
+            dataSource={batchInboundPreviewRows}
+            rowKey={(row) => String(row.inspection.id)}
+            pagination={false}
+            scroll={{ x: 980 }}
+            columns={[
+              {
+                title: t('app.kuaizhizao.quality.common.columns.inspectionCode'),
+                width: 150,
+                ellipsis: true,
+                render: (_, row) => row.inspection.inspection_code || row.inspection.id,
+              },
+              {
+                title: t('app.kuaizhizao.salesOrder.materialCode'),
+                width: 130,
+                ellipsis: true,
+                render: (_, row) => row.preview.items?.[0]?.material_code || row.inspection.material_code,
+              },
+              {
+                title: t('app.kuaizhizao.salesOrder.materialName'),
+                width: 170,
+                ellipsis: true,
+                render: (_, row) => row.preview.items?.[0]?.material_name || row.inspection.material_name,
+              },
+              {
+                title: t('app.kuaizhizao.salesOrder.colPushableQty'),
+                width: 100,
+                align: 'right',
+                render: (_, row) => formatQuantity(Number(row.preview.items?.[0]?.max_push_quantity ?? 0)),
+              },
+              {
+                title: t('app.kuaizhizao.salesOrder.colPushQty'),
+                width: 140,
+                render: (_, row) => {
+                  const maxQty = Number(row.preview.items?.[0]?.max_push_quantity ?? 0);
+                  return (
+                    <InputNumber
+                      min={0}
+                      max={maxQty > 0 ? maxQty : undefined}
+                      precision={2}
+                      style={{ width: '100%' }}
+                      disabled={!(maxQty > 0) || !!row.preview.has_blocking_issues}
+                      value={row.quantity}
+                      onChange={(val) => {
+                        const nextQty = Number(val ?? 0);
+                        setBatchInboundPreviewRows((current) =>
+                          current.map((item) =>
+                            item.inspection.id === row.inspection.id ? { ...item, quantity: nextQty } : item,
+                          ),
+                        );
+                      }}
+                    />
+                  );
+                },
+              },
+              {
+                title: t('common.status'),
+                width: 160,
+                render: (_, row) =>
+                  row.preview.has_blocking_issues
+                    ? qualityInspectionCapabilityReasonMessage(row.preview.blocking_reason, t) || row.preview.blocking_reason
+                    : row.preview.summary,
+              },
+            ]}
+          />
+        )}
+      </Modal>
+
+      <Modal
         title={pushToInboundAction.label}
         open={pushInboundPreviewOpen}
         destroyOnHidden
         width={MODAL_CONFIG.EXTRA_LARGE_WIDTH}
         onCancel={resetPushInboundPreview}
-        okText={t('app.kuaizhizao.salesOrder.confirmPush')}
+        okText={t('common.save')}
         cancelText={t('common.cancel')}
         confirmLoading={pushInboundPreviewConfirming}
         onOk={() => void handlePushInboundPreviewConfirm()}

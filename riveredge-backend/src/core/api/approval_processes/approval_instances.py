@@ -76,6 +76,7 @@ async def list_approval_instances(
         description="手机待我审：pending 任务指派或实例 current_approver_id 为该用户",
     ),
     keyword: Optional[str] = Query(None, description="模糊搜索（标题、内容、当前节点）"),
+    exclude_personal: bool = Query(False, description="排除个人任务实例（组织审批记录口径）"),
     current_user: User = Depends(soil_get_current_user),
     tenant_id: int = Depends(get_current_tenant),
 ):
@@ -105,6 +106,7 @@ async def list_approval_instances(
         pending_task_for_user_id=pending_task_for_user_id,
         pending_for_user_id=pending_for_user_id,
         keyword=keyword,
+        exclude_personal=exclude_personal,
     )
     my_pending_ids: set[int] = set()
     if approval_instances:

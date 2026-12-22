@@ -7,6 +7,7 @@ import type {
   UniRelationImportEntity,
   UniRelationImportWriteStrategy,
 } from './uni-import-relation-types';
+import { MODAL_CONFIG } from '../layout-templates';
 
 export interface UniImportCustomModalApplyResult {
   selectedHeaders: string[];
@@ -215,7 +216,7 @@ export const UniImportCustomModal: React.FC<UniImportCustomModalProps> = ({
       open={open}
       onCancel={onCancel}
       destroyOnHidden
-      width={720}
+      width={MODAL_CONFIG.M}
       footer={
         <Space style={{ width: '100%', justifyContent: 'space-between' }}>
           <Space align="center">

@@ -85,6 +85,7 @@ import {
   buildRoleDefaultChecklists,
   buildImplementerChecklist,
 } from './roleLaunchData';
+import { MODAL_CONFIG } from '../../../components/layout-templates';
 
 const { Title, Paragraph, Text } = Typography;
 
@@ -1812,7 +1813,7 @@ const OnboardingWizardPage: React.FC = () => {
             {t('pages.system.onboardingWizard.modal.back')}
           </Button>,
         ]}
-        width={960}
+        width={MODAL_CONFIG.L}
         centered
         styles={{
           body: { padding: '0 24px 24px 0' },

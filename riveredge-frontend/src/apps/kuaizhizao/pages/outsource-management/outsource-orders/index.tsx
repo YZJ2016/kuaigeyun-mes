@@ -540,6 +540,8 @@ export const OutsourceOrdersTable: React.FC = () => {
           work_order_code: workOrder.code,
           work_order_name: workOrder.name,
           product_name: workOrder.product_name,
+          quantity: Number(matched.quantity ?? 0),
+          prev_operation_reported_quantity: Number(matched.prev_operation_reported_quantity ?? 0),
           work_order_operation_id: Number(matched.work_order_operation_id),
           operation_code: matched.operation_code,
           operation_name: matched.operation_name,
@@ -689,6 +691,7 @@ export const OutsourceOrdersTable: React.FC = () => {
         planned_start_date: toApiDateTimeString(values.planned_start_date),
         planned_end_date: toApiDateTimeString(values.planned_end_date),
         remarks: values.remarks,
+        attachments: normalizeDocumentAttachments(values.attachments),
         // 表头补全字段：日期转接口格式；没填的部门不传（建单取来源工单的生产部门），没填税率传 null（不拆未税金额 / 税额）
         order_date: values.order_date ? dayjs(values.order_date).format('YYYY-MM-DD') : undefined,
         currency: outsourceFormText(values.currency),

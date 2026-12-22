@@ -575,6 +575,11 @@
   overflow: visible;
 }
 
+/* 搜索条本身不是裁剪面；控件与光晕 overflow 的全站真源在 global.less */
+.uni-table-container .uni-table-search {
+  overflow: visible !important;
+}
+
 .uni-table-container .ant-pro-table-list-toolbar-left {
   min-width: 0;
   flex: 1 1 auto;
@@ -1192,7 +1197,14 @@
   > tr
   > th.ant-table-selection-column
   + th {
-  padding-inline-start: 32px;
+  /* 与树行文本起点同一几何：单元格左内边距 + 展开钮布局宽 + 展开钮右间距。
+     展开钮布局宽为 controlInteractiveSize + lineWidth，勿用视觉缩放后的宽度。 */
+  padding-inline-start: calc(
+    var(--ant-padding-xs, 8px) +
+    var(--ant-control-interactive-size, 16px) +
+    var(--ant-line-width, 1px) +
+    var(--ant-padding-xs, 8px)
+  );
 }
 
 .uni-table-container .ant-table-tbody .ant-table-cell-with-append:has(.uni-table-stacked-primary-cell) {

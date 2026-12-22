@@ -17,6 +17,7 @@ import { DeleteOutlined } from '@ant-design/icons';
 import dayjs from 'dayjs';
 import { EQUIPMENT_DATE_FIELD_PROPS } from '../../../utils/equipmentFormFieldProps';
 import { UniTable } from '../../../../../components/uni-table';
+import CodeField from '../../../../../components/code-field';
 import {
   DOCUMENT_DETAIL_PAGE_TITLE_STYLE,
   DocumentFormPageHeaderActions,
@@ -171,6 +172,7 @@ const EquipmentScrapPage: React.FC = () => {
         await loadEquipmentOptions();
         formRef.current?.resetFields();
         formRef.current?.setFieldsValue({
+          application_no: scrapDetail.application_no,
           equipment_id: scrapDetail.equipment_id,
           reason: scrapDetail.reason,
           scrap_date: scrapDetail.scrap_date ? dayjs(scrapDetail.scrap_date) : dayjs(),
@@ -479,7 +481,18 @@ const EquipmentScrapPage: React.FC = () => {
 
   const renderScrapFormFields = () => (
     <Row gutter={16}>
-      <Col span={24}>
+      <Col span={12}>
+        <CodeField
+          pageCode="kuaizhizao-equipment-scrap"
+          name="application_no"
+          label={t(`${P}.col.applicationNo`)}
+          required
+          autoGenerateOnCreate={!isEditPage}
+          documentId={isEditPage ? editRouteId : undefined}
+          formRef={formRef}
+        />
+      </Col>
+      <Col span={12}>
         <ProFormSelect
           name="equipment_id"
           label={t(`${P}.form.equipment`)}

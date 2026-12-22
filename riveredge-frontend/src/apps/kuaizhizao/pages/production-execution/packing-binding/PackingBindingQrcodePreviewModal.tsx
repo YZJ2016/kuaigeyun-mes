@@ -6,6 +6,7 @@ import {
   downloadQrcodePngFromDataUri,
   sanitizeQrcodeFileName,
 } from '../../../../../utils/qrcodeDownload';
+import { MODAL_CONFIG } from '../../../../../components/layout-templates';
 
 export interface PackingBindingQrcodePreviewItem {
   bindingId: number;
@@ -74,7 +75,7 @@ export function PackingBindingQrcodePreviewModal({
       title={t('app.kuaizhizao.packingBinding.qrcodePreviewTitle')}
       open={open}
       onCancel={onClose}
-      width={920}
+      width={MODAL_CONFIG.L}
       footer={[
         <Button key="close" onClick={onClose}>
           {t('common.close')}

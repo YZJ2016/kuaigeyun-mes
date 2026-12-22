@@ -21,6 +21,7 @@ import { ArrowLeftOutlined, PlusOutlined } from '@ant-design/icons';
 import { EQUIPMENT_DATE_FIELD_PROPS } from '../../../utils/equipmentFormFieldProps';
 import { MarkerTag } from '../../../../../constants/statusBadges';
 import { UniTable } from '../../../../../components/uni-table';
+import CodeField from '../../../../../components/code-field';
 import { useNewShortcut } from '../../../../../hooks/useNewShortcut';
 import {
   DOCUMENT_DETAIL_PAGE_TITLE_STYLE,
@@ -459,6 +460,16 @@ const ToolCalibrationsPage: React.FC = () => {
 
   const renderToolCalibrationFormFields = () => (
     <Row gutter={16}>
+      <Col span={12}>
+        <CodeField
+          pageCode="kuaizhizao-tool-calibration"
+          name="document_no"
+          label={t(`${P}.colDocumentNo`)}
+          required
+          autoGenerateOnCreate
+          formRef={formRef}
+        />
+      </Col>
       <Col span={12}>
         <ProFormSelect
           name="tool_id"

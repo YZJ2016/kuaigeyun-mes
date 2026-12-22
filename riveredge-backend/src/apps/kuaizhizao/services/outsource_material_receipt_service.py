@@ -616,6 +616,7 @@ class OutsourceMaterialReceiptService(AppBaseService[OutsourceMaterialReceipt]):
                     received_by=resolved_received_by,
                     received_by_name=resolved_received_by_name,
                     remarks=receipt_data.remarks,
+                    attachments=receipt_data.attachments,
                     created_by=created_by,
                     created_by_name=receiver_name,
                 )

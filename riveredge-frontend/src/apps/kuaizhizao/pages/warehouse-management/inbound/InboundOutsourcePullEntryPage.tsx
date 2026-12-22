@@ -20,12 +20,14 @@ import {
   Spin,
   Table,
   Typography,
+  type UploadFile,
 } from 'antd';
 import { ArrowLeftOutlined, ThunderboltOutlined } from '@ant-design/icons';
 import { lineLocationSelectionRequired } from '../../../../../components/uni-wh-dropdown';
 import { type Dayjs } from 'dayjs';
 import {
   DOCUMENT_DETAIL_PAGE_TITLE_STYLE,
+  DetailDrawerSection,
   DocumentFormPageLayout,
   PAGE_SPACING,
   WAREHOUSE_DETAIL_TABLE_STYLES,
@@ -49,6 +51,7 @@ import type { InboundOutsourcePullType } from './inboundCreateConfig';
 import { inboundReceiptTypeLabel } from './inboundHubTypes';
 import type { InboundReceiptType } from './inboundHubTypes';
 import {
+  InboundEntryAttachmentsSection,
   InboundEntryReceiverField,
   InboundEntryRemarksSection,
   ReadOnlyFormValue,
@@ -84,6 +87,7 @@ import {
   type ConfirmPreviewMaterialMeta,
 } from './inboundItemTracking';
 import { materialBatchApi } from '../../../../master-data/services/material';
+import { normalizeDocumentAttachments } from '../../../utils/documentAttachments';
 
 const PULL_TYPE_TO_RECEIPT_TYPE: Record<InboundOutsourcePullType, InboundReceiptType> = {
   outsource_receipt: 'outsource_receipt',
@@ -146,6 +150,7 @@ const InboundOutsourcePullEntryPage: React.FC = () => {
   const [warehouseId, setWarehouseId] = useState<number | undefined>();
   const [receiptTime, setReceiptTime] = useState<Dayjs | null>(null);
   const [notes, setNotes] = useState('');
+  const [attachments, setAttachments] = useState<UploadFile[]>([]);
   const { bindSnapshot, persistNow, clearDraft, applyDraftOnce, resetDraftRestore } = usePullEntryFormDraft(
     'kuaizhizao:inbound-outsource-pull',
   );
@@ -157,6 +162,12 @@ const InboundOutsourcePullEntryPage: React.FC = () => {
     Number.isFinite(woId) && woId > 0 ? inboundOutsourceEntryPath(woId, pullType, listPath) : listPath;
   const woCode = String(workOrder?.code || woId || '');
   const needsWarehouse = pullType === 'outsource_receipt' || pullType === 'outsource_material_return';
+  const attachmentCategory =
+    pullType === 'outsource_material_return'
+      ? 'outsource_material_return_attachments'
+      : pullType === 'outsource_product_return'
+        ? 'outsource_product_return_attachments'
+        : 'outsource_material_receipt_attachments';
   const pageTitle = woCode ? `${pullFromOutsourceWorkOrderAction.label} — ${woCode}` : pullFromOutsourceWorkOrderAction.label;
 
   const pullTypeOptions = useMemo(
@@ -232,6 +243,15 @@ const InboundOutsourcePullEntryPage: React.FC = () => {
     };
   }, [pageTitle, pagePath]);
 
+  const selectedLineKeys = useMemo(() => {
+    const raw =
+      location.state && typeof location.state === 'object'
+        ? (location.state as { selectedLineKeys?: unknown }).selectedLineKeys
+        : undefined;
+    if (!Array.isArray(raw)) return [] as string[];
+    return raw.map((v) => String(v)).filter(Boolean);
+  }, [location.state]);
+
   useEffect(() => {
     if (!Number.isFinite(woId) || woId <= 0) return;
     initRef.current = false;
@@ -296,20 +316,26 @@ const InboundOutsourcePullEntryPage: React.FC = () => {
             leavePage();
             return;
           }
-          const mappedReturnLines = lines.map((line, idx) => {
-            const issueId = Number(line.issue_id ?? line.issueId ?? 0);
-            const qty = Number(line.returnable_quantity ?? line.returnableQuantity ?? 0);
-            return {
-              key: `issue-${issueId || idx}`,
-              issue_id: issueId || undefined,
-              material_id: line.material_id != null ? Number(line.material_id) : undefined,
-              material_code: String(line.material_code ?? line.materialCode ?? ''),
-              material_name: String(line.material_name ?? line.materialName ?? ''),
-              unit: String(line.unit ?? '个'),
-              returnable_quantity: qty,
-              return_quantity: 0,
-            };
-          });
+          const mappedReturnLines = lines
+            .map((line, idx) => {
+              const issueId = Number(line.issue_id ?? line.issueId ?? 0);
+              const qty = Number(line.returnable_quantity ?? line.returnableQuantity ?? 0);
+              return {
+                key: `issue-${issueId || idx}`,
+                issue_id: issueId || undefined,
+                material_id: line.material_id != null ? Number(line.material_id) : undefined,
+                material_code: String(line.material_code ?? line.materialCode ?? ''),
+                material_name: String(line.material_name ?? line.materialName ?? ''),
+                unit: String(line.unit ?? '个'),
+                returnable_quantity: qty,
+                return_quantity: 0,
+              };
+            })
+            .filter((row) =>
+              selectedLineKeys.length
+                ? selectedLineKeys.includes(`issue-${row.issue_id ?? 0}-mat-${row.material_id ?? 0}`)
+                : true,
+            );
           setPreviewLines(mappedReturnLines);
           setMaterialReturnMeta(
             await loadConfirmPreviewMaterialMeta(
@@ -335,7 +361,13 @@ const InboundOutsourcePullEntryPage: React.FC = () => {
             leavePage();
             return;
           }
-          const mappedProductLines = lines.map((line, idx) => {
+          const mappedProductLines = lines
+            .filter((line) =>
+              selectedLineKeys.length
+                ? selectedLineKeys.includes(`receipt-${Number(line.receipt_id ?? line.receiptId ?? 0)}`)
+                : true,
+            )
+            .map((line, idx) => {
             const receiptId = Number(line.receipt_id ?? line.receiptId ?? 0);
             const qty = Number(line.returnable_quantity ?? line.returnableQuantity ?? 0);
             const whId = line.warehouse_id != null ? Number(line.warehouse_id) : undefined;
@@ -856,6 +888,9 @@ const InboundOutsourcePullEntryPage: React.FC = () => {
     }
 
     const whOpt = warehouseOptions.find((w) => w.value === warehouseId);
+    const normalizedAttachments = normalizeDocumentAttachments(
+      attachments as Parameters<typeof normalizeDocumentAttachments>[0],
+    );
 
     if (pullType === 'outsource_receipt' && receiptLine) {
       const needLoc = await lineLocationSelectionRequired(
@@ -988,6 +1023,7 @@ const InboundOutsourcePullEntryPage: React.FC = () => {
           received_by: receiverHook.receiverId,
           received_by_name: receiverHook.receiverName.trim() || undefined,
           remarks: notes.trim() || undefined,
+          attachments: normalizedAttachments,
         })) as { id?: number; code?: string; receipt_code?: string };
         if (created?.id != null) createdIds.push(Number(created.id));
         const receiptCode = created.code ?? created.receipt_code;
@@ -1030,6 +1066,7 @@ const InboundOutsourcePullEntryPage: React.FC = () => {
             returned_by: receiverHook.receiverId,
             returned_by_name: receiverHook.receiverName.trim() || undefined,
             remarks: notes.trim() || undefined,
+            attachments: normalizedAttachments,
           })) as { id?: number };
           if (created?.id != null) createdIds.push(Number(created.id));
         }
@@ -1059,6 +1096,7 @@ const InboundOutsourcePullEntryPage: React.FC = () => {
             returned_by: receiverHook.receiverId,
             returned_by_name: receiverHook.receiverName.trim() || undefined,
             remarks: notes.trim() || undefined,
+            attachments: normalizedAttachments,
           })) as { id?: number };
           if (created?.id != null) createdIds.push(Number(created.id));
         }
@@ -1163,44 +1201,48 @@ const InboundOutsourcePullEntryPage: React.FC = () => {
           <div className="form-modal-content-inner">
             {workOrder && (
               <Form layout="vertical" requiredMark={false}>
+                <DetailDrawerSection titleAccent={false} title={t('app.kuaizhizao.outsourceOrder.sourceInfo')}>
+                  <Row gutter={16}>
+                    <Col xs={24} sm={12} lg={{ flex: '20%' }}>
+                      <Form.Item label={t('app.kuaizhizao.warehouseInbound.field.outsourceWoCode')}>
+                        <ReadOnlyFormValue value={woCode} />
+                      </Form.Item>
+                    </Col>
+                    <Col xs={24} sm={12} lg={{ flex: '20%' }}>
+                      <Form.Item label={t('app.kuaizhizao.warehouseInbound.field.product')}>
+                        <ReadOnlyFormValue
+                          value={workOrder.product_name ? String(workOrder.product_name) : undefined}
+                        />
+                      </Form.Item>
+                    </Col>
+                    <Col xs={24} sm={12} lg={{ flex: '20%' }}>
+                      <Form.Item label={t('app.kuaizhizao.warehouseInbound.field.outsourceSupplier')}>
+                        <ReadOnlyFormValue
+                          value={workOrder.supplier_name ? String(workOrder.supplier_name) : undefined}
+                        />
+                      </Form.Item>
+                    </Col>
+                    <Col xs={24} sm={12} lg={{ flex: '20%' }}>
+                      <Form.Item label={t('app.kuaizhizao.warehouseInbound.field.workOrderStatus')}>
+                        <ReadOnlyFormValue value={translateWorkOrderLifecycleStatus(t, String(workOrder.status ?? ''))} />
+                      </Form.Item>
+                    </Col>
+                    <Col xs={24} sm={12} lg={{ flex: '20%' }}>
+                      <Form.Item label={t('app.kuaizhizao.warehouseInbound.field.plannedQty')}>
+                        <ReadOnlyFormValue
+                          value={workOrder.quantity != null ? formatQuantity(workOrder.quantity) : undefined}
+                        />
+                      </Form.Item>
+                    </Col>
+                  </Row>
+                </DetailDrawerSection>
                 <Row gutter={16}>
-                  <Col xs={24} sm={12} lg={6}>
+                  <Col xs={24} sm={12} lg={{ flex: '20%' }}>
                     <Form.Item label={t('app.kuaizhizao.warehouseInbound.field.inboundType')}>
                       <ReadOnlyFormValue value={inboundTypeLabel} />
                     </Form.Item>
                   </Col>
-                  <Col xs={24} sm={12} lg={6}>
-                    <Form.Item label={t('app.kuaizhizao.warehouseInbound.field.outsourceWoCode')}>
-                      <ReadOnlyFormValue value={woCode} />
-                    </Form.Item>
-                  </Col>
-                  <Col xs={24} sm={12} lg={6}>
-                    <Form.Item label={t('app.kuaizhizao.warehouseInbound.field.product')}>
-                      <ReadOnlyFormValue
-                        value={workOrder.product_name ? String(workOrder.product_name) : undefined}
-                      />
-                    </Form.Item>
-                  </Col>
-                  <Col xs={24} sm={12} lg={6}>
-                    <Form.Item label={t('app.kuaizhizao.warehouseInbound.field.outsourceSupplier')}>
-                      <ReadOnlyFormValue
-                        value={workOrder.supplier_name ? String(workOrder.supplier_name) : undefined}
-                      />
-                    </Form.Item>
-                  </Col>
-                  <Col xs={24} sm={12} lg={6}>
-                    <Form.Item label={t('app.kuaizhizao.warehouseInbound.field.workOrderStatus')}>
-                      <ReadOnlyFormValue value={translateWorkOrderLifecycleStatus(t, workOrder.status)} />
-                    </Form.Item>
-                  </Col>
-                  <Col xs={24} sm={12} lg={6}>
-                    <Form.Item label={t('app.kuaizhizao.warehouseInbound.field.plannedQty')}>
-                      <ReadOnlyFormValue
-                        value={workOrder.quantity != null ? formatQuantity(workOrder.quantity) : undefined}
-                      />
-                    </Form.Item>
-                  </Col>
-                  <Col xs={24} sm={12} lg={6}>
+                  <Col xs={24} sm={12} lg={{ flex: '20%' }}>
                     <Form.Item label={t('app.kuaizhizao.warehouseInbound.field.businessType')}>
                       <Select
                         style={{ width: '100%' }}
@@ -1216,7 +1258,7 @@ const InboundOutsourcePullEntryPage: React.FC = () => {
                       />
                     </Form.Item>
                   </Col>
-                  <Col xs={24} sm={12} lg={6}>
+                  <Col xs={24} sm={12} lg={{ flex: '20%' }}>
                     <Form.Item label={t('app.kuaizhizao.warehouseInbound.field.receiptDate')}>
                       <DatePicker
                         style={{ width: '100%' }}
@@ -1225,11 +1267,11 @@ const InboundOutsourcePullEntryPage: React.FC = () => {
                       />
                     </Form.Item>
                   </Col>
-                  <Col xs={24} sm={12} lg={6}>
+                  <Col xs={24} sm={12} lg={{ flex: '20%' }}>
                     <InboundEntryReceiverField hook={receiverHook} />
                   </Col>
                   {needsWarehouse && (
-                    <Col xs={24} sm={12} lg={6}>
+                    <Col xs={24} sm={12} lg={{ flex: '20%' }}>
                       <Form.Item
                         label={
                           pullType === 'outsource_material_return'
@@ -1348,6 +1390,14 @@ const InboundOutsourcePullEntryPage: React.FC = () => {
                   </Form.Item>
                 ) : null}
                 <InboundEntryRemarksSection value={notes} onChange={setNotes} />
+                <div style={{ marginTop: PAGE_SPACING.BLOCK_GAP }}>
+                  <UniTableDetailHeader title={t('app.uniDetail.sectionAttachments')} />
+                  <InboundEntryAttachmentsSection
+                    category={attachmentCategory}
+                    fileList={attachments}
+                    onChange={setAttachments}
+                  />
+                </div>
               </Form>
             )}
           </div>

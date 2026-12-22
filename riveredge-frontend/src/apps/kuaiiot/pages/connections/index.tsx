@@ -3,7 +3,8 @@ import type { ActionType, ProColumns, ProDescriptionsItemProps } from '@ant-desi
 import { Button, Form, Input, Modal, Select, Switch, Table, Typography, message } from 'antd';
 import { useTranslation } from 'react-i18next';
 import { rowActionKind, rowActionLabelKeep } from '../../../../components/uni-action';
-import { ListPageTemplate } from '../../../../components/layout-templates';
+import {
+  MODAL_CONFIG, ListPageTemplate } from '../../../../components/layout-templates';
 import { UniTable } from '../../../../components/uni-table';
 import { useResourcePermissions } from '../../../../hooks/useResourcePermissions';
 import { alignProColumns, GLOBAL_DOC_LIST_FIELD_RANK } from '../../../kuaizhizao/pages/sales-management/shared/documentFieldAlignment';
@@ -453,7 +454,7 @@ const ConnectionsPage: React.FC = () => {
         title={t('app.kuaiiot.field.messageBody')}
         onCancel={() => setMessageDetail(null)}
         footer={null}
-        width={720}
+        width={MODAL_CONFIG.M}
         destroyOnHidden
       >
         {messageDetail ? (

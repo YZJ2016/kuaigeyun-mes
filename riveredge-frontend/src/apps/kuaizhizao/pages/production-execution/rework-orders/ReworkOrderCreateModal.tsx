@@ -1,11 +1,11 @@
 /**
- * 从工单创建返工单（工单页 / 返工单页共用）
+ * 从工单创建返工单（返工单新建页）
  *
  * 列表 Modal 或返工页 UniTab（`embedded`）内 ProForm grid；字段须为表单直接子节点参与 grid。
  * 全宽工序表对齐方式同 master-data RouteFormModal（operation-sequence-form-item）。
  */
 import React, { useMemo } from 'react';
-import { App, Form, theme } from 'antd';
+import { App, Col, Form, Typography, theme } from 'antd';
 import {
   ProForm,
   ProFormDatePicker,
@@ -18,14 +18,17 @@ import {
 } from '@ant-design/pro-components';
 import { useTranslation } from 'react-i18next';
 import type { TFunction } from 'i18next';
-import { FormModalTemplate } from '../../../components/layout-templates';
-import { FORM_LAYOUT, MODAL_CONFIG } from '../../../components/layout-templates/constants';
-import { UniUserSelect } from '../../../components/uni-user-select';
-import { formDateFormItemProps } from '../../../utils/formDate';
-import { buildFutureDateShortcutFieldProps } from '../../../utils/futureDatePickerShortcuts';
-import { useWarehouseDepartmentOptions } from '../pages/warehouse-management/shared/warehouseDepartmentOptions';
-import { WorkCenterSelectDropdown } from '../../master-data/components/WorkCenterSelectDropdown';
-import ReworkPredefinedRouteEditor, { type ReworkRouteOperationRow } from './ReworkPredefinedRouteEditor';
+import { FormModalTemplate } from '../../../../../components/layout-templates';
+import { FORM_LAYOUT, MODAL_CONFIG } from '../../../../../components/layout-templates/constants';
+import { UniUserSelect } from '../../../../../components/uni-user-select';
+import { formDateFormItemProps } from '../../../../../utils/formDate';
+import { buildFutureDateShortcutFieldProps } from '../../../../../utils/futureDatePickerShortcuts';
+import { useWarehouseDepartmentOptions } from '../../warehouse-management/shared/warehouseDepartmentOptions';
+import { WorkCenterSelectDropdown } from '../../../../master-data/components/WorkCenterSelectDropdown';
+import DocumentAttachmentsField from '../../../components/DocumentAttachmentsField';
+import ReworkPredefinedRouteEditor, { type ReworkRouteOperationRow } from '../../../components/ReworkPredefinedRouteEditor';
+
+const BASIC_FIVE_COL_PROPS = { flex: '0 0 20%', style: { minWidth: 0 } } as const;
 
 export type ReworkTypeOption = { label: string; value: string };
 
@@ -190,7 +193,7 @@ const ReworkOrderCreateModal: React.FC<ReworkOrderCreateModalProps> = ({
         placeholder={t('app.kuaizhizao.reworkOrder.formReworkDatePlaceholder')}
         {...formDateFormItemProps}
         fieldProps={{ allowClear: false, style: { width: '100%' } }}
-        colProps={{ span: 12 }}
+        colProps={BASIC_FIVE_COL_PROPS}
       />
       <ProFormSelect
         name="department_id"
@@ -203,7 +206,7 @@ const ReworkOrderCreateModal: React.FC<ReworkOrderCreateModalProps> = ({
           loading: departmentOptions.loading,
           optionFilterProp: 'label',
         }}
-        colProps={{ span: 12 }}
+        colProps={BASIC_FIVE_COL_PROPS}
       />
       <ProFormSelect
         name="rework_type"
@@ -212,7 +215,7 @@ const ReworkOrderCreateModal: React.FC<ReworkOrderCreateModalProps> = ({
         rules={[{ required: true, message: t('app.kuaizhizao.reworkOrder.formReworkTypeRequired') }]}
         options={typeOptions}
         fieldProps={{ loading: reworkTypeLoading }}
-        colProps={{ span: 12 }}
+        colProps={BASIC_FIVE_COL_PROPS}
       />
       <ProFormSelect
         name="business_type"
@@ -222,7 +225,7 @@ const ReworkOrderCreateModal: React.FC<ReworkOrderCreateModalProps> = ({
           { value: 'simple_exec', label: t('app.kuaizhizao.reworkOrder.businessType.simple_exec') },
           { value: 'multi_signoff', label: t('app.kuaizhizao.reworkOrder.businessType.multi_signoff') },
         ]}
-        colProps={{ span: 12 }}
+        colProps={BASIC_FIVE_COL_PROPS}
       />
       <ProFormDigit
         name="quantity"
@@ -249,23 +252,13 @@ const ReworkOrderCreateModal: React.FC<ReworkOrderCreateModalProps> = ({
         min={0.01}
         max={reworkableQuantity > 0 ? reworkableQuantity : undefined}
         fieldProps={{ precision: 2 }}
-        colProps={{ span: 12 }}
+        colProps={BASIC_FIVE_COL_PROPS}
       />
       <ProFormText
         name="product_line_code"
         label={t('app.kuaizhizao.reworkOrder.colProductLine')}
         placeholder={t('app.kuaizhizao.reworkOrder.formProductLinePlaceholder')}
-        colProps={{ span: 12 }}
-      />
-      <ProFormSelect
-        name="routing_mode"
-        label={t('app.kuaizhizao.reworkOrder.routingMode')}
-        rules={[{ required: true, message: t('app.kuaizhizao.reworkOrder.routingMode') }]}
-        options={[
-          { label: t('app.kuaizhizao.reworkOrder.routingModeDynamic'), value: 'DYNAMIC' },
-          { label: t('app.kuaizhizao.reworkOrder.routingModePredefined'), value: 'PREDEFINED' },
-        ]}
-        colProps={{ span: 12 }}
+        colProps={BASIC_FIVE_COL_PROPS}
       />
       <ProFormSelect
         name="verification_required"
@@ -274,13 +267,13 @@ const ReworkOrderCreateModal: React.FC<ReworkOrderCreateModalProps> = ({
           { label: t('common.no'), value: false },
           { label: t('common.yes'), value: true },
         ]}
-        colProps={{ span: 12 }}
+        colProps={BASIC_FIVE_COL_PROPS}
       />
       <ProForm.Item
         name="work_center_id"
         label={t('app.kuaizhizao.reworkOrder.colWorkCenter')}
         normalize={(v) => (typeof v === 'number' && v > 0 ? v : undefined)}
-        colProps={{ span: 12 }}
+        colProps={BASIC_FIVE_COL_PROPS}
       >
         <WorkCenterSelectDropdown
           placeholder={t('app.kuaizhizao.reworkOrder.formWorkCenterPlaceholder')}
@@ -288,6 +281,72 @@ const ReworkOrderCreateModal: React.FC<ReworkOrderCreateModalProps> = ({
           autoLoad={formActive}
         />
       </ProForm.Item>
+      <UniUserSelect
+        name="assignee_uuids"
+        label={t('app.kuaizhizao.reworkOrder.formAssignees')}
+        mode="multiple"
+        colProps={BASIC_FIVE_COL_PROPS}
+        onChange={(_uuids, users) => {
+          const list = (Array.isArray(users) ? users : users ? [users] : []) as Array<{
+            id?: number;
+            full_name?: string;
+            username?: string;
+          }>;
+          onAssigneesChange?.(
+            list
+              .filter((u) => u?.id)
+              .map((u) => ({
+                user_id: Number(u.id),
+                user_name: u.full_name || u.username || '',
+              })),
+          );
+        }}
+      />
+      <ProFormDatePicker
+        name="planned_start_date"
+        label={t('app.kuaizhizao.reworkOrder.formPlannedStart')}
+        placeholder={t('app.kuaizhizao.reworkOrder.formPlannedStartPlaceholder')}
+        {...formDateFormItemProps}
+        fieldProps={{ showTime: true, style: { width: '100%' } }}
+        colProps={BASIC_FIVE_COL_PROPS}
+      />
+      <ProFormDatePicker
+        name="planned_end_date"
+        label={t('app.kuaizhizao.reworkOrder.formPlannedEnd')}
+        placeholder={t('app.kuaizhizao.reworkOrder.formPlannedEndPlaceholder')}
+        {...formDateFormItemProps}
+        fieldProps={buildFutureDateShortcutFieldProps({
+          getForm: () => form,
+          fieldName: 'planned_end_date',
+          baseFieldName: 'planned_start_date',
+          t,
+          fieldProps: { showTime: true, style: { width: '100%' } },
+        })}
+        colProps={BASIC_FIVE_COL_PROPS}
+      />
+      <ProFormTextArea
+        name="rework_reason"
+        label={t('app.kuaizhizao.reworkOrder.formReworkReason')}
+        placeholder={t('app.kuaizhizao.reworkOrder.formReworkReasonRequired')}
+        rules={[{ required: true, message: t('app.kuaizhizao.reworkOrder.formReworkReasonRequired') }]}
+        fieldProps={{ rows: 2 }}
+        colProps={{ span: 24 }}
+      />
+      <Col span={24}>
+        <Typography.Title level={5} style={{ marginTop: 0 }}>
+          {t('app.kuaizhizao.reworkOrder.sectionRouteTimeline')}
+        </Typography.Title>
+      </Col>
+      <ProFormSelect
+        name="routing_mode"
+        label={t('app.kuaizhizao.reworkOrder.routingMode')}
+        rules={[{ required: true, message: t('app.kuaizhizao.reworkOrder.routingMode') }]}
+        options={[
+          { label: t('app.kuaizhizao.reworkOrder.routingModeDynamic'), value: 'DYNAMIC' },
+          { label: t('app.kuaizhizao.reworkOrder.routingModePredefined'), value: 'PREDEFINED' },
+        ]}
+        colProps={BASIC_FIVE_COL_PROPS}
+      />
       {routingMode === 'PREDEFINED' ? (
         <ProForm.Item
           name="predefined_operation_ids"
@@ -322,63 +381,18 @@ const ReworkOrderCreateModal: React.FC<ReworkOrderCreateModalProps> = ({
         />
       )}
       <ProFormTextArea
-        name="rework_reason"
-        label={t('app.kuaizhizao.reworkOrder.formReworkReason')}
-        placeholder={t('app.kuaizhizao.reworkOrder.formReworkReasonRequired')}
-        rules={[{ required: true, message: t('app.kuaizhizao.reworkOrder.formReworkReasonRequired') }]}
-        fieldProps={{ rows: 2 }}
-        colProps={{ span: 24 }}
-      />
-      <UniUserSelect
-        name="assignee_uuids"
-        label={t('app.kuaizhizao.reworkOrder.formAssignees')}
-        mode="multiple"
-        colProps={{ span: 24 }}
-        onChange={(_uuids, users) => {
-          const list = (Array.isArray(users) ? users : users ? [users] : []) as Array<{
-            id?: number;
-            full_name?: string;
-            username?: string;
-          }>;
-          onAssigneesChange?.(
-            list
-              .filter((u) => u?.id)
-              .map((u) => ({
-                user_id: Number(u.id),
-                user_name: u.full_name || u.username || '',
-              })),
-          );
-        }}
-      />
-      <ProFormDatePicker
-        name="planned_start_date"
-        label={t('app.kuaizhizao.reworkOrder.formPlannedStart')}
-        placeholder={t('app.kuaizhizao.reworkOrder.formPlannedStartPlaceholder')}
-        {...formDateFormItemProps}
-        fieldProps={{ showTime: true, style: { width: '100%' } }}
-        colProps={{ span: 12 }}
-      />
-      <ProFormDatePicker
-        name="planned_end_date"
-        label={t('app.kuaizhizao.reworkOrder.formPlannedEnd')}
-        placeholder={t('app.kuaizhizao.reworkOrder.formPlannedEndPlaceholder')}
-        {...formDateFormItemProps}
-        fieldProps={buildFutureDateShortcutFieldProps({
-          getForm: () => form,
-          fieldName: 'planned_end_date',
-          baseFieldName: 'planned_start_date',
-          t,
-          fieldProps: { showTime: true, style: { width: '100%' } },
-        })}
-        colProps={{ span: 12 }}
-      />
-      <ProFormTextArea
         name="remarks"
         label={t('common.remark')}
         placeholder={t('app.kuaizhizao.reworkOrder.formRemarksPlaceholder')}
         fieldProps={{ rows: 2 }}
         colProps={{ span: 24 }}
       />
+      <Col span={24}>
+        <Typography.Title level={5} style={{ marginBottom: 0 }}>
+          {t('components.documentAttachments.label')}
+        </Typography.Title>
+      </Col>
+      <DocumentAttachmentsField category="rework_order_attachments" label={false} />
     </>
   );
 

@@ -16,6 +16,7 @@ import {
   resolveAllowNegativeInventory,
 } from './outboundConfirmInventoryOptions';
 import { MODAL_ISOLATE_POINTER_PROPS } from '../../../../../utils/modalEventIsolation';
+import { MODAL_CONFIG } from '../../../../../components/layout-templates';
 
 export type SplitByWarehouseAllocation = {
   warehouseId: number;
@@ -216,7 +217,7 @@ export const SplitByWarehouseModal: React.FC<SplitByWarehouseModalProps> = ({
       onOk={handleOk}
       okText={t('app.kuaizhizao.warehouseOutbound.splitByWarehouse.confirm')}
       cancelText={t('common.cancel')}
-      width={640}
+      width={MODAL_CONFIG.M}
       destroyOnHidden
       {...MODAL_ISOLATE_POINTER_PROPS}
     >

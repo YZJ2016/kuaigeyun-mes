@@ -23,14 +23,17 @@ import { getApiErrorMessage } from '../../utils/errorHandler';
 export function FormModalGridBlock({
   children,
   span = 24,
+  flex,
   style,
 }: {
   children: ReactNode;
   span?: number;
+  /** 精确五列等非 24 栅格宽度；传入后不再使用 span */
+  flex?: string;
   style?: React.CSSProperties;
 }) {
   return (
-    <Col span={span} style={style}>
+    <Col span={flex == null ? span : undefined} flex={flex} style={style}>
       {children}
     </Col>
   );

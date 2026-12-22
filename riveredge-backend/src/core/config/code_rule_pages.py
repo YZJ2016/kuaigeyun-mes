@@ -67,6 +67,17 @@ PAGE_CODE_TO_FIXED_TEXT_PRESET: Dict[str, str] = {
     "kuaizhizao-demand-plan": "XQJH",           # 需求计划（手工计划）
     "kuaizhizao-demand-computation": "MRP",     # 需求计算（MRP）
     "kuaizhizao-sales-return": "XSTH",          # 销售退货
+    # 快格轻制造 — 售后服务
+    "kuaizhizao-after-sales-ticket": "SHFW",           # 售后工单
+    "kuaizhizao-after-sales-service-asset": "ZJDA",    # 装机档案
+    "kuaizhizao-after-sales-install-execution": "AZZX",  # 安装执行
+    "kuaizhizao-after-sales-repair-order": "WXD",      # 维修工单
+    "kuaizhizao-after-sales-service-dispatch": "FWPG",  # 服务派工
+    "kuaizhizao-after-sales-spare-part-requisition": "SHBJ",  # 备件申领
+    "kuaizhizao-after-sales-service-settlement": "FWJS",  # 服务结算
+    "kuaizhizao-after-sales-customer-return-visit": "KHHF",  # 客户回访
+    "kuaizhizao-outsource-settlement": "WWJS",         # 委外结算
+    "kuaizhizao-spare-part-requisition": "BJLY",       # 备件领用
     "kuaizhizao-warehouse-inbound": "LL",       # 领料
     "kuaizhizao-warehouse-production-return": "TL",       # 生产退料
     "kuaizhizao-warehouse-other-inbound": "QTRK",         # 其他入库
@@ -176,6 +187,15 @@ PAGE_CODE_TO_FIXED_TEXT_PRESET: Dict[str, str] = {
     "kuaicaiwu-finance-settlement": "HX",           # 核销
     "kuaicaiwu-cost-calculations": "CC",            # 成本核算
     "kuaicaiwu-cost-rules": "CR",                   # 成本核算规则
+    "kuaicaiwu-notes-receivable": "NR",             # 应收票据
+    "kuaicaiwu-notes-payable": "NP",                # 应付票据
+    "kuaicaiwu-fa-asset": "FA",                     # 资产清单
+    "kuaicaiwu-fa-change": "FAC",                   # 资产变动
+    "kuaicaiwu-fa-disposal": "FADP",                # 资产清理
+    "kuaicaiwu-fa-depreciation-run": "FDR",         # 折旧计提
+    "kuaicaiwu-fa-depreciation-adjustment": "FAD",  # 折旧调整
+    "master-data-process-drawing-distribution": "TF",  # 图纸发放
+    "master-data-process-drawing-loan": "JY",          # 图纸借阅
     "kuaiplm-rd-project": "YFXM",                   # 研发项目
     "kuaizhizao-delivery-project": "JFXM",             # 交付项目
     "kuaizhizao-delivery-process-template": "DPT",    # 交付流程模板
@@ -409,6 +429,30 @@ CODE_RULE_PAGES: List[CodeRulePageConfig] = [
         "allow_manual_edit": True,
     },
     {
+        "page_code": "master-data-process-drawing-distribution",
+        "page_name": "图纸发放",
+        "page_path": "/apps/master-data/process/drawing-distributions",
+        "code_field": "code",
+        "code_field_label": "发放单号",
+        "module": "主数据管理",
+        "module_icon": "database",
+        "auto_generate": True,
+        "rule_code": "DRAWING_DISTRIBUTION_CODE",
+        "allow_manual_edit": True,
+    },
+    {
+        "page_code": "master-data-process-drawing-loan",
+        "page_name": "图纸借阅",
+        "page_path": "/apps/master-data/process/drawing-loans",
+        "code_field": "code",
+        "code_field_label": "借阅单号",
+        "module": "主数据管理",
+        "module_icon": "database",
+        "auto_generate": True,
+        "rule_code": "DRAWING_LOAN_CODE",
+        "allow_manual_edit": True,
+    },
+    {
         "page_code": "master-data-process-sop",
         "page_name": "标准操作SOP",
         "page_path": "/apps/master-data/process/sop",
@@ -493,7 +537,7 @@ CODE_RULE_PAGES: List[CodeRulePageConfig] = [
     {
         "page_code": "master-data-performance-skill",
         "page_name": "技能管理",
-        "page_path": "/apps/master-data/performance/skills",
+        "page_path": "/apps/kuaioa/hr/skills",
         "code_field": "code",
         "code_field_label": "技能编码",
         "module": "主数据管理",
@@ -957,7 +1001,7 @@ CODE_RULE_PAGES: List[CodeRulePageConfig] = [
     {
         "page_code": "kuaizhizao-warehouse-production-return",
         "page_name": "生产退料",
-        "page_path": "/apps/kuaizhizao/warehouse-management/production-returns",
+        "page_path": "/apps/kuaizhizao/production-execution/production-returns",
         "code_field": "return_code",
         "code_field_label": "退料单编码",
         "module": "快格轻制造",
@@ -1125,7 +1169,7 @@ CODE_RULE_PAGES: List[CodeRulePageConfig] = [
     {
         "page_code": "kuaizhizao-warehouse-finished-goods-inbound",
         "page_name": "成品入库",
-        "page_path": "/apps/kuaizhizao/warehouse-management/product-inbound",
+        "page_path": "/apps/kuaizhizao/production-execution/inbound",
         "code_field": "receipt_code",
         "code_field_label": "成品入库单编码",
         "module": "快格轻制造",
@@ -1137,7 +1181,7 @@ CODE_RULE_PAGES: List[CodeRulePageConfig] = [
     {
         "page_code": "kuaizhizao-warehouse-semi-finished-inbound",
         "page_name": "半成品入库",
-        "page_path": "/apps/kuaizhizao/warehouse-management/product-inbound",
+        "page_path": "/apps/kuaizhizao/production-execution/inbound",
         "code_field": "receipt_code",
         "code_field_label": "半成品入库单编码",
         "module": "快格轻制造",
@@ -1541,6 +1585,127 @@ CODE_RULE_PAGES: List[CodeRulePageConfig] = [
         "module_icon": "tool",
         "auto_generate": True,
         "rule_code": "SALES_RETURN_CODE",
+        "allow_manual_edit": True,
+    },
+    # 快格轻制造 - 售后服务
+    {
+        "page_code": "kuaizhizao-after-sales-ticket",
+        "page_name": "售后工单",
+        "page_path": "/apps/kuaizhizao/after-sales-service/tickets",
+        "code_field": "ticket_code",
+        "code_field_label": "工单编号",
+        "module": "快格轻制造",
+        "module_icon": "tool",
+        "auto_generate": True,
+        "rule_code": "AFTER_SALES_TICKET_CODE",
+        "allow_manual_edit": True,
+    },
+    {
+        "page_code": "kuaizhizao-after-sales-service-asset",
+        "page_name": "装机档案",
+        "page_path": "/apps/kuaizhizao/after-sales-service/service-assets",
+        "code_field": "asset_code",
+        "code_field_label": "档案编号",
+        "module": "快格轻制造",
+        "module_icon": "tool",
+        "auto_generate": True,
+        "rule_code": "SERVICE_ASSET_CODE",
+        "allow_manual_edit": True,
+    },
+    {
+        "page_code": "kuaizhizao-after-sales-install-execution",
+        "page_name": "安装执行",
+        "page_path": "/apps/kuaizhizao/after-sales-service/install-execution",
+        "code_field": "job_code",
+        "code_field_label": "安装单号",
+        "module": "快格轻制造",
+        "module_icon": "tool",
+        "auto_generate": True,
+        "rule_code": "INSTALL_EXECUTION_JOB_CODE",
+        "allow_manual_edit": True,
+    },
+    {
+        "page_code": "kuaizhizao-after-sales-repair-order",
+        "page_name": "维修工单",
+        "page_path": "/apps/kuaizhizao/after-sales-service/repair-orders",
+        "code_field": "order_code",
+        "code_field_label": "维修单号",
+        "module": "快格轻制造",
+        "module_icon": "tool",
+        "auto_generate": True,
+        "rule_code": "REPAIR_ORDER_CODE",
+        "allow_manual_edit": True,
+    },
+    {
+        "page_code": "kuaizhizao-after-sales-service-dispatch",
+        "page_name": "服务派工",
+        "page_path": "/apps/kuaizhizao/after-sales-service/dispatch-orders",
+        "code_field": "dispatch_code",
+        "code_field_label": "派工单号",
+        "module": "快格轻制造",
+        "module_icon": "tool",
+        "auto_generate": True,
+        "rule_code": "SERVICE_DISPATCH_ORDER_CODE",
+        "allow_manual_edit": True,
+    },
+    {
+        "page_code": "kuaizhizao-after-sales-spare-part-requisition",
+        "page_name": "备件申领",
+        "page_path": "/apps/kuaizhizao/after-sales-service/spare-part-requisitions",
+        "code_field": "requisition_code",
+        "code_field_label": "申领单号",
+        "module": "快格轻制造",
+        "module_icon": "tool",
+        "auto_generate": True,
+        "rule_code": "AFTER_SALES_SPARE_PART_REQUISITION_CODE",
+        "allow_manual_edit": True,
+    },
+    {
+        "page_code": "kuaizhizao-after-sales-service-settlement",
+        "page_name": "服务结算",
+        "page_path": "/apps/kuaizhizao/after-sales-service/service-settlements",
+        "code_field": "settlement_code",
+        "code_field_label": "结算单号",
+        "module": "快格轻制造",
+        "module_icon": "tool",
+        "auto_generate": True,
+        "rule_code": "SERVICE_SETTLEMENT_CODE",
+        "allow_manual_edit": True,
+    },
+    {
+        "page_code": "kuaizhizao-after-sales-customer-return-visit",
+        "page_name": "客户回访",
+        "page_path": "/apps/kuaizhizao/after-sales-service/return-visits",
+        "code_field": "visit_code",
+        "code_field_label": "回访单号",
+        "module": "快格轻制造",
+        "module_icon": "tool",
+        "auto_generate": True,
+        "rule_code": "CUSTOMER_RETURN_VISIT_CODE",
+        "allow_manual_edit": True,
+    },
+    {
+        "page_code": "kuaizhizao-outsource-settlement",
+        "page_name": "委外结算",
+        "page_path": "/apps/kuaizhizao/outsource-management/settlements",
+        "code_field": "settlement_code",
+        "code_field_label": "委外结算单号",
+        "module": "快格轻制造",
+        "module_icon": "tool",
+        "auto_generate": True,
+        "rule_code": "OUTSOURCE_SETTLEMENT_CODE",
+        "allow_manual_edit": True,
+    },
+    {
+        "page_code": "kuaizhizao-spare-part-requisition",
+        "page_name": "备件领用",
+        "page_path": "/apps/kuaizhizao/equipment-management/spare-part-requisitions",
+        "code_field": "requisition_no",
+        "code_field_label": "领用单号",
+        "module": "快格轻制造",
+        "module_icon": "tool",
+        "auto_generate": True,
+        "rule_code": "spare_part_requisition_code",
         "allow_manual_edit": True,
     },
     # 快格轻制造 - 设备管理（EQ+4位流水）
@@ -2589,6 +2754,90 @@ CODE_RULE_PAGES: List[CodeRulePageConfig] = [
         "module_icon": "calculator",
         "auto_generate": True,
         "rule_code": "COST_RULE_CODE",
+        "allow_manual_edit": True,
+    },
+    {
+        "page_code": "kuaicaiwu-notes-receivable",
+        "page_name": "应收票据",
+        "page_path": "/apps/kuaicaiwu/finance-management/notes-receivable",
+        "code_field": "note_code",
+        "code_field_label": "票据编号",
+        "module": "轻管理会计",
+        "module_icon": "account-book",
+        "auto_generate": True,
+        "rule_code": "NOTES_RECEIVABLE_CODE",
+        "allow_manual_edit": True,
+    },
+    {
+        "page_code": "kuaicaiwu-notes-payable",
+        "page_name": "应付票据",
+        "page_path": "/apps/kuaicaiwu/finance-management/notes-payable",
+        "code_field": "note_code",
+        "code_field_label": "票据编号",
+        "module": "轻管理会计",
+        "module_icon": "account-book",
+        "auto_generate": True,
+        "rule_code": "NOTES_PAYABLE_CODE",
+        "allow_manual_edit": True,
+    },
+    {
+        "page_code": "kuaicaiwu-fa-asset",
+        "page_name": "资产清单",
+        "page_path": "/apps/kuaicaiwu/fixed-assets/assets",
+        "code_field": "asset_code",
+        "code_field_label": "资产编号",
+        "module": "轻管理会计",
+        "module_icon": "account-book",
+        "auto_generate": True,
+        "rule_code": "FA_ASSET_CODE",
+        "allow_manual_edit": True,
+    },
+    {
+        "page_code": "kuaicaiwu-fa-change",
+        "page_name": "资产变动",
+        "page_path": "/apps/kuaicaiwu/fixed-assets/changes",
+        "code_field": "change_code",
+        "code_field_label": "变动单号",
+        "module": "轻管理会计",
+        "module_icon": "account-book",
+        "auto_generate": True,
+        "rule_code": "FA_CHANGE_CODE",
+        "allow_manual_edit": True,
+    },
+    {
+        "page_code": "kuaicaiwu-fa-disposal",
+        "page_name": "资产清理",
+        "page_path": "/apps/kuaicaiwu/fixed-assets/disposals",
+        "code_field": "disposal_code",
+        "code_field_label": "清理单号",
+        "module": "轻管理会计",
+        "module_icon": "account-book",
+        "auto_generate": True,
+        "rule_code": "FA_DISPOSAL_CODE",
+        "allow_manual_edit": True,
+    },
+    {
+        "page_code": "kuaicaiwu-fa-depreciation-run",
+        "page_name": "折旧计提",
+        "page_path": "/apps/kuaicaiwu/fixed-assets/depreciation-runs",
+        "code_field": "run_code",
+        "code_field_label": "计提单号",
+        "module": "轻管理会计",
+        "module_icon": "account-book",
+        "auto_generate": True,
+        "rule_code": "FA_DEPRECIATION_RUN_CODE",
+        "allow_manual_edit": True,
+    },
+    {
+        "page_code": "kuaicaiwu-fa-depreciation-adjustment",
+        "page_name": "折旧调整",
+        "page_path": "/apps/kuaicaiwu/fixed-assets/depreciation-adjustments",
+        "code_field": "adjustment_code",
+        "code_field_label": "调整单号",
+        "module": "轻管理会计",
+        "module_icon": "account-book",
+        "auto_generate": True,
+        "rule_code": "FA_DEPRECIATION_ADJUSTMENT_CODE",
         "allow_manual_edit": True,
     },
     # ==================== 快研发 APP ====================

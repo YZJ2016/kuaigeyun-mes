@@ -3,7 +3,8 @@ import type { ActionType, ProColumns, ProDescriptionsItemProps } from '@ant-desi
 import { Button, Form, Input, Modal, Select, Switch, message } from 'antd';
 import { useTranslation } from 'react-i18next';
 import { rowActionKind } from '../../../../components/uni-action';
-import { ListPageTemplate } from '../../../../components/layout-templates';
+import {
+  MODAL_CONFIG, ListPageTemplate } from '../../../../components/layout-templates';
 import { UniTable } from '../../../../components/uni-table';
 import { useResourcePermissions } from '../../../../hooks/useResourcePermissions';
 import { formatDateTimeBySiteSetting } from '../../../../utils/format';
@@ -305,7 +306,7 @@ const EdgeConfigsPage: React.FC = () => {
         })}
       />
 
-      <Modal open={open} title={editing ? t('common.edit') : t('common.create')} onCancel={() => setOpen(false)} onOk={handleSubmit} destroyOnHidden width={760}>
+      <Modal open={open} title={editing ? t('common.edit') : t('common.create')} onCancel={() => setOpen(false)} onOk={handleSubmit} destroyOnHidden width={MODAL_CONFIG.M}>
         <Form form={form} layout="vertical">
           <Form.Item name="code" label={t('common.code')} rules={[{ required: !editing }]}>
             <Input disabled={!!editing} />

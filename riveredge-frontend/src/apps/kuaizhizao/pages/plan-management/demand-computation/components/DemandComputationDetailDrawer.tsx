@@ -24,6 +24,7 @@ import { useTranslation } from 'react-i18next'
 import type { TFunction } from 'i18next'
 import type { ProDescriptionsItemProps } from '@ant-design/pro-components'
 import {
+  MODAL_CONFIG,
   DetailDrawerTemplate,
   DetailDrawerSection,
   DRAWER_CONFIG,
@@ -306,7 +307,7 @@ const ComputationHistoryPane: React.FC<{
           setSnapshotData(null)
         }}
         footer={null}
-        width={720}
+        width={MODAL_CONFIG.M}
         destroyOnHidden
       >
         {snapshotLoading ? (

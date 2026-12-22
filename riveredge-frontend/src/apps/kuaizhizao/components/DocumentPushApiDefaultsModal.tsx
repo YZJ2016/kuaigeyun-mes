@@ -11,6 +11,7 @@ import {
   type API,
 } from '../../../services/apiManagement';
 import { formatApiErrorDetail } from '../../../services/api';
+import { MODAL_CONFIG } from '../../../components/layout-templates';
 
 const DEFAULT_KEYS = [
   'org_number',
@@ -218,7 +219,7 @@ export const DocumentPushApiDefaultsModal: React.FC<DocumentPushApiDefaultsModal
       onOk={() => void handleOk()}
       confirmLoading={saving}
       destroyOnHidden
-      width={520}
+      width={MODAL_CONFIG.S}
       okText={t('common.save')}
     >
       <Typography.Paragraph type="secondary" style={{ marginBottom: 12 }}>

@@ -18,6 +18,7 @@ import {
 import { formDateFormItemProps } from '../../../../../utils/formDate';
 import { formatApiErrorDetail } from '../../../../../services/api';
 import { AfterSalesSourceDocumentSelect } from '../shared/AfterSalesSourceDocumentSelect';
+import CodeField from '../../../../../components/code-field';
 
 const CUSTOM_FIELD_TABLE = 'apps_kuaizhizao_service_dispatch_orders';
 const HOST_RESOURCE = 'kuaizhizao:service-dispatch';
@@ -197,6 +198,16 @@ const DispatchOrderFormModal: React.FC<DispatchOrderFormModalProps> = ({
         onBlockedChange={setBlockedSources}
       />
       <Row gutter={16}>
+        <Col span={12}>
+          <CodeField
+            pageCode="kuaizhizao-after-sales-service-dispatch"
+            name="dispatch_code"
+            required
+            formRef={formRef}
+            documentId={editing?.id}
+            autoGenerateOnCreate={!editing}
+          />
+        </Col>
         <Col span={12}>
           <Form.Item name="customer_name" hidden>
             <Input />

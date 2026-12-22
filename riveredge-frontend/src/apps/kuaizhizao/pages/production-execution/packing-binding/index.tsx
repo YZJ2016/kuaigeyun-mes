@@ -45,6 +45,7 @@ import { UniBatchButton } from '../../../../../components/uni-batch';
 import { useResourcePermissions } from '../../../../../hooks/useResourcePermissions';
 import { packingBindingBatchPrintAllowed } from '../../../../../hooks/useDocumentCapabilities';
 import {
+  MODAL_CONFIG,
   ListPageTemplate,
   DetailDrawerTemplate,
   DOCUMENT_DETAIL_PAGE_TITLE_STYLE,
@@ -2313,7 +2314,7 @@ const PackingBindingPage: React.FC = () => {
         open={taskPoolVisible}
         onCancel={() => setTaskPoolVisible(false)}
         footer={null}
-        width={920}
+        width={MODAL_CONFIG.L}
       >
         <Alert
           showIcon
@@ -2345,7 +2346,7 @@ const PackingBindingPage: React.FC = () => {
           setAsnData(null);
         }}
         footer={null}
-        width={960}
+        width={MODAL_CONFIG.L}
       >
         <Spin spinning={asnLoading}>
           {asnData ? (

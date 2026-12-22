@@ -32,7 +32,8 @@ import { useNewShortcut } from '../../../../../hooks/useNewShortcut';
 import { NEW_SHORTCUT_HINT } from '../../../../../utils/globalNewShortcut';
 import { downloadFile } from '../../../../../utils';
 import { importInChunksViaPerItemCreate } from '../../../../../utils/chunkedBulkImport';
-import { ListPageTemplate, FormModalTemplate, detailDrawerDescriptionItems } from '../../../../../components/layout-templates';
+import {
+  MODAL_CONFIG, ListPageTemplate, FormModalTemplate, detailDrawerDescriptionItems } from '../../../../../components/layout-templates';
 import { getApiErrorMessage } from '../../../../../utils/errorHandler';
 import { buildDetailDrawerEditExtra } from '../../../../kuaizhizao/pages/equipment-management/shared/equipmentMasterDataDetail';
 import { ProcessMasterDetailDrawer } from '../shared/processMasterDetailDrawer';
@@ -1577,7 +1578,7 @@ const SOPPage: React.FC<SOPPageProps> = ({ fixedSopDomain = 'pe' }) => {
         open={createModalVisible}
         onCancel={handleCloseCreateModal}
         footer={null}
-        width={900}
+        width={MODAL_CONFIG.L}
         destroyOnHidden
       >
         <SOPBatchCreateSteps
@@ -1602,7 +1603,7 @@ const SOPPage: React.FC<SOPPageProps> = ({ fixedSopDomain = 'pe' }) => {
         onFinish={handleSubmit}
         isEdit={isEdit}
         loading={formLoading}
-        width={640}
+        width={MODAL_CONFIG.M}
         grid={false}
         formRef={formRef}
         initialValues={{ isActive: true, carrier: 'electronic' }}

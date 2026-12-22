@@ -7,6 +7,7 @@ import { App, Empty, Modal, Spin, Typography } from 'antd';
 import { useTranslation } from 'react-i18next';
 import { getFileList, type File as CoreFile } from '../../services/file';
 import { toRelativeIfLocalhost } from '../../utils/avatar';
+import { MODAL_CONFIG } from '../layout-templates';
 
 const SITE_LOGO_CATEGORY = 'site-logo';
 
@@ -82,7 +83,7 @@ export const SiteLogoPickerModal: React.FC<SiteLogoPickerModalProps> = ({
       open={open}
       onCancel={onCancel}
       footer={null}
-      width={720}
+      width={MODAL_CONFIG.M}
       destroyOnHidden
       mask={{ closable: !selecting }}
     >

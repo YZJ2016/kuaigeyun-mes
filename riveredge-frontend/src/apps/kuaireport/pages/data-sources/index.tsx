@@ -19,7 +19,8 @@ import {
   Tag,
   Typography,
 } from 'antd';
-import { ListPageTemplate } from '../../../../components/layout-templates';
+import {
+  MODAL_CONFIG, ListPageTemplate } from '../../../../components/layout-templates';
 import {
   createDataSource,
   deleteDataSource,
@@ -269,7 +270,7 @@ export default function DataSourcePage() {
         okText={mode === 'view' ? '关闭' : '保存'}
         confirmLoading={saving}
         cancelButtonProps={mode === 'view' ? { style: { display: 'none' } } : undefined}
-        width={640}
+        width={MODAL_CONFIG.M}
       >
         {mode === 'view' && current ? (
           <Descriptions column={1} size="small">

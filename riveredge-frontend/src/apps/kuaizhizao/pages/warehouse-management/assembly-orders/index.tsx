@@ -18,6 +18,7 @@ const AssemblyOrdersPage: React.FC = () => {
 
   const assemblyConfig = useMemo(
     () => ({
+      pageCode: 'kuaizhizao-warehouse-assembly-order',
       headerTitle: t('app.kuaizhizao.assemblyOrder.headerTitle'),
       persistenceId: 'apps.kuaizhizao.pages.warehouse-management.assembly-orders-width-v5',
       createButtonText: t('app.kuaizhizao.assemblyOrder.createButton'),

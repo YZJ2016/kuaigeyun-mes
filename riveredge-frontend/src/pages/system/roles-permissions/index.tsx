@@ -118,6 +118,7 @@ import {
   filterGrantTreeToSubtree,
   type FunctionGrantFilterMode,
 } from './components/functionGrantTreeFilters';
+import { MODAL_CONFIG } from '../../../components/layout-templates';
 import {
   collectDataAppPickOptions,
   collectDataModulePickOptions,
@@ -2946,7 +2947,7 @@ const RolesPermissionsPage: React.FC = () => {
         okButtonProps={{ disabled: addRoleUserUuids.length === 0, loading: addRoleUsersSubmitting }}
         confirmLoading={addRoleUsersSubmitting}
         destroyOnHidden
-        width={480}
+        width={MODAL_CONFIG.S}
       >
         <Select
           mode="multiple"

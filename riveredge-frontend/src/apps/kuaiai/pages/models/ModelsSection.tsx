@@ -26,6 +26,7 @@ import {
   type LlmModelType,
 } from '../../services/models';
 import { bareListPageTotal, KUAI_AI_OPTIONS_PREFIX } from '../../constants';
+import { MODAL_CONFIG } from '../../../../components/layout-templates';
 
 const MODEL_TYPES: LlmModelType[] = ['chat', 'embed', 'vision', 'rerank'];
 
@@ -296,7 +297,7 @@ export function ModelsSection() {
             ? t('app.kuaiai.models.editModel', { defaultValue: '编辑模型' })
             : t('app.kuaiai.models.createModel', { defaultValue: '新建模型' })
         }
-        width={520}
+        width={MODAL_CONFIG.S}
         confirmLoading={submitting}
         onCancel={() => setOpen(false)}
         onOk={() => void handleOk()}

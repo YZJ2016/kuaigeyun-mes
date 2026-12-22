@@ -26,7 +26,8 @@ import {
   QrcodeOutlined,
 } from '@ant-design/icons';
 
-import { HMI_DESIGN_TOKENS, HMI_LAYOUT, TOUCH_SCREEN_CONFIG } from '../../../../../components/layout-templates';
+import {
+  MODAL_CONFIG, HMI_DESIGN_TOKENS, HMI_LAYOUT, TOUCH_SCREEN_CONFIG } from '../../../../../components/layout-templates';
 import { PremiumTerminalTemplate } from '../../../../../components/layout-templates/hmi';
 import {
   touchButtonProps,
@@ -1424,7 +1425,7 @@ const WorkOrdersKioskPage: React.FC = () => {
                         确定
                     </Button>,
                 ]}
-                width={480}
+                width={MODAL_CONFIG.S}
                 destroyOnHidden
             >
                 <div style={{ padding: '8px 0' }}>
@@ -1460,7 +1461,7 @@ const WorkOrdersKioskPage: React.FC = () => {
                 rootClassName="kiosk-modal-terminal-bg"
                 onCancel={() => setSopModalVisible(false)}
                 footer={null}
-                width={720}
+                width={MODAL_CONFIG.M}
                 destroyOnHidden
                 getContainer={() => document.querySelector('.premium-terminal-fullscreen-wrap') || document.body}
                 styles={{
@@ -1509,7 +1510,7 @@ const WorkOrdersKioskPage: React.FC = () => {
                 footer={[
                     <Button key="close" onClick={() => setParamModalVisible(false)}>{t('common.close')}</Button>,
                 ]}
-                width={640}
+                width={MODAL_CONFIG.M}
                 destroyOnHidden
                 getContainer={() => document.querySelector('.premium-terminal-fullscreen-wrap') || document.body}
                 styles={{

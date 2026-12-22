@@ -14,6 +14,7 @@ import {
   resolveGlAccountingEventSummary,
   resolveGlSourceDocTypeLabel,
 } from '../../../utils/glAccountingEventDisplay';
+import { MODAL_CONFIG } from '../../../../../components/layout-templates';
 
 const NS = 'app.kuaicaiwu.gl.vouchers';
 
@@ -233,7 +234,7 @@ const GenerateFromEventsModal: React.FC<Props> = ({ open, onClose, onSuccess }) 
       title={t(`${NS}.generateFromEvents`, { defaultValue: '从业务事件生成' })}
       open={open}
       onCancel={onClose}
-      width={960}
+      width={MODAL_CONFIG.L}
       destroyOnHidden
       footer={null}
     >

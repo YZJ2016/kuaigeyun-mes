@@ -13,6 +13,7 @@ import { App, Button, Empty, Space, Spin, Typography } from 'antd';
 import { ArrowLeftOutlined } from '@ant-design/icons';
 import dayjs from 'dayjs';
 import { UniTable } from '../../../../../components/uni-table';
+import CodeField from '../../../../../components/code-field';
 import { UniUserSelect } from '../../../../../components/uni-user-select';
 import {
   DOCUMENT_DETAIL_PAGE_TITLE_STYLE,
@@ -197,6 +198,7 @@ const EightDReportsPage: React.FC = () => {
         const customFormValues = await loadEightDFormFieldValues(editRouteId);
         formRef.current?.resetFields();
         formRef.current?.setFieldsValue({
+          report_code: detail.report_code,
           title: detail.title,
           severity: detail.severity,
           owner_uuid: ownerUuid,
@@ -304,6 +306,16 @@ const EightDReportsPage: React.FC = () => {
 
   const renderEightDFormFields = () => (
     <>
+      <CodeField
+        pageCode="kuaizhizao-quality-eight-d-report"
+        name="report_code"
+        label={t('app.kuaizhizao.eightD.columns.reportCode')}
+        required
+        autoGenerateOnCreate={!isEditPage}
+        documentId={isEditPage ? editRouteId : undefined}
+        formRef={formRef}
+        colProps={{ span: 8 }}
+      />
       <ProFormText
         name="title"
         label={t('app.kuaizhizao.eightD.columns.title')}

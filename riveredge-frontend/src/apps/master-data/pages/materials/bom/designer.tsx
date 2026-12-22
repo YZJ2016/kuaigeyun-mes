@@ -76,6 +76,7 @@ function collectBomHierarchyMaterialIds(items: BOMHierarchyItem[]): number[] {
   return [...new Set(ids)];
 }
 import {
+  MODAL_CONFIG,
   CANVAS_GRID_STYLE,
   PAGE_SPACING,
   SYSTEM_VIEWPORT_OFFSETS,
@@ -4157,7 +4158,7 @@ const BOMDesignerPage: React.FC = () => {
           {t('common.close')}
         </Button>,
       ]}
-      width={720}
+      width={MODAL_CONFIG.M}
       destroyOnHidden
     >
       {!versionCompareResult ? (

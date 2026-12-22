@@ -52,6 +52,7 @@ import { App, Button, Space, Modal, Spin, message, Table, Row, Col, Typography, 
 import { ArrowLeftOutlined, PlusOutlined, EyeOutlined, PlayCircleOutlined, DeleteOutlined } from '@ant-design/icons';
 import { UniTable, type UniTableRequestMeta } from '../../../../../components/uni-table';
 import { UniWarehouseSelect } from '../../../../../components/uni-warehouse-select';
+import CodeField from '../../../../../components/code-field';
 import { UniMaterialSelect } from '../../../../../components/uni-material-select';
 import {
   DOCUMENT_DETAIL_PAGE_TITLE_STYLE,
@@ -604,6 +605,7 @@ const InventoryTransferPage: React.FC = () => {
       detail.id != null ? await loadInventoryTransferFormFieldValues(detail.id) : {};
     formRef.current?.resetFields();
     formRef.current?.setFieldsValue({
+      code: detail.code,
       transfer_mode: mode,
       from_warehouse_id: detail.from_warehouse_id,
       to_warehouse_id: detail.to_warehouse_id,
@@ -892,6 +894,7 @@ const InventoryTransferPage: React.FC = () => {
 
       if (isEditPage && editingTransferId) {
         await inventoryTransferApi.update(editingTransferId.toString(), {
+          code: standardValues.code,
           from_warehouse_id: standardValues.from_warehouse_id,
           from_warehouse_name: standardValues._from_warehouse_name || '',
           to_warehouse_id: standardValues.to_warehouse_id,
@@ -947,6 +950,7 @@ const InventoryTransferPage: React.FC = () => {
       }
 
       const payload = {
+        code: standardValues.code,
         from_warehouse_id: standardValues.from_warehouse_id,
         from_warehouse_name: standardValues._from_warehouse_name || '',
         to_warehouse_id: standardValues.to_warehouse_id,
@@ -1633,6 +1637,14 @@ const InventoryTransferPage: React.FC = () => {
               }}
               scrollToFirstError={{ behavior: 'smooth', block: 'center' }}
             >
+        <CodeField
+          pageCode="kuaizhizao-warehouse-inventory-transfer"
+          name="code"
+          required
+          formRef={formRef}
+          documentId={editingTransferId}
+          autoGenerateOnCreate={!isEditPage}
+        />
         <ProFormSelect
           name="transfer_mode"
           label={t('app.kuaizhizao.inventoryTransfer.formTransferMode')}

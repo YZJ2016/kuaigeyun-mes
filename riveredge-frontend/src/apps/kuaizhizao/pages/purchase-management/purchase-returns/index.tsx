@@ -61,6 +61,7 @@ import {
   usePurchaseDepartmentOptions,
 } from '../shared/PurchaseDepartmentFormField';
 import { UniTable, readPersistedUniTableViewType, type UniTableRequestMeta} from '../../../../../components/uni-table';
+import CodeField from '../../../../../components/code-field';
 import {
   UniCapabilityBatchButton,
   UniBatchMenuButton,
@@ -159,11 +160,15 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
 import { buildKuaizhizaoPullCreateMenuItems, resolveKuaizhizaoDocumentAction } from '../../../constants/documentActionRegistry';
 import { warehouseApi } from '../../../services/production';
-import { listPurchaseOrders } from '../../../services/purchase';
+import { listPurchaseOrders, getPurchaseOrder } from '../../../services/purchase';
 import type {
   PurchaseReceiptReturnPullLine,
   PurchaseReturnPullLine,
 } from '../../../services/warehouse-execution';
+import {
+  PURCHASE_RETURN_CREATE_PREFILL_KEY,
+  takeCreateFormPrefill,
+} from '../../../services/document-push';
 import type { PurchaseReturn, PurchaseReturnDetail, PurchaseReturnItem } from '../../../services/purchase-return';
 import {
   approvePurchaseReturn,
@@ -1004,6 +1009,8 @@ const PurchaseReturnsPage: React.FC = () => {
   // 处理新增
   const handleCreate = () => {
     pendingCreateFormValuesRef.current = null;
+    // 手工新建不消费下推 / 取单预填，避免误带入旧来源数据
+    takeCreateFormPrefill(PURCHASE_RETURN_CREATE_PREFILL_KEY);
     navigate(`${PURCHASE_RETURN_LIST_PATH}/new`);
   };
   useNewShortcut(handleCreate);
@@ -1080,10 +1087,16 @@ const PurchaseReturnsPage: React.FC = () => {
         messageApi.warning(t('app.kuaizhizao.purchaseReturn.pull.selectLinesFirst'));
         return;
       }
+      // 一次选多张来源时只先打开第一张来源单的行，其余来源重新取单
+      const firstSourceOrderId = Number(selectedRows[0]?.order_id ?? 0);
+      const sourceFilteredRows =
+        firstSourceOrderId > 0
+          ? selectedRows.filter((row) => Number(row.order_id) === firstSourceOrderId)
+          : selectedRows;
       const lineBatches: Record<number, string> = {};
       const lineWarehouses: Record<number, number> = {};
       const lineLocationCodes: Record<number, string> = {};
-      for (const row of selectedRows) {
+      for (const row of sourceFilteredRows) {
         const id = Number(row.id);
         if (!(id > 0)) continue;
         const remQty = Number(row.remaining_quantity ?? row.suggested_quantity ?? 0);
@@ -1148,38 +1161,67 @@ const PurchaseReturnsPage: React.FC = () => {
         }
         if (locCode) lineLocationCodes[id] = locCode;
       }
-      try {
-        const res = await warehouseApi.purchaseReturn.pullFromPurchaseOrderItems(selectedIds, {
-          lineBatches,
-          lineWarehouses,
-          lineLocationCodes:
-            Object.keys(lineLocationCodes).length > 0 ? lineLocationCodes : undefined,
-        });
-        messageApi.success(
-          res.message ||
-            t('app.kuaizhizao.shipmentNotice.createFromSourceSuccess', {
-              source: pullFromPurchaseOrderAction.sourceLabel,
-              target: pullFromPurchaseOrderAction.targetLabel,
-            }),
-        );
-        pullFromPurchaseOrderQuery.closeModal();
-        setPoPullLineBatch({});
-        setPoPullLineBatchAllocs({});
-        setPoPullLineWh({});
-        setPoPullBatchWarehouseId(undefined);
-        invalidatePurchaseReturnStatistics();
-        invalidateMenuBadgeCounts();
-        actionRef.current?.reload();
-      } catch (error: unknown) {
-        messageApi.error(
-          getApiErrorMessage(
-            error,
-            t('app.kuaizhizao.shipmentNotice.createFromSourceFailed', {
-              source: pullFromPurchaseOrderAction.sourceLabel,
-              target: pullFromPurchaseOrderAction.targetLabel,
-            }),
-          ),
-        );
+      // 取单只打开新建页并带出原单数据，点保存才落库；取消或返回不留草稿
+      const firstLineId = Number(sourceFilteredRows[0]?.id ?? 0);
+      const headerWh = lineWarehouses[firstLineId];
+      const headerWhRow = sourceFilteredRows[0];
+      // 行价格 / 税率随来源订单行带到退货行，与原来后端直接建单口径一致
+      const priceByItemId = new Map<number, { unit_price?: number; tax_rate?: number | null }>();
+      if (firstSourceOrderId > 0) {
+        try {
+          const sourceOrder = await getPurchaseOrder(firstSourceOrderId);
+          for (const it of sourceOrder.items ?? []) {
+            if (it.id == null) continue;
+            priceByItemId.set(Number(it.id), {
+              unit_price: Number(it.unit_price ?? 0) || 0,
+              tax_rate: it.tax_rate,
+            });
+          }
+        } catch {
+          /* 价格带入失败不阻塞开单，用户在新建页手填 */
+        }
+      }
+      pendingCreateFormValuesRef.current = {
+        supplier_id: headerWhRow?.supplier_id,
+        supplier_name: headerWhRow?.supplier_name,
+        warehouse_id: headerWh,
+        warehouse_name:
+          headerWh != null && Number(headerWhRow?.warehouse_id) === Number(headerWh)
+            ? headerWhRow?.warehouse_name ?? undefined
+            : undefined,
+        return_time: dayjs(),
+        items: sourceFilteredRows.map((row) => {
+          const id = Number(row.id);
+          const batch = lineBatches[id];
+          const batchRow = batch
+            ? row.available_batches?.find((b) => b.batch_number === batch)
+            : undefined;
+          const priceRow = priceByItemId.get(id);
+          return {
+            purchase_order_item_id: id,
+            purchase_receipt_item_id: batchRow?.purchase_receipt_item_id ?? undefined,
+            material_id: row.material_id,
+            material_code: row.material_code || '',
+            material_name: row.material_name || '',
+            material_spec: row.material_spec ?? undefined,
+            material_unit: row.unit || defaultUnit,
+            return_quantity: Number(row.remaining_quantity ?? row.suggested_quantity ?? 0) || 0,
+            unit_price: priceRow?.unit_price ?? 0,
+            tax_rate: priceRow?.tax_rate ?? undefined,
+            batch_number: batch ?? undefined,
+            location_code: lineLocationCodes[id] ?? undefined,
+          };
+        }),
+      };
+      pullFromPurchaseOrderQuery.closeModal();
+      setPoPullLineBatch({});
+      setPoPullLineBatchAllocs({});
+      setPoPullLineWh({});
+      setPoPullBatchWarehouseId(undefined);
+      formPageInitKeyRef.current = null;
+      navigate(`${PURCHASE_RETURN_LIST_PATH}/new`);
+      if (new Set(selectedRows.map((row) => Number(row.order_id))).size > 1) {
+        messageApi.info(t('components.uniPullQuery.multiSelectedFirstOnly'));
       }
     },
   });
@@ -1328,11 +1370,17 @@ const PurchaseReturnsPage: React.FC = () => {
         messageApi.warning(t('app.kuaizhizao.purchaseReturn.pull.selectLinesFirst'));
         return;
       }
+      // 一次选多张来源时只先打开第一张来源单的行，其余来源重新取单
+      const firstSourceReceiptId = Number(selectedRows[0]?.purchase_receipt_id ?? 0);
+      const sourceFilteredRows =
+        firstSourceReceiptId > 0
+          ? selectedRows.filter((row) => Number(row.purchase_receipt_id) === firstSourceReceiptId)
+          : selectedRows;
       const lineBatches: Record<number, string> = {};
       const lineWarehouses: Record<number, number> = {};
       const lineQuantities: Record<number, number> = {};
       const lineLocationCodes: Record<number, string> = {};
-      for (const row of selectedRows) {
+      for (const row of sourceFilteredRows) {
         const id = Number(row.id);
         if (!(id > 0)) continue;
         const batch =
@@ -1393,41 +1441,45 @@ const PurchaseReturnsPage: React.FC = () => {
         }
         lineQuantities[id] = qty;
       }
-      try {
-        const res = await warehouseApi.purchaseReturn.pullFromPurchaseReceiptItems(selectedIds, {
-          lineBatches,
-          lineWarehouses,
-          lineQuantities,
-          lineLocationCodes:
-            Object.keys(lineLocationCodes).length > 0 ? lineLocationCodes : undefined,
-        });
-        messageApi.success(
-          res.message ||
-            t('app.kuaizhizao.shipmentNotice.createFromSourceSuccess', {
-              source: pullFromPurchaseReceiptAction.sourceLabel,
-              target: pullFromPurchaseReceiptAction.targetLabel,
-            }),
-        );
-        pullFromPurchaseReceiptQuery.closeModal();
-        setPrPullLineBatch({});
-        setPrPullLineQty({});
-        setPrPullLineWh({});
-        setPrPullBatchWarehouseId(undefined);
-        pullSourceReceiptIdRef.current = undefined;
-        setPullSourceReceiptId(undefined);
-        invalidatePurchaseReturnStatistics();
-        invalidateMenuBadgeCounts();
-        actionRef.current?.reload();
-      } catch (error: unknown) {
-        messageApi.error(
-          getApiErrorMessage(
-            error,
-            t('app.kuaizhizao.shipmentNotice.createFromSourceFailed', {
-              source: pullFromPurchaseReceiptAction.sourceLabel,
-              target: pullFromPurchaseReceiptAction.targetLabel,
-            }),
-          ),
-        );
+      // 取单只打开新建页并带出原单数据，点保存才落库；取消或返回不留草稿
+      const firstLineId = Number(sourceFilteredRows[0]?.id ?? 0);
+      const headerWh = lineWarehouses[firstLineId];
+      const headerWhRow = sourceFilteredRows[0];
+      pendingCreateFormValuesRef.current = {
+        supplier_id: headerWhRow?.supplier_id,
+        supplier_name: headerWhRow?.supplier_name,
+        warehouse_id: headerWh,
+        warehouse_name:
+          headerWh != null && Number(headerWhRow?.warehouse_id) === Number(headerWh)
+            ? headerWhRow?.warehouse_name ?? undefined
+            : undefined,
+        return_time: dayjs(),
+        items: sourceFilteredRows.map((row) => {
+          const id = Number(row.id);
+          return {
+            purchase_receipt_item_id: id,
+            material_id: row.material_id,
+            material_code: row.material_code || '',
+            material_name: row.material_name || '',
+            material_spec: row.material_spec ?? undefined,
+            material_unit: row.unit || defaultUnit,
+            return_quantity: lineQuantities[id] ?? (Number(row.remaining_quantity ?? row.suggested_quantity ?? 0) || 0),
+            batch_number: lineBatches[id] ?? undefined,
+            location_code: lineLocationCodes[id] ?? undefined,
+          };
+        }),
+      };
+      pullFromPurchaseReceiptQuery.closeModal();
+      setPrPullLineBatch({});
+      setPrPullLineQty({});
+      setPrPullLineWh({});
+      setPrPullBatchWarehouseId(undefined);
+      pullSourceReceiptIdRef.current = undefined;
+      setPullSourceReceiptId(undefined);
+      formPageInitKeyRef.current = null;
+      navigate(`${PURCHASE_RETURN_LIST_PATH}/new`);
+      if (new Set(selectedRows.map((row) => Number(row.purchase_receipt_id))).size > 1) {
+        messageApi.info(t('components.uniPullQuery.multiSelectedFirstOnly'));
       }
     },
   });
@@ -1596,6 +1648,7 @@ const PurchaseReturnsPage: React.FC = () => {
         const rt = detail.return_time ? dayjs(detail.return_time) : dayjs();
         formRef.current?.resetFields?.();
         formRef.current?.setFieldsValue({
+          return_code: detail.return_code,
           supplier_id: detail.supplier_id,
           supplier_name: detail.supplier_name,
           department_id: (detail as { department_id?: number | null }).department_id ?? undefined,
@@ -1647,7 +1700,8 @@ const PurchaseReturnsPage: React.FC = () => {
     resetPurchaseReturnFormFieldValues();
     resetSelectedWarehouseId();
     formRef.current?.resetFields?.();
-    const pending = pendingCreateFormValuesRef.current;
+    const pending =
+      pendingCreateFormValuesRef.current ?? takeCreateFormPrefill(PURCHASE_RETURN_CREATE_PREFILL_KEY);
     if (pending) {
       pendingCreateFormValuesRef.current = null;
       formRef.current?.setFieldsValue({
@@ -1888,6 +1942,7 @@ const PurchaseReturnsPage: React.FC = () => {
           standardValues.department_name,
         );
         await warehouseApi.purchaseReturn.update(String(saveId), {
+          return_code: standardValues.return_code,
           supplier_id: standardValues.supplier_id,
           supplier_name: standardValues.supplier_name ?? detail.supplier_name,
           ...departmentPayload,
@@ -3596,6 +3651,16 @@ const PurchaseReturnsPage: React.FC = () => {
           <div className="document-form-untitled-group">
         <Row gutter={SALES_FORM_ROW_GUTTER} wrap={false}>
           <Col {...purchaseReturnFifthCol(0)}>
+            <CodeField
+              pageCode="kuaizhizao-purchase-return"
+              name="return_code"
+              required
+              formRef={formRef}
+              documentId={isEditPage ? editRouteId : null}
+              autoGenerateOnCreate={!isEditPage}
+            />
+          </Col>
+          <Col {...purchaseReturnFifthCol(1)}>
             <ProFormSelect
               name="supplier_id"
               label={t('app.kuaizhizao.purchaseReturn.supplier')}
@@ -3630,7 +3695,7 @@ const PurchaseReturnsPage: React.FC = () => {
             />
             <ProFormText name="supplier_name" hidden />
           </Col>
-          <Col {...purchaseReturnFifthCol(1)}>
+          <Col {...purchaseReturnFifthCol(2)}>
             <UniWarehouseSelect
               name="warehouse_id"
               label={t('app.kuaizhizao.purchaseReturn.returnWarehouse')}
@@ -3644,7 +3709,7 @@ const PurchaseReturnsPage: React.FC = () => {
             />
             <ProFormText name="warehouse_name" hidden />
           </Col>
-          <Col {...purchaseReturnFifthCol(2)}>
+          <Col {...purchaseReturnFifthCol(3)}>
             <ProFormDatePicker
               name="return_time"
               label={t('app.kuaizhizao.purchaseReturn.returnDate')}
@@ -3668,7 +3733,7 @@ const PurchaseReturnsPage: React.FC = () => {
               initialValue={dayjs()}
             />
           </Col>
-          <Col {...purchaseReturnFifthCol(3)}>
+          <Col {...purchaseReturnFifthCol(4)}>
             <ProFormSelect
               name="return_reason"
               label={t('app.kuaizhizao.purchaseReturn.returnReason')}
@@ -3677,7 +3742,9 @@ const PurchaseReturnsPage: React.FC = () => {
               fieldProps={{ showSearch: true, allowClear: true, loading: dictOptionsLoading }}
             />
           </Col>
-          <Col {...purchaseReturnFifthCol(4)}>
+        </Row>
+        <Row gutter={SALES_FORM_ROW_GUTTER} wrap={false}>
+          <Col {...purchaseReturnFifthCol(0)}>
             <ProFormSelect
               name="return_type"
               label={t('app.kuaizhizao.purchaseReturn.returnType')}
@@ -3686,15 +3753,13 @@ const PurchaseReturnsPage: React.FC = () => {
               fieldProps={{ showSearch: true, allowClear: true, loading: dictOptionsLoading }}
             />
           </Col>
-        </Row>
-        <Row gutter={SALES_FORM_ROW_GUTTER} wrap={false}>
-          <Col {...purchaseReturnFifthCol(0)}>
+          <Col {...purchaseReturnFifthCol(1)}>
             <PurchaseDepartmentFormField
               options={departmentOptions}
               loading={departmentOptionsLoading}
             />
           </Col>
-          <Col {...purchaseReturnFifthCol(1)}>
+          <Col {...purchaseReturnFifthCol(2)}>
             <ProFormSelect
               name="shipping_method"
               label={t('app.kuaizhizao.purchaseReturn.shippingMethod')}
@@ -3703,7 +3768,7 @@ const PurchaseReturnsPage: React.FC = () => {
               fieldProps={{ showSearch: true, allowClear: true, loading: dictOptionsLoading }}
             />
           </Col>
-          <Col {...purchaseReturnFifthCol(2)}>
+          <Col {...purchaseReturnFifthCol(3)}>
             <ProFormSelect
               name="replenish"
               label={t('app.kuaizhizao.purchaseReturn.replenish')}
@@ -3717,7 +3782,7 @@ const PurchaseReturnsPage: React.FC = () => {
             />
           </Col>
           {/* 币种与汇率合占一格 */}
-          <Col {...purchaseReturnFifthCol(3)}>
+          <Col {...purchaseReturnFifthCol(4)}>
             <Row gutter={8} wrap={false}>
               <Col flex="1 1 0" style={{ minWidth: 0 }}>
                 <ProFormSelect
@@ -3763,27 +3828,27 @@ const PurchaseReturnsPage: React.FC = () => {
               </Col>
             </Row>
           </Col>
-          <Col {...purchaseReturnFifthCol(4)}>
+        </Row>
+        <Row gutter={SALES_FORM_ROW_GUTTER} wrap={false}>
+          <Col {...purchaseReturnFifthCol(0)}>
             <ProFormText
               name="supplier_contact"
               label={t('field.supplier.contactPerson')}
             />
           </Col>
-        </Row>
-        <Row gutter={SALES_FORM_ROW_GUTTER} wrap={false}>
-          <Col {...purchaseReturnFifthCol(0)}>
+          <Col {...purchaseReturnFifthCol(1)}>
             <ProFormText
               name="supplier_phone"
               label={t('field.supplier.phone')}
             />
           </Col>
-          <Col {...purchaseReturnFifthCol(1)}>
+          <Col {...purchaseReturnFifthCol(2)}>
             <ProFormText
               name="tracking_number"
               label={t('app.kuaizhizao.purchaseReturn.trackingNumber')}
             />
           </Col>
-          <Col {...purchaseReturnFifthCol(2)}>
+          <Col {...purchaseReturnFifthCol(3)}>
             <ProFormText
               name="shipping_address"
               label={t('app.kuaizhizao.purchaseReturn.shippingAddress')}
@@ -3794,7 +3859,7 @@ const PurchaseReturnsPage: React.FC = () => {
       <CustomFieldsFormSection
           customFields={purchaseReturnFormCustomFields}
           customFieldValues={purchaseReturnFormCustomFieldValues}
-          gridColumns={4}
+          gridColumns={5}
         />
         </div>
       </DetailDrawerSection>

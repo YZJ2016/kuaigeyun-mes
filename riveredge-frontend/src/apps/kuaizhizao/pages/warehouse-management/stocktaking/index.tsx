@@ -45,6 +45,7 @@ import {
   renderDocumentLineMaterialsPreview,
 } from '../../sales-management/shared/documentLineMaterialsPreview';
 import { UniWarehouseSelect } from '../../../../../components/uni-warehouse-select';
+import CodeField from '../../../../../components/code-field';
 import { UniMaterialSelect } from '../../../../../components/uni-material-select';
 import {
   DOCUMENT_DETAIL_PAGE_TITLE_STYLE,
@@ -284,6 +285,7 @@ const StocktakingPage: React.FC = () => {
     try {
       const { standardValues, customData } = extractStocktakingFormValues(values);
       const created = await stocktakingApi.create({
+        code: standardValues.code,
         warehouse_id: standardValues.warehouse_id,
         // 名称以后端按 warehouse_id 解析为准；有值时一并提交作首选
         ...(standardValues._warehouse_name ? { warehouse_name: standardValues._warehouse_name } : {}),
@@ -1260,6 +1262,14 @@ const StocktakingPage: React.FC = () => {
             >
               <Row gutter={16}>
                 <Col span={12}>
+                  <CodeField
+                    pageCode="kuaizhizao-warehouse-stocktaking"
+                    name="code"
+                    required
+                    formRef={formRef}
+                  />
+                </Col>
+                <Col span={12}>
                   <UniWarehouseSelect
                     name="warehouse_id"
                     label={t('app.kuaizhizao.warehouseReports.colWarehouse')}
@@ -1503,7 +1513,7 @@ const StocktakingPage: React.FC = () => {
         open={inventoryPickerVisible}
         onCancel={() => setInventoryPickerVisible(false)}
         onOk={handleInventoryPickerSubmit}
-        width={900}
+        width={MODAL_CONFIG.L}
         okText={t('app.kuaizhizao.stocktaking.modalInventoryPickerOk')}
       >
         <Table

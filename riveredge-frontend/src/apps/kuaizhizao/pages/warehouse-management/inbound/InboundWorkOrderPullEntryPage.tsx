@@ -126,6 +126,15 @@ const InboundWorkOrderPullEntryPage: React.FC = () => {
   const woId = Number(woIdParam);
   const navigate = useNavigate();
   const location = useLocation();
+  const selectedMaterialIds = useMemo(() => {
+    const raw =
+      location.state && typeof location.state === 'object'
+        ? (location.state as { selectedMaterialIds?: unknown }).selectedMaterialIds
+        : null;
+    if (!Array.isArray(raw)) return null;
+    const ids = raw.map((v) => Number(v)).filter((id) => Number.isFinite(id) && id > 0);
+    return ids.length ? ids : null;
+  }, [location.state]);
   const { message: messageApi } = App.useApp();
   const { t } = useTranslation();
   const pullFromWorkOrderAction = resolveKuaizhizaoDocumentAction(t, 'inbound.pull_from_work_order');
@@ -264,15 +273,20 @@ const InboundWorkOrderPullEntryPage: React.FC = () => {
           workOrderApi.get(String(woId)),
           masterWarehouseApi.list({ is_active: true, limit: 500 }),
         ]);
-        if (!previewRaw?.lines?.length) {
+        const selectedIdSet = selectedMaterialIds?.length ? new Set(selectedMaterialIds) : null;
+        const previewLines = selectedIdSet
+          ? (previewRaw?.lines ?? []).filter((row) => selectedIdSet.has(Number(row.material_id)))
+          : (previewRaw?.lines ?? []);
+        if (!previewLines.length) {
           messageApi.warning(previewRaw?.message || t('app.kuaizhizao.warehouseInbound.entry.workOrder.noLines'));
           leavePage();
           return;
         }
+        const previewData: WorkOrderPreview = { ...previewRaw, lines: previewLines };
         setWarehouseOptions(mapWarehouseSelectOptions(whRes));
-        setPreview(previewRaw);
+        setPreview(previewData);
         setWorkOrder(woRaw as Record<string, unknown>);
-        const firstLine = previewRaw.lines[0];
+        const firstLine = previewData.lines[0];
         let lineMetaForDraft: ConfirmPreviewMaterialMeta | null = null;
         if (firstLine?.material_id) {
           const metaMap = await loadConfirmPreviewMaterialMeta([
@@ -281,7 +295,7 @@ const InboundWorkOrderPullEntryPage: React.FC = () => {
           lineMetaForDraft = metaMap[firstLine.material_id] ?? null;
           setLineMaterialMeta(lineMetaForDraft);
         }
-        const ln = previewRaw.lines[0];
+        const ln = previewData.lines[0];
         const unit = ln.material_unit || '个';
         setReceiptUnit(unit);
         const pendingQty = Number(ln.source_pending_quantity ?? 0);
@@ -358,7 +372,7 @@ const InboundWorkOrderPullEntryPage: React.FC = () => {
         setLoading(false);
       }
     })();
-  }, [woId, leavePage, messageApi, t, applyDraftOnce, receiverHook.restoreReceiver]);
+  }, [woId, selectedMaterialIds, leavePage, messageApi, t, applyDraftOnce, receiverHook.restoreReceiver]);
 
   const submit = async (mode: 'draft' | 'confirm') => {
     if (!preview || !line) return;
@@ -901,7 +915,7 @@ const InboundWorkOrderPullEntryPage: React.FC = () => {
                   </Col>
                   <Col xs={24} sm={12} lg={6}>
                     <Form.Item label={t('app.kuaizhizao.warehouseInbound.field.workOrderStatus')}>
-                      <ReadOnlyFormValue value={translateWorkOrderLifecycleStatus(t, workOrder?.status)} />
+                      <ReadOnlyFormValue value={translateWorkOrderLifecycleStatus(t, String(workOrder?.status ?? ''))} />
                     </Form.Item>
                   </Col>
                   <Col xs={24} sm={12} lg={6}>

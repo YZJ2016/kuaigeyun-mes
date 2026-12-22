@@ -125,9 +125,12 @@ import {
   listSalesOrders,
   getSalesOrder,
   listSalesOrderShipmentNoticePullLines,
-  pullShipmentNoticesFromSalesOrderItems,
   type SalesOrderShipmentPullLine,
 } from '../../../services/sales-order';
+import {
+  SHIPMENT_NOTICE_CREATE_PREFILL_KEY,
+  takeCreateFormPrefill,
+} from '../../../services/document-push';
 import { useResourcePermissions } from '../../../../../hooks/useResourcePermissions';
 import {
   shipmentNoticeBatchWithdrawAllowed,
@@ -1509,6 +1512,8 @@ const ShipmentNoticesPage: React.FC = () => {
 
   const handleCreate = () => {
     pendingCreateFormValuesRef.current = null;
+    // 手工新建不消费下推 / 取单预填，避免误带入旧来源数据
+    takeCreateFormPrefill(SHIPMENT_NOTICE_CREATE_PREFILL_KEY);
     navigate(SHIPMENT_NOTICE_CREATE_PATH);
   };
 
@@ -1621,26 +1626,78 @@ const ShipmentNoticesPage: React.FC = () => {
     },
     isRowDisabled: (record) => !isPullLineSelectable(record),
     onConfirm: async (_keys, rows) => {
-      const selectedIds = rows
-        .filter((row) => isPullLineSelectable(row))
+      const selectable = rows.filter((row) => isPullLineSelectable(row));
+      const selectedIds = selectable
         .map((row) => Number(row.id))
         .filter((id) => id > 0);
       if (!selectedIds.length) {
         messageApi.warning(t('app.kuaizhizao.shipmentNotice.pull.selectLinesFirst'));
         return;
       }
+      // 取单只打开新建页并带出原单数据，点保存才落库；跨越多张来源时先开第一张，其余再次取单
+      const firstOrderId = Number(selectable[0]?.sales_order_id ?? 0);
+      if (!(firstOrderId > 0)) {
+        messageApi.warning(t('app.kuaizhizao.shipmentNotice.pull.selectLinesFirst'));
+        return;
+      }
+      const firstRows = selectable.filter((row) => Number(row.sales_order_id) === firstOrderId);
+      const firstIds = new Set(firstRows.map((row) => Number(row.id)));
+      const pullQtyByLine = new Map(
+        firstRows.map((row) => [
+          Number(row.id),
+          Number(row.remaining_quantity ?? row.suggested_quantity ?? 0) || 0,
+        ]),
+      );
       try {
-        const res = await pullShipmentNoticesFromSalesOrderItems(selectedIds);
-        messageApi.success(
-          res.message ||
-            t('app.kuaizhizao.shipmentNotice.createFromSourceSuccess', {
-              source: pullFromSalesOrderAction.sourceLabel,
-              target: pullFromSalesOrderAction.targetLabel,
-            }),
-        );
+        const order = await getSalesOrder(firstOrderId, true, false, { view: 'options' });
+        const code = order.order_code || (order as { sales_order_code?: string }).sales_order_code || '';
+        const custId = order.customer_id ?? (order as { customerId?: number }).customerId;
+        const items = (order.items ?? [])
+          .filter((it) => it.id != null && firstIds.has(Number(it.id)))
+          .map((it: any, index: number) => {
+            const pushQty = pullQtyByLine.get(Number(it.id)) ?? 0;
+            const orderQty = Number(it.required_quantity ?? it.quantity ?? it.order_quantity) || 0;
+            return {
+              line_no: it.line_no ?? index + 1,
+              material_id: it.material_id ?? it.materialId,
+              material_code: it.material_code || it.materialCode || '',
+              material_name: it.material_name || it.materialName || '',
+              material_spec: it.material_spec || '',
+              material_unit: it.material_unit || it.materialUnit || defaultUnit,
+              notice_quantity: pushQty > 0 ? pushQty : orderQty,
+              unit_price: Number(it.unit_price ?? it.unitPrice) || 0,
+              tax_rate: Number(it.tax_rate) || 0,
+              is_gift: Boolean(it.is_gift),
+              variant_attributes: parseVariantAttributesValue(it.variant_attributes),
+              sales_order_item_id: it.id ?? it.sales_order_item_id,
+              ...documentLineDualQuantityForPush(it, {
+                sourcePrimaryQty: orderQty,
+                pushPrimaryQty: pushQty > 0 ? pushQty : orderQty,
+              }),
+            };
+          })
+          .filter((it: any) => Number(it.material_id) > 0 && Number(it.notice_quantity) > 0);
+        pendingCreateFormValuesRef.current = {
+          sales_order_id: firstOrderId,
+          sales_order_code: code,
+          customer_id: custId,
+          customer_name: order.customer_name || '',
+          customer_contact: order.customer_contact,
+          customer_phone: order.customer_phone,
+          customer_order_no: order.customer_order_no,
+          shipping_address: order.shipping_address,
+          shipping_method: order.shipping_method,
+          currency_code: String((order as { currency_code?: string }).currency_code || (order as { currency?: string }).currency || 'CNY').trim().toUpperCase() || 'CNY',
+          exchange_rate: Number(order.exchange_rate ?? 1) || 1,
+          price_type: order.price_type,
+          items: items.length ? items : undefined,
+        };
         pullFromSalesOrderQuery.closeModal();
-        invalidateMenuBadgeCounts();
-    actionRef.current?.reload();
+        formPageInitKeyRef.current = null;
+        navigate(SHIPMENT_NOTICE_CREATE_PATH);
+        if (new Set(selectable.map((row) => Number(row.sales_order_id))).size > 1) {
+          messageApi.info(t('components.uniPullQuery.multiSelectedFirstOnly'));
+        }
       } catch (error: unknown) {
         messageApi.error(
           getApiErrorMessage(
@@ -2029,16 +2086,10 @@ const ShipmentNoticesPage: React.FC = () => {
     setEditingId(null);
     createFormRef.current?.resetFields();
     resetShipmentNoticeFormFieldValues();
-    const pending = pendingCreateFormValuesRef.current;
+    const pending =
+      pendingCreateFormValuesRef.current ?? takeCreateFormPrefill(SHIPMENT_NOTICE_CREATE_PREFILL_KEY);
     if (pending) {
       pendingCreateFormValuesRef.current = null;
-      createFormRef.current?.setFieldsValue(pending);
-      const importRows = pendingListImportRowsRef.current;
-      if (importRows) {
-        pendingListImportRowsRef.current = null;
-        await applyExcelRowsToNoticeForm(importRows);
-      }
-      return;
     }
     setPreviewCode(null);
     setEffectiveRuleCode(null);
@@ -2065,10 +2116,17 @@ const ShipmentNoticesPage: React.FC = () => {
         setPreviewCode(null);
       }
     }
-    createFormRef.current?.setFieldsValue({
-      notice_code: noticeCode,
-      items: [defaultNoticeItem],
-    });
+    if (pending) {
+      createFormRef.current?.setFieldsValue({
+        notice_code: noticeCode,
+        ...pending,
+      });
+    } else {
+      createFormRef.current?.setFieldsValue({
+        notice_code: noticeCode,
+        items: [defaultNoticeItem],
+      });
+    }
     const importRows = pendingListImportRowsRef.current;
     if (importRows) {
       pendingListImportRowsRef.current = null;
@@ -2205,7 +2263,7 @@ const ShipmentNoticesPage: React.FC = () => {
                 valueEqualsLabel={false}
               />
             </Col>
-            <Col flex="2 1 0" style={{ minWidth: 0 }}>
+            <Col flex="1 1 0" style={{ minWidth: 0 }}>
               <ProFormText
                 name="shipping_address"
                 label={t('app.kuaizhizao.salesOrder.shippingAddress')}
@@ -2439,7 +2497,7 @@ const ShipmentNoticesPage: React.FC = () => {
       <CustomFieldsFormSection
         customFields={shipmentNoticeFormCustomFields}
         customFieldValues={shipmentNoticeFormCustomFieldValues}
-        gridColumns={2}
+        gridColumns={5}
       />
       </DetailDrawerSection>
 
@@ -2521,7 +2579,7 @@ const ShipmentNoticesPage: React.FC = () => {
                 valueEqualsLabel={false}
               />
             </Col>
-            <Col flex="2 1 0" style={{ minWidth: 0 }}>
+            <Col flex="1 1 0" style={{ minWidth: 0 }}>
               <ProFormText
                 name="shipping_address"
                 label={t('app.kuaizhizao.salesOrder.shippingAddress')}
@@ -2605,7 +2663,7 @@ const ShipmentNoticesPage: React.FC = () => {
       <CustomFieldsFormSection
         customFields={shipmentNoticeFormCustomFields}
         customFieldValues={shipmentNoticeFormCustomFieldValues}
-        gridColumns={2}
+        gridColumns={5}
       />
       </DetailDrawerSection>
 

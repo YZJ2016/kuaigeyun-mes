@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import uuid
 from decimal import Decimal
 from typing import List, Optional, Sequence
 
@@ -28,15 +27,20 @@ from apps.kuaizhizao.schemas.after_sales_service import (
     ServiceSettlementUpdate,
 )
 from apps.master_data.models.customer import Customer
-from core.utils.timezone_utils import resolve_business_datetime, today_site_str
+from core.utils.timezone_utils import resolve_business_datetime
 from infra.exceptions.exceptions import BusinessLogicError, NotFoundError, ValidationError
 from infra.models.user import User
 
 
 class ServiceSettlementService:
     @staticmethod
-    def _gen_settlement_code() -> str:
-        return f"FWJS{today_site_str()}{uuid.uuid4().hex[:6].upper()}"
+    async def _gen_settlement_code(tenant_id: int) -> str:
+        from core.services.business.code_generation_service import CodeGenerationService
+
+        return await CodeGenerationService.generate_code(
+            tenant_id=tenant_id,
+            rule_code="SERVICE_SETTLEMENT_CODE",
+        )
 
     @classmethod
     async def _load_customer(cls, tenant_id: int, customer_id: int) -> Customer:
@@ -225,10 +229,11 @@ class ServiceSettlementService:
         normalized = await cls._normalize_items(tenant_id, data.items)
         warranty_free, chargeable, total = cls._calc_amounts(normalized)
 
+        settlement_code = await cls._gen_settlement_code(tenant_id)
         async with in_transaction():
             payload = {
                 "tenant_id": tenant_id,
-                "settlement_code": cls._gen_settlement_code(),
+                "settlement_code": settlement_code,
                 "customer_id": customer.id,
                 "customer_name": customer.name,
                 "warranty_free_amount": warranty_free,

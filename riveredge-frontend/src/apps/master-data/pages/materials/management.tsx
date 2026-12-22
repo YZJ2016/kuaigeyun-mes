@@ -5989,7 +5989,7 @@ const MaterialsManagementPage: React.FC = () => {
         title={t('app.master-data.materials.standardPresetModalTitle')}
         open={standardPresetOpen}
         onCancel={() => !standardPresetSubmitting && setStandardPresetOpen(false)}
-        width={960}
+        width={MODAL_CONFIG.L}
         destroyOnHidden
         footer={[
           <Button {...rowActionKind('revoke')} key="cancel" disabled={standardPresetSubmitting} onClick={() => setStandardPresetOpen(false)}>

@@ -12,7 +12,7 @@ import React, { useRef, useState, useEffect, useMemo, useCallback } from 'react'
 import { rowActionKind } from '../../../../../components/uni-action';
 import { ActionConfirmPopconfirm } from '../../../../../components/action-confirm';
 import { useInvalidateMenuBadgeCounts } from '../../../../../hooks/useInvalidateMenuBadgeCounts';
-import { useLocation, useNavigate } from 'react-router-dom';
+import { useLocation, useNavigate, useSearchParams } from 'react-router-dom';
 import {
   ActionType,
   ProColumns,
@@ -106,7 +106,7 @@ import {
 } from '../../../../../components/custom-fields';
 import DocumentAttachmentsField from '../../../components/DocumentAttachmentsField';
 import { WorkCenterSelectDropdown } from '../../../../master-data/components/WorkCenterSelectDropdown';
-import ReworkOrderCreateModal from '../../../components/ReworkOrderCreateModal';
+import ReworkOrderCreateModal from './ReworkOrderCreateModal';
 import {
   ReworkOrderProfileExtensionFields,
   ReworkOrderProfilePositionPlanList,
@@ -270,6 +270,7 @@ const ReworkOrdersPage: React.FC = () => {
   );
   const navigate = useNavigate();
   const location = useLocation();
+  const [searchParams] = useSearchParams();
   const editRouteMatch = location.pathname.match(/\/rework-orders\/(\d+)\/edit$/);
   const editRouteId = editRouteMatch ? Number(editRouteMatch[1]) : null;
   const isEditPage =
@@ -278,8 +279,24 @@ const ReworkOrdersPage: React.FC = () => {
   const isFormPage = isCreatePage || isEditPage;
   const createWorkOrderIdFromRoute = (() => {
     if (!isCreatePage) return null;
-    const raw = new URLSearchParams(location.search).get('work_order_id');
+    const raw = searchParams.get('work_order_id');
     const n = Number(raw);
+    return Number.isFinite(n) && n > 0 ? n : null;
+  })();
+  const createSourceInspectionIdFromRoute = (() => {
+    if (!isCreatePage) return null;
+    const raw = searchParams.get('source_inspection_id');
+    const n = Number(raw);
+    return Number.isFinite(n) && n > 0 ? n : null;
+  })();
+  const createQuantityFromRoute = (() => {
+    if (!isCreatePage) return null;
+    const n = Number(searchParams.get('quantity'));
+    return Number.isFinite(n) && n > 0 ? n : null;
+  })();
+  const createMaxQuantityFromRoute = (() => {
+    if (!isCreatePage) return null;
+    const n = Number(searchParams.get('max_quantity'));
     return Number.isFinite(n) && n > 0 ? n : null;
   })();
   const leaveReworkFormPage = useLeaveFormTab(REWORK_ORDER_LIST_PATH);
@@ -1732,19 +1749,22 @@ const ReworkOrdersPage: React.FC = () => {
     }
     setPullPreviewConfirming(true);
     try {
-      const result = await qualityApi.finishedGoodsInspection.pushToRework(String(pullPreviewSourceId), {
-        quantity: qty,
-      });
-      const reworkCode = (result as { rework_order_code?: string })?.rework_order_code;
-      messageApi.success(
-        reworkCode
-          ? t('app.kuaizhizao.quality.common.messages.pushReworkSuccess', { code: reworkCode })
-          : t('app.kuaizhizao.quality.common.messages.pushReworkSuccess', { code: '-' }),
-      );
+      const inspection = (await qualityApi.finishedGoodsInspection.get(String(pullPreviewSourceId))) as {
+        work_order_id?: number;
+      };
+      const workOrderId = Number(inspection?.work_order_id ?? 0);
+      if (!Number.isFinite(workOrderId) || workOrderId <= 0) {
+        throw new Error(t('app.kuaizhizao.reworkOrder.loadWorkOrderFailed'));
+      }
       resetPullPreviewModal();
       pullFromFinishedGoodsQuery.closeModal();
-      invalidateMenuBadgeCounts();
-      actionRef.current?.reload();
+      navigate(
+        reworkOrderCreatePath(workOrderId, {
+          sourceInspectionId: pullPreviewSourceId,
+          quantity: qty,
+          maxQuantity: maxQty,
+        }),
+      );
     } catch (error: any) {
       messageApi.error(error?.message || t('app.kuaizhizao.quality.common.messages.pushReworkFailed'));
     } finally {
@@ -1761,9 +1781,17 @@ const ReworkOrdersPage: React.FC = () => {
       routing_mode: 'DYNAMIC',
       verification_required: false,
       start_work_order_operation_id: pullWorkOrderDefaultStartOpId,
-      quantity: pullWorkOrderReworkableQty > 0 ? pullWorkOrderReworkableQty : undefined,
+      quantity:
+        createQuantityFromRoute ??
+        (pullWorkOrderReworkableQty > 0 ? pullWorkOrderReworkableQty : undefined),
     }),
-    [reworkTypeOptions, pullWorkOrderDetail?.id, pullWorkOrderDefaultStartOpId, pullWorkOrderReworkableQty],
+    [
+      createQuantityFromRoute,
+      reworkTypeOptions,
+      pullWorkOrderDetail?.id,
+      pullWorkOrderDefaultStartOpId,
+      pullWorkOrderReworkableQty,
+    ],
   );
 
   const resetCreateFromWorkOrderState = useCallback(() => {
@@ -1861,9 +1889,13 @@ const ReworkOrdersPage: React.FC = () => {
             ? values.work_center_id
             : undefined,
         remarks: values.remarks || undefined,
+        attachments: normalizeDocumentAttachments(
+          values.attachments as Parameters<typeof normalizeDocumentAttachments>[0],
+        ),
         assigned_worker_ids: assigneeIds.length > 0 ? assigneeIds : undefined,
         operator_id: assigneeIds[0],
         operator_name: createFromWoAssigneesRef.current[0]?.user_name,
+        source_inspection_id: createSourceInspectionIdFromRoute ?? undefined,
       };
       const created = await reworkOrderApi.createFromWorkOrder(String(pullWorkOrderDetail.id), payload);
       messageApi.success(
@@ -2494,7 +2526,7 @@ const ReworkOrdersPage: React.FC = () => {
         destroyOnHidden
         width={MODAL_CONFIG.EXTRA_LARGE_WIDTH}
         onCancel={resetPullPreviewModal}
-        okText={t('app.kuaizhizao.salesOrder.confirmPush')}
+        okText={t('common.next')}
         cancelText={t('common.cancel')}
         confirmLoading={pullPreviewConfirming}
         onOk={() => void handlePullPreviewConfirm()}
@@ -2576,7 +2608,11 @@ const ReworkOrdersPage: React.FC = () => {
                 initialValues={createFromWorkOrderInitialValues}
                 workOrderCode={pullWorkOrderDetail.code as string | undefined}
                 productName={pullWorkOrderDetail.product_name as string | undefined}
-                reworkableQuantity={pullWorkOrderReworkableQty}
+                reworkableQuantity={
+                  createSourceInspectionIdFromRoute != null && createMaxQuantityFromRoute != null
+                    ? Math.min(pullWorkOrderReworkableQty, createMaxQuantityFromRoute)
+                    : pullWorkOrderReworkableQty
+                }
                 operations={pullWorkOrderOperations.map((op) => ({
                   id: op.id as number,
                   sequence: op.sequence as number | undefined,

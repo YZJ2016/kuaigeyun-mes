@@ -6,6 +6,7 @@ import React, { useState } from 'react';
 import { App, Form, Input, Modal, Typography } from 'antd';
 import { useTranslation } from 'react-i18next';
 import { quickCreateEmployeeAccount } from '../../../services/employees';
+import { MODAL_CONFIG } from '../../../../../components/layout-templates';
 
 type QuickCreateValues = {
   full_name: string;
@@ -95,7 +96,7 @@ const BoundAccountQuickCreate: React.FC = () => {
         onOk={() => void submit()}
         onCancel={() => setOpen(false)}
         destroyOnHidden
-        width={420}
+        width={MODAL_CONFIG.S}
       >
         <Form form={modalForm} layout="vertical" preserve={false}>
           <Form.Item

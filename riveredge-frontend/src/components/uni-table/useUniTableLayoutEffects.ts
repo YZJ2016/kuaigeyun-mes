@@ -9,10 +9,9 @@ import React from 'react'
 import {
   measureTableBodyOverflowsViewport,
   measureFillViewportTableBodyScrollY,
-  measureTableFixedSummaryChromePx,
+  measureListPageTableBodyScrollY,
   measureUniTableFullscreenBodyScrollY,
 } from './uniTableScrollPolicy'
-import { LIST_PAGE_TABLE_SCROLL } from '../layout-templates/constants'
 import { resolveUniReportTableBodyScrollY } from '../uni-report/uniReportScrollPolicy'
 import { observeLayoutTargets } from './observeLayoutTargets'
 import {
@@ -44,7 +43,7 @@ export type UseUniTableLayoutEffectsParams = {
   proTableBodyScrollYEnabled: boolean
   setFillViewportMeasuredScrollY: React.Dispatch<React.SetStateAction<number | undefined>>
   setFullscreenMeasuredScrollY: React.Dispatch<React.SetStateAction<number | undefined>>
-  setListFixedSummaryChromePx: React.Dispatch<React.SetStateAction<number>>
+  setListPageMeasuredScrollY: React.Dispatch<React.SetStateAction<number | undefined>>
   reportLayout: boolean
   reportHasFixedSummary: boolean
   reportMeasuredScrollYRef: React.MutableRefObject<number | undefined>
@@ -84,7 +83,7 @@ export function useUniTableLayoutEffects(p: UseUniTableLayoutEffectsParams): voi
     proTableBodyScrollYEnabled,
     setFillViewportMeasuredScrollY,
     setFullscreenMeasuredScrollY,
-    setListFixedSummaryChromePx,
+    setListPageMeasuredScrollY,
     reportLayout,
     reportHasFixedSummary,
     reportMeasuredScrollYRef,
@@ -113,35 +112,47 @@ export function useUniTableLayoutEffects(p: UseUniTableLayoutEffectsParams): voi
     setSelectionAlertLayout,
   } = p
 
+  // 列表页（非填高/非报表）表体限高唯一实测：表头下沿 → 分页上沿，
+  // 与溢出判定同一口径，替代按视口固定扣减的 calc(100vh - offset)。
   React.useLayoutEffect(() => {
-    if (reportLayout || fillViewportBody || tableSummaryProp == null) {
-      setListFixedSummaryChromePx(0)
+    if (reportLayout || fillViewportBody || !proTableBodyScrollYEnabled) {
+      setListPageMeasuredScrollY(undefined)
       return
     }
     const root = containerRef.current
     if (!root) return
 
     const measure = () => {
-      const measured = measureTableFixedSummaryChromePx(root)
-      const next =
-        measured > 0 ? Math.ceil(measured) : LIST_PAGE_TABLE_SCROLL.TABLE_FIXED_SUMMARY_EXTRA_PX
-      setListFixedSummaryChromePx((prev) => (prev === next ? prev : next))
+      const next = measureListPageTableBodyScrollY(root)
+      if (next == null) return
+      setListPageMeasuredScrollY((prev) => (prev === next ? prev : next))
     }
 
     measure()
     return observeLayoutTargets(
-      [root, root.querySelector('.ant-table-wrapper'), root.querySelector('.ant-table-summary')],
+      [
+        root,
+        root.querySelector('.pro-table-button-container'),
+        root.querySelector('.ant-pro-table-list-toolbar'),
+        root.querySelector('.ant-table-wrapper'),
+        root.querySelector('.ant-table-header'),
+        root.querySelector('.ant-table-thead'),
+        root.querySelector('.ant-table-summary'),
+        root.querySelector('.ant-table-pagination'),
+      ],
       measure,
     )
   }, [
     containerRef,
-    fillViewportBody,
     reportLayout,
-    tableSummaryProp,
-    columnStructureSig,
-    showDelayedLoading,
+    fillViewportBody,
+    proTableBodyScrollYEnabled,
+    setListPageMeasuredScrollY,
     tableDataLength,
-    setListFixedSummaryChromePx,
+    showDelayedLoading,
+    columnStructureSig,
+    tableSummaryProp,
+    currentViewType,
   ])
 
   React.useLayoutEffect(() => {

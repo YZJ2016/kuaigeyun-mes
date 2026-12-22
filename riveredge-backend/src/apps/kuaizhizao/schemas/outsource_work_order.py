@@ -426,6 +426,7 @@ class OutsourceMaterialReceiptBase(BaseModel):
     status: str = Field("draft", description="状态")
     received_at: Optional[datetime] = Field(None, description="收货时间")
     remarks: Optional[str] = Field(None, description="备注")
+    attachments: Optional[List[dict]] = Field(None, description="附件列表")
     payable_recognition: Optional[str] = Field(
         None,
         max_length=32,
@@ -617,6 +618,7 @@ class OutsourceMaterialReturnBase(BaseModel):
     location_id: Optional[int] = Field(None, description="库位ID")
     batch_number: Optional[str] = Field(None, description="批次号")
     remarks: Optional[str] = Field(None, description="备注")
+    attachments: Optional[List[dict]] = Field(None, description="附件列表")
 
 
 class OutsourceMaterialReturnCreate(OutsourceMaterialReturnBase):
@@ -696,6 +698,7 @@ class OutsourceProductReturnBase(BaseModel):
     unit: str = Field(..., description="单位")
     return_reason: Optional[str] = Field(None, description="退货原因")
     remarks: Optional[str] = Field(None, description="备注")
+    attachments: Optional[List[dict]] = Field(None, description="附件列表")
 
 
 class OutsourceProductReturnCreate(OutsourceProductReturnBase):

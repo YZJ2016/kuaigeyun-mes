@@ -14,14 +14,14 @@ import { rowActionKind } from '../../../../components/uni-action';
 import { useTranslation } from 'react-i18next';
 import { ActionType, ProColumns, ProFormText, ProFormTextArea, ProFormSwitch, ProFormDigit, ProFormInstance, ProFormItem, ProFormDependency } from '@ant-design/pro-components';
 import SafeProFormSelect from '../../../../components/safe-pro-form-select';
-import { App, Badge, Button, Col, Form, Input, Popconfirm, Row, Space, Spin, Tooltip, theme } from 'antd';
+import { App, Badge, Button, Col, Form, Input, Popconfirm, Row, Space, Tooltip, theme } from 'antd';
 import { alignProColumns, GLOBAL_DOC_LIST_FIELD_RANK } from '../../../../apps/kuaizhizao/pages/sales-management/shared/documentFieldAlignment';
 import { renderSystemActiveTag, renderSystemTypeMarker, renderSystemYesNoTag } from '../../utils/systemListPresentation';
 import { UNI_TABLE_MARKER_BADGE_COLUMN_DEFAULTS } from '../../../../utils/uniTableLayoutColumns';
-import { PlusOutlined, DatabaseOutlined, MinusCircleOutlined } from '@ant-design/icons';
+import { PlusOutlined, MinusCircleOutlined } from '@ant-design/icons';
 import { UniTable } from '../../../../components/uni-table';
 import { FormModalTemplate, MODAL_CONFIG, TwoColumnLayout } from '../../../../components/layout-templates';
-import { FEATURE_PAGE_LIST_ITEM_CLASS, FEATURE_PAGE_RIGHT_PANEL_HEADER_STYLE, FEATURE_PAGE_RIGHT_PANEL_NAME_STYLE, FEATURE_PAGE_RIGHT_PANEL_PATH_STYLE, FEATURE_PAGE_RIGHT_PANEL_TITLE_ROW_STYLE } from '../../../../components/layout-templates/constants';
+import { FEATURE_PAGE_RIGHT_PANEL_HEADER_STYLE, FEATURE_PAGE_RIGHT_PANEL_NAME_STYLE, FEATURE_PAGE_RIGHT_PANEL_PATH_STYLE, FEATURE_PAGE_RIGHT_PANEL_TITLE_ROW_STYLE } from '../../../../components/layout-templates/constants';
 import { CustomFieldJsonEditor, CustomFieldJsonModeSegmented, type CustomFieldJsonEditorMode } from '../../../../components/custom-fields/CustomFieldJsonEditor';
 import { CustomFieldFormulaConfigEditor } from '../../../../components/custom-fields/CustomFieldFormulaConfigEditor';
 import { normalizeJsonFieldValue, canEditAsJsonTree } from '../../../../components/custom-fields/customFieldJsonUtils';
@@ -62,7 +62,12 @@ import {
   CustomFieldPageConfig,
 } from '../../../../services/customField';
 import { getApplicationList } from '../../../../services/application';
-import { useNavigationMenuTreeQuery } from '../../../../hooks/useNavigationMenuTreeQuery';
+import {
+  buildFeaturePageMenuTree,
+  collectTreeBranchKeys,
+  useNavigationMenuTreeQuery,
+} from '../../../../hooks/useNavigationMenuTreeQuery';
+import type { DataNode } from 'antd/es/tree';
 import {
   buildMenuPathNameMap,
   enrichPagesWithMenuNames,
@@ -1190,9 +1195,87 @@ const CustomFieldListPage: React.FC = () => {
     return displayPageConfigs.find(page => page.pageCode === selectedPageCode) || null;
   }, [displayPageConfigs, selectedPageCode]);
 
-  const modules = React.useMemo(() => {
-    return Array.from(new Set(displayPageConfigs.map(p => p.module)));
-  }, [displayPageConfigs]);
+  /**
+   * 左栏菜单树（19-59、19-63）：按已开启应用的菜单层级展开，叶子为可配置页面。
+   */
+  const pageByCode = useMemo(() => {
+    const map = new Map<string, CustomFieldPageConfig>();
+    for (const page of filteredPages || []) {
+      if (page?.pageCode) map.set(page.pageCode, page);
+    }
+    return map;
+  }, [filteredPages]);
+
+  const renderPageLeafTitle = useCallback(
+    (pageCode: string) => {
+      const page = pageByCode.get(pageCode);
+      if (!page) return pageCode;
+      const fieldCount = tableFieldCounts[page.tableName] || 0;
+      return (
+        <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6, minWidth: 0 }}>
+          <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+            {page.pageName}
+          </span>
+          {fieldCount > 0 ? (
+            <Tooltip title={t('field.customField.sidebarCountTitle', { count: fieldCount })}>
+              <Badge count={fieldCount} size="small" color={token.colorPrimary} style={{ flexShrink: 0 }} />
+            </Tooltip>
+          ) : null}
+        </span>
+      );
+    },
+    [pageByCode, tableFieldCounts, t, token.colorPrimary],
+  );
+
+  const { pageTreeData, pageTreeExpandKeys } = useMemo(() => {
+    const { nodes, unmatchedPageCodes } = buildFeaturePageMenuTree(menuTree, filteredPages || [], t);
+
+    const toDataNode = (node: (typeof nodes)[number]): DataNode => ({
+      key: node.key,
+      title: node.pageCode ? renderPageLeafTitle(node.pageCode) : node.menuName || node.key,
+      children: node.children?.map(toDataNode),
+      isLeaf: !!node.pageCode,
+    });
+
+    const treeNodes: DataNode[] = nodes.map(toDataNode);
+
+    // 菜单树未覆盖的页面按模块兜底分组，保证可配置入口不丢失
+    if (unmatchedPageCodes.length > 0) {
+      const fallbackGroups = new Map<string, CustomFieldPageConfig[]>();
+      for (const pageCode of unmatchedPageCodes) {
+        const page = (filteredPages || []).find((p) => p.pageCode === pageCode);
+        if (!page) continue;
+        const mod = page.module || '';
+        const list = fallbackGroups.get(mod);
+        if (list) list.push(page);
+        else fallbackGroups.set(mod, [page]);
+      }
+      for (const [module, modulePages] of fallbackGroups) {
+        treeNodes.push({
+          key: `fallback:${module}`,
+          title: module,
+          children: modulePages.map((page) => ({
+            key: `page:${page.pageCode}`,
+            title: renderPageLeafTitle(page.pageCode),
+            isLeaf: true,
+          })),
+        });
+      }
+    }
+
+    return {
+      pageTreeData: treeNodes,
+      pageTreeExpandKeys: collectTreeBranchKeys(treeNodes),
+    };
+  }, [filteredPages, menuTree, t, renderPageLeafTitle]);
+
+  const [treeExpandedKeys, setTreeExpandedKeys] = useState<React.Key[]>([]);
+  useEffect(() => {
+    setTreeExpandedKeys((prev) => {
+      const next = new Set<React.Key>([...prev, ...pageTreeExpandKeys]);
+      return Array.from(next);
+    });
+  }, [pageTreeExpandKeys]);
 
   /**
    * 详情列定义
@@ -1269,92 +1352,21 @@ const CustomFieldListPage: React.FC = () => {
               onChange: setPageSearchValue,
               allowClear: true,
             },
-            leftContent: (
-            <div className="feature-page-divided-list">
-              {pageConfigsLoading ? (
-                <div style={{ textAlign: 'center', padding: '40px' }}>
-                  <Spin size="large" />
-                  <div style={{ marginTop: '16px', color: token.colorTextSecondary }}>
-                    {t('field.customField.loadingPageConfig')}
-                  </div>
-                </div>
-              ) : (
-                modules.map(module => {
-                  const modulePages = (filteredPages || []).filter(page => page?.module === module);
-                  if (modulePages.length === 0) return null;
-
-                  return (
-                    <div key={module}>
-                      <div
-                        style={{
-                          padding: '8px 12px',
-                          fontWeight: 500,
-                          fontSize: '14px',
-                          color: token.colorTextHeading,
-                          backgroundColor: token.colorFillAlter,
-                          display: 'flex',
-                          alignItems: 'center',
-                          gap: '8px',
-                          borderBottom: `1px solid ${token.colorSplit}`,
-                        }}
-                      >
-                        <DatabaseOutlined />
-                        {module}
-                      </div>
-                      {modulePages.map(page => {
-                        const isSelected = selectedPageCode === page.pageCode;
-                        const fieldCount = tableFieldCounts[page.tableName] || 0;
-                        return (
-                          <div
-                            key={page.pageCode}
-                            className={`${FEATURE_PAGE_LIST_ITEM_CLASS}${isSelected ? ' is-selected' : ''}`}
-                            onClick={() => setSelectedPageCode(page.pageCode)}
-                            style={{
-                              padding: '10px 12px',
-                              cursor: 'pointer',
-                              backgroundColor: isSelected ? token.colorPrimaryBg : undefined,
-                              borderBottom: `1px solid ${token.colorSplit}`,
-                              display: 'flex',
-                              justifyContent: 'space-between',
-                              alignItems: 'center',
-                              gap: 8,
-                            }}
-                          >
-                            <div style={{ flex: 1, minWidth: 0 }}>
-                              <div
-                                style={{
-                                  fontWeight: isSelected ? 500 : 400,
-                                  marginBottom: '4px',
-                                  display: 'flex',
-                                  alignItems: 'center',
-                                  gap: 6,
-                                }}
-                              >
-                                <span style={{ minWidth: 0 }}>{page.pageName}</span>
-                                {fieldCount > 0 ? (
-                                  <Tooltip title={t('field.customField.sidebarCountTitle', { count: fieldCount })}>
-                                    <Badge
-                                      count={fieldCount}
-                                      size="small"
-                                      color={token.colorPrimary}
-                                      style={{ flexShrink: 0 }}
-                                    />
-                                  </Tooltip>
-                                ) : null}
-                              </div>
-                              <div style={{ fontSize: '12px', color: token.colorTextSecondary }}>
-                                {page.tableNameLabel}
-                              </div>
-                            </div>
-                          </div>
-                        );
-                      })}
-                    </div>
-                  );
-                })
-              )}
-            </div>
-            ),
+            tree: {
+              treeData: pageTreeData,
+              selectedKeys: selectedPageCode ? [`page:${selectedPageCode}`] : [],
+              expandedKeys: treeExpandedKeys,
+              onExpand: (keys) => setTreeExpandedKeys(keys as React.Key[]),
+              onSelect: (keys) => {
+                const rawKey = String(keys[0] || '');
+                if (!rawKey.startsWith('page:')) return;
+                setSelectedPageCode(rawKey.slice('page:'.length));
+              },
+              blockNode: true,
+              loading: pageConfigsLoading,
+              loadingTip: t('field.customField.loadingPageConfig'),
+              className: 'resource-category-tree',
+            },
           }}
           rightPanel={{
             header: selectedPage

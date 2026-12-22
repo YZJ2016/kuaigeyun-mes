@@ -862,7 +862,7 @@ const PrintDeviceListPage: React.FC = () => {
         open={testModalVisible}
         onCancel={() => setTestModalVisible(false)}
         footer={null}
-        width={500}
+        width={MODAL_CONFIG.S}
       >
         {testFormLoading ? (
           <div>{t('pages.system.printDevices.testing')}</div>
@@ -894,7 +894,7 @@ const PrintDeviceListPage: React.FC = () => {
         open={printModalVisible}
         onCancel={() => setPrintModalVisible(false)}
         footer={null}
-        width={700}
+        width={MODAL_CONFIG.M}
       >
         <ProForm
           form={printFormRef}
