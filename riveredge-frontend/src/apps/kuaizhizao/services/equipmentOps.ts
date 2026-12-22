@@ -52,6 +52,8 @@ export const sparePartRequisitionsApi = {
     apiRequest(`${BASE}/spare-part-requisitions/${id}/reject`, { method: 'POST', data }),
 };
 
+export const sparePartReceiptsApi = crudApi('spare-part-receipts');
+
 export const transferApplicationsApi = {
   ...crudApi('equipment-transfers'),
   submit: (id: number) => apiRequest(`${BASE}/equipment-transfers/${id}/submit`, { method: 'POST' }),

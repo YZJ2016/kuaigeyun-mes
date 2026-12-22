@@ -233,10 +233,20 @@
                 }
               },
               {
+                "title": "app.kuaizhizao.menu.equipment-management.spare-part-receipts",
+                "path": "/apps/kuaizhizao/equipment-management/spare-part-receipts",
+                "permission": "kuaizhizao:spare-part-receipt:read",
+                "sort_order": 2,
+                "meta": {
+                  "node": "spare_part_receipt",
+                  "module": "equipment"
+                }
+              },
+              {
                 "title": "app.kuaizhizao.menu.equipment-management.equipment-transfers",
                 "path": "/apps/kuaizhizao/equipment-management/equipment-transfers",
                 "permission": "kuaizhizao:equipment-transfer:read",
-                "sort_order": 2,
+                "sort_order": 3,
                 "meta": {
                   "node": "equipment_transfer",
                   "module": "equipment"
@@ -246,7 +256,7 @@
                 "title": "app.kuaizhizao.menu.equipment-management.equipment-scrap",
                 "path": "/apps/kuaizhizao/equipment-management/equipment-scrap",
                 "permission": "kuaizhizao:equipment-scrap:read",
-                "sort_order": 3,
+                "sort_order": 4,
                 "meta": {
                   "node": "equipment_scrap",
                   "module": "equipment"
@@ -256,7 +266,7 @@
                 "title": "app.kuaizhizao.menu.equipment-management.equipment-calibrations",
                 "path": "/apps/kuaizhizao/equipment-management/equipment-calibrations",
                 "permission": "kuaizhizao:equipment-calibration:read",
-                "sort_order": 4,
+                "sort_order": 5,
                 "meta": {
                   "node": "equipment_calibration",
                   "module": "equipment"
@@ -266,7 +276,7 @@
                 "title": "app.kuaizhizao.menu.equipment-management.equipment-acceptances",
                 "path": "/apps/kuaizhizao/equipment-management/equipment-acceptances",
                 "permission": "kuaizhizao:equipment-acceptance:read",
-                "sort_order": 5,
+                "sort_order": 6,
                 "meta": {
                   "node": "equipment_acceptance",
                   "module": "equipment"
@@ -276,7 +286,7 @@
                 "title": "app.kuaizhizao.menu.equipment-management.equipment-line-rebinds",
                 "path": "/apps/kuaizhizao/equipment-management/equipment-line-rebinds",
                 "permission": "kuaizhizao:equipment-line-rebind:read",
-                "sort_order": 6,
+                "sort_order": 7,
                 "meta": {
                   "node": "equipment_line_rebind",
                   "module": "equipment"
@@ -286,7 +296,7 @@
                 "title": "app.kuaizhizao.menu.equipment-management.equipment-status",
                 "path": "/apps/kuaizhizao/equipment-management/equipment-status",
                 "permission": "kuaizhizao:equipment-status:read",
-                "sort_order": 7,
+                "sort_order": 8,
                 "meta": {
                   "node": "equipment_status",
                   "module": "equipment"

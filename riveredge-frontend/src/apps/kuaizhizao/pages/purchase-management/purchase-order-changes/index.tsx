@@ -78,7 +78,6 @@ import {
   applyPurchaseOrderChange,
   approvePurchaseOrderChange,
   createPurchaseOrderChange,
-  createPurchaseOrderChangeFromOrder,
   deletePurchaseOrderChange,
   getPurchaseOrderChange,
   listPurchaseOrderChanges,
@@ -180,6 +179,14 @@ const PurchaseOrderChangesPage: React.FC = () => {
   const createSourceOrderId = useMemo(() => {
     if (isEditPage) return null;
     const raw = searchParams.get('source_order_id');
+    if (!raw) return null;
+    const id = Number(raw);
+    return Number.isInteger(id) && id > 0 ? id : null;
+  }, [isEditPage, searchParams]);
+  // 复制新建：?copy_from= 原变更单 id，新建页预填原单内容与明细（不带原变更单号），点保存才建单
+  const copyFromChangeId = useMemo(() => {
+    if (isEditPage) return null;
+    const raw = searchParams.get('copy_from');
     if (!raw) return null;
     const id = Number(raw);
     return Number.isInteger(id) && id > 0 ? id : null;
@@ -410,6 +417,57 @@ const PurchaseOrderChangesPage: React.FC = () => {
     [editForm, readEnteredUnitPrice, t],
   );
 
+  /** 复制新建态初始化：带出原变更单内容与明细（不带原变更单号），不落库；点保存才建单 */
+  const initCreateFromCopiedChange = useCallback(
+    async (changeId: number) => {
+      const full = await getPurchaseOrderChange(changeId);
+      const sourceOrderId = Number(full.source_order_id);
+      if (!Number.isFinite(sourceOrderId) || sourceOrderId <= 0) {
+        throw new Error('copied_change_missing_source_order');
+      }
+      setEditingId(null);
+      setEditingStatus('DRAFT');
+      setLoadedPriceType(
+        full.source_price_type === 'tax_inclusive' || full.source_price_type === 'tax_exclusive'
+          ? full.source_price_type
+          : undefined,
+      );
+      setSourcePurchaseOrder(null);
+      setSourcePurchaseOrderLoading(true);
+      let pricingAsOf = dayjs();
+      try {
+        const sourceOrder = await getPurchaseOrder(sourceOrderId);
+        setSourcePurchaseOrder(sourceOrder);
+        if (sourceOrder.order_date) {
+          pricingAsOf = dayjs(sourceOrder.order_date);
+        }
+      } catch {
+        setSourcePurchaseOrder(null);
+      } finally {
+        setSourcePurchaseOrderLoading(false);
+      }
+      setChangePricing({
+        side: 'purchase',
+        partnerId:
+          full.supplier_id != null && Number.isFinite(Number(full.supplier_id))
+            ? Number(full.supplier_id)
+            : undefined,
+        asOf: pricingAsOf,
+      });
+      setEditItems((full.items ?? []).map((row) => normalizePurchaseOrderChangeLineAux(row)));
+      editForm.setFieldsValue({
+        // 变更编号留空，由编号规则重新预填
+        change_code: undefined,
+        change_reason: full.change_reason,
+        change_date: dayjs(),
+        effective_date: full.effective_date ? dayjs(full.effective_date) : undefined,
+        notes: full.notes,
+        attachments: mapAttachmentsToUploadList(full.attachments),
+      });
+    },
+    [editForm],
+  );
+
   const handleSaveEdit = async () => {
     setFormSaving(true);
     let values: Record<string, unknown>;
@@ -629,7 +687,9 @@ const PurchaseOrderChangesPage: React.FC = () => {
       setSourcePurchaseOrderLoading(false);
       return;
     }
-    const initKey = isCreatePage ? `create:source:${createSourceOrderId}` : `edit:${editRouteId}`;
+    const initKey = isCreatePage
+      ? `create:source:${createSourceOrderId}:copy:${copyFromChangeId ?? ''}`
+      : `edit:${editRouteId}`;
     if (formPageInitKeyRef.current === initKey) return;
     formPageInitKeyRef.current = initKey;
     setFormPageLoading(true);
@@ -637,10 +697,13 @@ const PurchaseOrderChangesPage: React.FC = () => {
       if (createSourceOrderId != null) {
         setSourcePurchaseOrderLoading(true);
       }
-      void initCreateFromSourceOrder(
-        createSourceOrderId!,
-        t('app.kuaizhizao.purchaseOrderChange.defaultReason'),
-      )
+      const initPromise = copyFromChangeId != null
+        ? initCreateFromCopiedChange(copyFromChangeId)
+        : initCreateFromSourceOrder(
+            createSourceOrderId!,
+            t('app.kuaizhizao.purchaseOrderChange.defaultReason'),
+          );
+      void initPromise
         .catch((error: unknown) => {
           message.error(getApiErrorMessage(error, t('common.loadFailed')));
           leavePurchaseOrderChangeFormPage();
@@ -657,9 +720,11 @@ const PurchaseOrderChangesPage: React.FC = () => {
       })
       .finally(() => setFormPageLoading(false));
   }, [
+    copyFromChangeId,
     createSourceOrderId,
     editRouteId,
     hydratePurchaseOrderChangeEditForm,
+    initCreateFromCopiedChange,
     initCreateFromSourceOrder,
     isCreatePage,
     isFormPage,
@@ -1278,42 +1343,16 @@ const PurchaseOrderChangesPage: React.FC = () => {
       message.warning(t('app.kuaizhizao.purchaseOrderChange.selectToCopy'));
       return;
     }
+    // 复制只打开新建页并预填原单内容与明细（不带原变更单号），点保存才建单
     try {
       const full = await getPurchaseOrderChange(row.id);
       if (!full.source_order_id) {
         message.warning(t('app.kuaizhizao.purchaseOrderChange.selectToCopy'));
         return;
       }
-      const created = await createPurchaseOrderChangeFromOrder(
-        full.source_order_id,
-        full.change_reason || t('app.kuaizhizao.purchaseOrderChange.defaultReason'),
+      navigate(
+        `${PURCHASE_ORDER_CHANGE_LIST_PATH}?source_order_id=${full.source_order_id}&copy_from=${full.id}`,
       );
-      await updatePurchaseOrderChange(created.id!, {
-        change_reason: full.change_reason,
-        notes: full.notes,
-        attachments: full.attachments,
-        items: (full.items ?? []).map((item, idx) => normalizePurchaseOrderChangeLineAux({
-          line_no: item.line_no ?? idx + 1,
-          source_item_id: item.source_item_id,
-          change_type: item.change_type ?? 'QUANTITY',
-          material_id: item.material_id,
-          material_code: item.material_code,
-          material_name: item.material_name,
-          material_spec: item.material_spec,
-          material_unit: item.material_unit,
-          before_quantity: item.before_quantity,
-          after_quantity: item.after_quantity,
-          before_aux_quantity: item.before_aux_quantity,
-          after_aux_quantity: item.after_aux_quantity,
-          before_unit_price: item.before_unit_price,
-          after_unit_price: item.after_unit_price,
-          before_delivery_date: item.before_delivery_date,
-          after_delivery_date: item.after_delivery_date,
-          notes: item.notes,
-        })),
-      });
-      await openEdit(created);
-      reloadTable();
     } catch (error: unknown) {
       message.error(getApiErrorMessage(error, t('common.loadFailed')));
     }

@@ -124,12 +124,27 @@ const toAfterSalesItemRow = (it: SalesOrderItem) => ({
   notes: undefined as string | undefined,
 });
 
+/** 取单 prefill 明细行：字段口径与后端 pull_from_sales_order / pull_from_sales_delivery 一致 */
+export type AfterSalesTicketPresetItem = {
+  material_id?: number;
+  material_code?: string;
+  material_name?: string;
+  material_spec?: string;
+  material_unit?: string;
+  sales_order_item_id?: number;
+  sales_delivery_item_id?: number;
+  batch_no?: string;
+  quantity?: number;
+};
+
 export type AfterSalesTicketPreset = {
   customer_id: number;
   sales_order_id?: number;
   sales_order_code?: string;
   sales_delivery_id?: number;
   sales_delivery_code?: string;
+  /** 取单确认时按后端 pull 同一口径带入的来源明细行，用户仍可在表单内增删改 */
+  items?: AfterSalesTicketPresetItem[];
 };
 
 export interface AfterSalesTicketFormModalProps {
@@ -247,7 +262,7 @@ export const AfterSalesTicketFormModal: React.FC<AfterSalesTicketFormModalProps>
       resolution: undefined,
       registered_at: dayjs(),
       sales_order_id: preset?.sales_order_id,
-      items: [],
+      items: (preset?.items ?? []).map((it) => ({ ...it })),
     });
   }, [open, form, editing, preset, loadFieldValues, resetFieldValues]);
 

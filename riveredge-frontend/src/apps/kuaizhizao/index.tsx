@@ -404,6 +404,7 @@ const SparePartRequisitionFormPage = lazy(
   () => import('./pages/equipment-management/spare-part-requisitions/SparePartRequisitionFormPage'),
 );
 const SparePartRequisitionsPage = lazy(() => import('./pages/equipment-management/spare-part-requisitions'));
+const SparePartReceiptsPage = lazy(() => import('./pages/equipment-management/spare-part-receipts'));
 const EquipmentTransferFormPage = lazy(
   () => import('./pages/equipment-management/equipment-transfers/EquipmentTransferFormPage'),
 );
@@ -1378,6 +1379,9 @@ const KuaizhizaoApp: React.FC = () => {
         element={withPageSuspense(SparePartRequisitionFormPage)}
       />
       <Route path="equipment-management/spare-part-requisitions" element={withPageSuspense(SparePartRequisitionsPage)} />
+      <Route path="equipment-management/spare-part-receipts/new" element={withPageSuspense(SparePartReceiptsPage)} />
+      <Route path="equipment-management/spare-part-receipts/:id/edit" element={withPageSuspense(SparePartReceiptsPage)} />
+      <Route path="equipment-management/spare-part-receipts" element={withPageSuspense(SparePartReceiptsPage)} />
       <Route
         path="equipment-management/equipment-transfers/new"
         element={withPageSuspense(EquipmentTransferFormPage)}

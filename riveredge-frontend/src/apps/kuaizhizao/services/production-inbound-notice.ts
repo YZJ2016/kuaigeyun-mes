@@ -109,6 +109,18 @@ export const productionInboundNoticeApi = {
     apiRequest(`/apps/kuaizhizao/production-inbound-notices/${id}`, { method: 'DELETE' }),
   get: async (id: number) =>
     apiRequest(`/apps/kuaizhizao/production-inbound-notices/${id}`, { method: 'GET' }),
+  /** 工单可通知入库剩余量（取单预填：生产数量 - 已入占用 - 已通知占用） */
+  getWorkOrderRemaining: async (workOrderId: number) =>
+    apiRequest('/apps/kuaizhizao/production-inbound-notices/work-order-remaining', {
+      method: 'GET',
+      params: { work_order_id: workOrderId },
+    }) as Promise<{
+      work_order_id: number;
+      planned_quantity: number;
+      inbound_occupied_quantity: number;
+      notice_occupied_quantity: number;
+      remaining_quantity: number;
+    }>,
   previewNotify: async (id: number) =>
     apiRequest(`/apps/kuaizhizao/production-inbound-notices/${id}/notify/preview`, { method: 'GET' }),
   notify: async (id: number) =>

@@ -943,19 +943,23 @@ class ReworkOrderService(AppBaseService[ReworkOrder]):
         rework_order: ReworkOrder,
         created_by: int,
     ) -> None:
-        """在返工单已提交后建立单据关联，避免与主事务嵌套 in_transaction 导致挂起。"""
-        try:
-            from apps.kuaizhizao.services.document_relation_new_service import DocumentRelationNewService
-            from apps.kuaizhizao.schemas.document_relation import DocumentRelationCreate
+        """建立工单→返工单关联。
 
-            original_work_order = await WorkOrder.get_or_none(
-                tenant_id=tenant_id,
-                id=original_work_order_id,
-                deleted_at__isnull=True,
-            )
-            if not original_work_order:
-                return
-            rel_svc = DocumentRelationNewService()
+        必须在返工单主事务内调用：create_relation 经 reuse_or_begin_transaction 复用外层事务，
+        任何失败随主事务整体回滚（同事务硬失败），不再仅告警吞掉。
+        """
+        from apps.kuaizhizao.services.document_relation_new_service import DocumentRelationNewService
+        from apps.kuaizhizao.schemas.document_relation import DocumentRelationCreate
+
+        original_work_order = await WorkOrder.get_or_none(
+            tenant_id=tenant_id,
+            id=original_work_order_id,
+            deleted_at__isnull=True,
+        )
+        if not original_work_order:
+            raise NotFoundError(f"原工单不存在: {original_work_order_id}")
+        rel_svc = DocumentRelationNewService()
+        try:
             await rel_svc.create_relation(
                 tenant_id=tenant_id,
                 relation_data=DocumentRelationCreate(
@@ -975,8 +979,6 @@ class ReworkOrderService(AppBaseService[ReworkOrder]):
             )
         except BusinessLogicError:
             pass  # 关联已存在，忽略
-        except Exception as e:
-            logger.warning("建立工单→返工单关联失败: %s", e)
 
     async def _create_finished_goods_inspection_rework_document_relation(
         self,
@@ -985,20 +987,23 @@ class ReworkOrderService(AppBaseService[ReworkOrder]):
         rework_order: ReworkOrder,
         created_by: int,
     ) -> None:
-        """成品检验来源关联：可下推数量按此表关系回算，须覆盖手工保存建单路径。"""
-        try:
-            from apps.kuaizhizao.models.finished_goods_inspection import FinishedGoodsInspection
-            from apps.kuaizhizao.services.document_relation_new_service import DocumentRelationNewService
-            from apps.kuaizhizao.schemas.document_relation import DocumentRelationCreate
+        """成品检验来源关联：可下推数量按此表关系回算，须覆盖手工保存建单路径。
 
-            inspection = await FinishedGoodsInspection.get_or_none(
-                tenant_id=tenant_id,
-                id=inspection_id,
-                deleted_at__isnull=True,
-            )
-            if not inspection:
-                return
-            rel_svc = DocumentRelationNewService()
+        必须在返工单主事务内调用：失败随主事务整体回滚（同事务硬失败），不再仅告警吞掉。
+        """
+        from apps.kuaizhizao.models.finished_goods_inspection import FinishedGoodsInspection
+        from apps.kuaizhizao.services.document_relation_new_service import DocumentRelationNewService
+        from apps.kuaizhizao.schemas.document_relation import DocumentRelationCreate
+
+        inspection = await FinishedGoodsInspection.get_or_none(
+            tenant_id=tenant_id,
+            id=inspection_id,
+            deleted_at__isnull=True,
+        )
+        if not inspection:
+            raise NotFoundError(f"来源成品检验单不存在: {inspection_id}")
+        rel_svc = DocumentRelationNewService()
+        try:
             await rel_svc.create_relation(
                 tenant_id=tenant_id,
                 relation_data=DocumentRelationCreate(
@@ -1018,8 +1023,6 @@ class ReworkOrderService(AppBaseService[ReworkOrder]):
             )
         except BusinessLogicError:
             pass  # 关联已存在，忽略
-        except Exception as e:
-            logger.warning("建立成品检验→返工单关联失败: %s", e)
 
     async def create_rework_order(
         self,
@@ -1269,20 +1272,22 @@ class ReworkOrderService(AppBaseService[ReworkOrder]):
                     ),
                 )
 
-        if rework_order_data.original_work_order_id:
-            await self._create_rework_document_relation(
-                tenant_id,
-                rework_order_data.original_work_order_id,
-                rework_order,
-                created_by,
-            )
-        if rework_order_data.source_inspection_id:
-            await self._create_finished_goods_inspection_rework_document_relation(
-                tenant_id,
-                rework_order_data.source_inspection_id,
-                rework_order,
-                created_by,
-            )
+            # 单据关联与主单同事务硬失败：create_relation 经 reuse_or_begin_transaction
+            # 复用本事务，失败整体回滚；编码 generate_code 已在事务外占号，不存在嵌套事务雷区
+            if rework_order_data.original_work_order_id:
+                await self._create_rework_document_relation(
+                    tenant_id,
+                    rework_order_data.original_work_order_id,
+                    rework_order,
+                    created_by,
+                )
+            if rework_order_data.source_inspection_id:
+                await self._create_finished_goods_inspection_rework_document_relation(
+                    tenant_id,
+                    rework_order_data.source_inspection_id,
+                    rework_order,
+                    created_by,
+                )
 
         resp = ReworkOrderResponse.model_validate(rework_order)
         await self._enrich_rework_order_response(tenant_id, resp, rework_order)

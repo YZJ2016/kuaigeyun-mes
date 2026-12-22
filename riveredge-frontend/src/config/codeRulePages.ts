@@ -976,6 +976,18 @@ export const CODE_RULE_PAGES: CodeRulePageConfig[] = [
     autoGenerate: true,
     ruleCode: 'spare_part_requisition_code',
   },
+  {
+    pageCode: 'kuaizhizao-spare-part-receipt',
+    pageName: '备件入库',
+    pagePath: '/apps/kuaizhizao/equipment-management/spare-part-receipts',
+    codeField: 'receipt_no',
+    codeFieldLabel: '入库单号',
+    module: '快格轻制造',
+    moduleIcon: 'tool',
+    autoGenerate: true,
+    ruleCode: 'spare_part_receipt_code',
+    allowManualEdit: true,
+  },
 
   // 快格轻制造 - 设备管理（EQ+4位流水）
   {

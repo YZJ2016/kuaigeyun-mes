@@ -107,6 +107,7 @@ from .maintenance_reminders.maintenance_reminders import router as maintenance_r
 from .equipment_inspections.equipment_inspections import router as equipment_inspections_router
 from .equipment_inspections.spare_parts import router as spare_parts_router
 from .equipment_inspections.spare_part_requisitions import router as spare_part_requisitions_router
+from .equipment_inspections.spare_part_receipts import router as spare_part_receipts_router
 from .equipment_ops import router as equipment_ops_router
 from .mold_ops import router as mold_ops_router
 from .tool_ops import router as tool_ops_router
@@ -223,6 +224,7 @@ router.include_router(mold_ops_router)
 router.include_router(tool_ops_router)
 router.include_router(spare_parts_router)
 router.include_router(spare_part_requisitions_router)
+router.include_router(spare_part_receipts_router)
 
 # 注册期初数据导入路由
 router.include_router(initial_data_router)

@@ -3300,6 +3300,15 @@ class DemandComputationService(AppBaseService):
             schedule_buffer_days = max(0, int(computation_params.get("schedule_buffer_days") or 0))
         except (TypeError, ValueError):
             schedule_buffer_days = 0
+        # 委外提前期（天）：运算参数全局覆盖物料来源配置；缺省时按物料来源配置
+        outsource_lead_time_override: Optional[int] = None
+        if computation_params.get("outsource_lead_time_days") is not None:
+            raw_outsource_lead = computation_params.get("outsource_lead_time_days")
+            if isinstance(raw_outsource_lead, bool) or not isinstance(raw_outsource_lead, (int, float)):
+                raise ValidationError("委外提前期（天）必须为非负数值")
+            if float(raw_outsource_lead) < 0:
+                raise ValidationError("委外提前期（天）必须为非负数值")
+            outsource_lead_time_override = int(raw_outsource_lead)
         schedule_direction = normalize_schedule_direction(
             computation_params.get("schedule_direction")
         )
@@ -3625,7 +3634,10 @@ class DemandComputationService(AppBaseService):
                 if source_type == SOURCE_TYPE_BUY:
                     lead = int(resolved_source_config.get("purchase_lead_time") or 0)
                 elif source_type == SOURCE_TYPE_OUTSOURCE:
-                    lead = int(resolved_source_config.get("outsource_lead_time") or 0)
+                    if outsource_lead_time_override is not None:
+                        lead = outsource_lead_time_override
+                    else:
+                        lead = int(resolved_source_config.get("outsource_lead_time") or 0)
                 else:
                     lead = int(resolved_source_config.get("production_lead_time") or 0)
 
@@ -3826,7 +3838,11 @@ class DemandComputationService(AppBaseService):
                 "parent_material_ids": set(pending.get("parent_material_ids") or set()),
                 "planning_qty": planning_qty,
                 "production_lead_time": int(src_cfg.get("production_lead_time") or 0),
-                "outsource_lead_time": int(src_cfg.get("outsource_lead_time") or 0),
+                "outsource_lead_time": (
+                    outsource_lead_time_override
+                    if outsource_lead_time_override is not None
+                    else int(src_cfg.get("outsource_lead_time") or 0)
+                ),
                 "purchase_lead_time": int(src_cfg.get("purchase_lead_time") or 0),
                 "schedule_buffer_days": schedule_buffer_days,
                 "production_start_date": pending.get("production_start_date"),

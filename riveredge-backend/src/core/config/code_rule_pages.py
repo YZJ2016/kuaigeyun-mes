@@ -78,6 +78,7 @@ PAGE_CODE_TO_FIXED_TEXT_PRESET: Dict[str, str] = {
     "kuaizhizao-after-sales-customer-return-visit": "KHHF",  # 客户回访
     "kuaizhizao-outsource-settlement": "WWJS",         # 委外结算
     "kuaizhizao-spare-part-requisition": "BJLY",       # 备件领用
+    "kuaizhizao-spare-part-receipt": "BJRK",           # 备件入库
     "kuaizhizao-warehouse-inbound": "LL",       # 领料
     "kuaizhizao-warehouse-production-return": "TL",       # 生产退料
     "kuaizhizao-warehouse-other-inbound": "QTRK",         # 其他入库
@@ -1706,6 +1707,18 @@ CODE_RULE_PAGES: List[CodeRulePageConfig] = [
         "module_icon": "tool",
         "auto_generate": True,
         "rule_code": "spare_part_requisition_code",
+        "allow_manual_edit": True,
+    },
+    {
+        "page_code": "kuaizhizao-spare-part-receipt",
+        "page_name": "备件入库",
+        "page_path": "/apps/kuaizhizao/equipment-management/spare-part-receipts",
+        "code_field": "receipt_no",
+        "code_field_label": "入库单号",
+        "module": "快格轻制造",
+        "module_icon": "tool",
+        "auto_generate": True,
+        "rule_code": "spare_part_receipt_code",
         "allow_manual_edit": True,
     },
     # 快格轻制造 - 设备管理（EQ+4位流水）

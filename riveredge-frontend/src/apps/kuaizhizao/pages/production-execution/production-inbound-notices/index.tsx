@@ -230,7 +230,10 @@ export default function ProductionInboundNoticesPage() {
     async (workOrderId: number) => {
       setFormPageLoading(true);
       try {
-        const wo = (await workOrderApi.get(String(workOrderId))) as Record<string, unknown>;
+        const [wo, remainingRes] = await Promise.all([
+          workOrderApi.get(String(workOrderId)) as Promise<Record<string, unknown>>,
+          productionInboundNoticeApi.getWorkOrderRemaining(workOrderId),
+        ]);
         createFormRef.current?.setFieldsValue({
           work_order_id: workOrderId,
           work_order_code: String(wo.code ?? wo.order_code ?? ''),
@@ -243,7 +246,8 @@ export default function ProductionInboundNoticesPage() {
               material_code: String(wo.product_code ?? ''),
               material_name: String(wo.product_name ?? ''),
               material_unit: String(wo.product_unit ?? '件') || '件',
-              notice_quantity: 1,
+              /** 预填工单可入剩余量（生产数量 - 已入占用 - 已通知占用），仍可改小 */
+              notice_quantity: Number(remainingRes?.remaining_quantity ?? 0),
               receipt_kind: 'finished_goods',
             },
           ],

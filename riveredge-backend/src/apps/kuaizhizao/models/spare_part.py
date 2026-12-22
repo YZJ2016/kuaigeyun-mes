@@ -139,3 +139,43 @@ class SparePartRequisitionLine(BaseModel):
     unit = fields.CharField(max_length=20, null=True)
     remark = fields.TextField(null=True)
     deleted_at = fields.DatetimeField(null=True)
+
+
+class SparePartReceipt(BaseModel):
+    """备件入库单"""
+
+    class Meta:
+        table = "apps_kuaizhizao_spare_part_receipts"
+        table_description = "快格轻制造 - 备件入库单"
+        unique_together = [("tenant_id", "receipt_no")]
+        indexes = [("tenant_id",), ("receipt_date",)]
+
+    id = fields.IntField(pk=True)
+    receipt_no = fields.CharField(max_length=64, description="入库单号")
+    receipt_date = fields.DateField(null=True, description="入库日期")
+    supplier_name = fields.CharField(max_length=200, null=True, description="供应商")
+    reference_no = fields.CharField(max_length=100, null=True, description="来源单号")
+    remark = fields.TextField(null=True)
+    deleted_at = fields.DatetimeField(null=True)
+
+
+class SparePartReceiptLine(BaseModel):
+    """备件入库单行"""
+
+    class Meta:
+        table = "apps_kuaizhizao_spare_part_receipt_lines"
+        table_description = "快格轻制造 - 备件入库单行"
+        indexes = [("tenant_id",), ("receipt_id",)]
+
+    id = fields.IntField(pk=True)
+    receipt_id = fields.IntField()
+    line_no = fields.IntField(default=1)
+    spare_part_id = fields.IntField()
+    spare_part_uuid = fields.CharField(max_length=36, null=True)
+    part_no = fields.CharField(max_length=100, null=True)
+    part_name = fields.CharField(max_length=200, null=True)
+    quantity = fields.IntField(default=1)
+    warehouse_location = fields.CharField(max_length=100, null=True, default="默认库位")
+    unit = fields.CharField(max_length=20, null=True)
+    remark = fields.TextField(null=True)
+    deleted_at = fields.DatetimeField(null=True)

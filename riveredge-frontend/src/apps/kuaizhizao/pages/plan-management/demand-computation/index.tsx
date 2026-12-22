@@ -17,17 +17,13 @@ import { useLocation, useNavigate, useSearchParams } from 'react-router-dom'
 import {
   ActionType,
   ProColumns,
-  ProForm,
   ProFormSelect,
-  ProFormTextArea,
   ProDescriptions,
-  ProFormDependency,
 } from '@ant-design/pro-components'
 import {
   App,
   Button,
   Tag,
-  Space,
   Modal,
   Popover,
   Table,
@@ -71,7 +67,6 @@ import { UniLifecycle } from '../../../../../components/uni-lifecycle'
 import {
   MultiTabListPageTemplate,
   MODAL_CONFIG,
-  FormModalTemplate,
   type StatCard,
 } from '../../../../../components/layout-templates'
 import { UniPullCreateToolbar } from '../../../../../components/uni-pull'
@@ -122,7 +117,18 @@ import {
 import { getDemandBusinessModeLabel, getDemandBusinessModeTagColor, buildDemandBusinessModeValueEnum, renderDemandBusinessModeMarkerTag } from '../../../utils/businessMode'
 import { translateDemandType, renderDemandTypeMarkerTag } from '../../../utils/demandType'
 import { DemandComputationSourceCode } from '../../../../../components/linked-document-code/DemandComputationSourceCode'
-import { listDemands, getDemand, pushDemandToComputation, Demand, DemandStatus, ReviewStatus } from '../../../services/demand'
+import { listDemands, getDemand, Demand, DemandStatus, ReviewStatus } from '../../../services/demand'
+import {
+  PARAM_DEFAULTS,
+  NETTING_WHEN_GROSS,
+  InventoryParamsForm,
+  MrpParamsModal,
+  loadMaterialInfosForDemandIds,
+  mergeComputationParamsForSuggestionBasis,
+  getMrpSuggestionSegmentedOptions,
+  type MaterialInfo,
+  type BomVersionOption,
+} from './components/MrpComputationParams'
 import {
   listSalesOrders as listSalesOrdersForPull,
   pushSalesOrderToComputation,
@@ -198,40 +204,6 @@ import { getApiErrorMessage } from '../../../../../utils/errorHandler'
 
 const DEMAND_COMPUTATION_RESOURCE = 'kuaizhizao:plan-management-demand-computation'
 const MATERIAL_RESOURCE = 'master-data:material'
-
-function getMrpSuggestionSegmentedOptions(t: TFunction) {
-  return [
-    { label: t('app.kuaizhizao.demandComputation.suggestionNet'), value: 'net' as const },
-    { label: t('app.kuaizhizao.demandComputation.suggestionGross'), value: 'gross' as const },
-  ]
-}
-
-function getScheduleDirectionSegmentedOptions(t: TFunction) {
-  return [
-    {
-      label: t('app.kuaizhizao.demandComputation.scheduleDirectionBackward'),
-      value: 'backward' as const,
-    },
-    {
-      label: t('app.kuaizhizao.demandComputation.scheduleDirectionForward'),
-      value: 'forward' as const,
-    },
-  ]
-}
-
-/** 物料 BOM 版本选项 */
-interface BomVersionOption {
-  version: string
-  isDefault: boolean
-}
-
-/** 物料信息（用于按物料指定 BOM 版本） */
-interface MaterialInfo {
-  material_id: number
-  material_code: string
-  material_name: string
-  bomVersions?: BomVersionOption[]
-}
 
 type PullDemandCandidate = {
   id: number
@@ -332,41 +304,6 @@ function canExecuteComputation(status?: string): boolean {
   return COMPUTATION_EXECUTABLE_STATUSES.has(normalizeComputationStatusValue(status))
 }
 
-const PARAM_DEFAULTS: Record<string, any> = {
-  include_safety_stock: true,
-  include_in_transit: true,
-  include_reserved: true,
-  /** 建议工单/采购/委外量：net=净需求 gross=毛需求 */
-  mrp_suggestion_basis: 'net' as 'net' | 'gross',
-  apply_lot_sizing: true,
-  bom_version: undefined,
-  material_bom_versions: {} as Record<number, string>,
-  planning_horizon: undefined as number | undefined,
-  /** BOM 展开最大层级，默认 10 */
-  bom_expand_level: 10,
-  /** 在物料来源提前期基础上，开工/请购日再整体前置的天数（中小企业排程缓冲） */
-  schedule_buffer_days: 0,
-  /** 排程方向：backward=交期倒排 forward=尽早开工正排 */
-  schedule_direction: 'backward' as 'backward' | 'forward',
-  /** 工作日历：提前期按工作日推算 */
-  use_work_calendar: true,
-  /** 计划时间栏（天）：栏内新计划自动确认；0=关闭 */
-  planning_fence_days: 7,
-}
-
-/** 与后端 push_to_computation 默认参数一致，多需求合并创建时使用 */
-const PUSH_DEMAND_COMPUTATION_PARAMS: Record<string, unknown> = {
-  include_safety_stock: true,
-  include_in_transit: true,
-  include_reserved: true,
-  mrp_suggestion_basis: 'net',
-  bom_expand_level: 10,
-  consider_capacity: true,
-  consider_material_readiness: true,
-  consider_equipment_availability: false,
-  consider_mold_tool_availability: false,
-}
-
 /** 下推选择粒度：计算结果明细行（剩余可推数量），不是某类下游单据整张 */
 function isDemandPushPreviewLineSelectable(
   row: ComputationPushPreviewItem,
@@ -393,456 +330,6 @@ function demandPushPreviewNeedsLineSelection(pushConfig: {
   purchase?: 'requisition' | 'purchase_order'
 }): boolean {
   return Boolean(pushConfig.purchase || pushConfig.production === 'work_order')
-}
-
-/** 净需求模式下的供需净算默认（与 PARAM_DEFAULTS 一致） */
-const NETTING_DEFAULTS_FOR_NET: Pick<
-  Record<string, any>,
-  'include_safety_stock' | 'include_in_transit' | 'include_reserved'
-> = {
-  include_safety_stock: true,
-  include_in_transit: true,
-  include_reserved: true,
-}
-
-/** 毛需求模式：建议量不按净缺口，供需净算三项关闭（与隐藏 UI 一致） */
-const NETTING_WHEN_GROSS: Pick<
-  Record<string, any>,
-  'include_safety_stock' | 'include_in_transit' | 'include_reserved'
-> = {
-  include_safety_stock: false,
-  include_in_transit: false,
-  include_reserved: false,
-}
-
-function mergeComputationParamsForSuggestionBasis(
-  prev: Record<string, any>,
-  basis: 'net' | 'gross'
-): Record<string, any> {
-  if (basis === 'gross') {
-    return { ...prev, mrp_suggestion_basis: 'gross', ...NETTING_WHEN_GROSS }
-  }
-  return { ...prev, mrp_suggestion_basis: 'net', ...NETTING_DEFAULTS_FOR_NET }
-}
-
-/** 库存参数表单（新建计算/执行计算；无 Collapse，双栏） */
-const InventoryParamsForm: React.FC<{
-  value?: Record<string, any>
-  onChange?: (v: Record<string, any>) => void
-  bomMultiVersionAllowed?: boolean
-  materials?: MaterialInfo[]
-  normalWarehouseIds?: number[]
-  warehouseOptions?: { label: string; value: number }[]
-  /** 下推/新建 MRP 参数窗：四栏并展开全部参数 */
-  expandedFourColumn?: boolean
-}> = ({
-  value,
-  onChange,
-  bomMultiVersionAllowed = false,
-  materials = [],
-  normalWarehouseIds = [],
-  warehouseOptions = [],
-  expandedFourColumn = false,
-}) => {
-  const { t } = useTranslation()
-  const { token } = theme.useToken()
-  const params = { ...PARAM_DEFAULTS, ...value }
-  const handleChange = (key: string, val: any) => {
-    onChange?.({ ...params, [key]: val })
-  }
-  const handleMaterialVersionChange = (materialId: number, version: string) => {
-    const next = { ...(params.material_bom_versions || {}) }
-    if (version) {
-      next[materialId] = version
-    } else {
-      delete next[materialId]
-    }
-    handleChange('material_bom_versions', next)
-  }
-  const materialBomVersions = params.material_bom_versions || {}
-
-  React.useEffect(() => {
-    if (!onChange || !normalWarehouseIds.length) return
-    const v = value || {}
-    if (v && Object.prototype.hasOwnProperty.call(v, 'warehouse_ids')) return
-    onChange({ ...params, warehouse_ids: [...normalWarehouseIds] })
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- 仅在首次缺少 warehouse_ids 时补默认普通仓
-  }, [normalWarehouseIds.join(',')])
-
-  const whValue = Array.isArray(params.warehouse_ids) ? params.warehouse_ids : normalWarehouseIds
-  const useGrossSuggestion = params.mrp_suggestion_basis === 'gross'
-
-  const sectionBox: React.CSSProperties = {
-    background: token.colorFillAlter,
-    border: `1px solid ${token.colorBorderSecondary}`,
-    borderRadius: token.borderRadiusLG,
-    padding: token.paddingMD,
-    height: '100%',
-  }
-
-  const fieldLabel = (text: string) => (
-    <Typography.Text style={{ display: 'block', marginBottom: token.marginXXS }}>{text}</Typography.Text>
-  )
-
-  const switchRow = (label: string, key: string, checked: boolean, nowrap = false) => (
-    <div
-      style={{
-        display: 'flex',
-        alignItems: 'center',
-        justifyContent: 'space-between',
-        gap: nowrap ? token.marginXS : token.marginSM,
-        minHeight: 32,
-      }}
-    >
-      <Typography.Text
-        style={{
-          flex: 1,
-          minWidth: 0,
-          fontSize: nowrap ? token.fontSizeSM : undefined,
-          whiteSpace: nowrap ? 'nowrap' : undefined,
-        }}
-      >
-        {label}
-      </Typography.Text>
-      <Switch checked={checked} onChange={c => handleChange(key, c)} />
-    </div>
-  )
-
-  const bomByMaterialTable = bomMultiVersionAllowed && materials.length > 0 && (
-    <>
-      <div
-        style={{
-          display: 'flex',
-          alignItems: 'flex-end',
-          justifyContent: 'space-between',
-          gap: token.marginSM,
-          flexWrap: 'wrap',
-          marginTop: token.marginMD,
-          marginBottom: token.marginSM,
-        }}
-      >
-        <Typography.Title level={5} style={{ margin: 0 }}>
-          {t('app.kuaizhizao.demandComputation.paramsBomByMaterial')}
-        </Typography.Title>
-        <Typography.Text type="secondary" style={{ fontSize: token.fontSizeSM }}>
-          {t('app.kuaizhizao.demandComputation.paramsBomByMaterialHint')}
-        </Typography.Text>
-      </div>
-      <div style={{ overflowX: 'auto' }}>
-        <Table
-          size="small"
-          dataSource={materials}
-          rowKey="material_id"
-          pagination={false}
-          scroll={{ x: 'max-content' }}
-          columns={[
-            {
-              title: t('app.kuaizhizao.demandComputation.colMaterial'),
-              key: 'material',
-              width: 220,
-              render: (_: unknown, record: MaterialInfo) => (
-                <MaterialStackedCell
-                  material_name={record.material_name}
-                  material_code={record.material_code}
-                />
-              ),
-            },
-            {
-              title: t('app.kuaizhizao.demandComputation.colBomVersion'),
-              dataIndex: 'material_id',
-              render: (materialId: number, record: MaterialInfo) => {
-                const versions = record.bomVersions || []
-                const currentVal = materialBomVersions[materialId] ?? ''
-                if (versions.length > 1) {
-                  return (
-                    <Select
-                      placeholder={t('app.kuaizhizao.demandComputation.placeholderSelectVersion')}
-                      value={currentVal || undefined}
-                      onChange={v => handleMaterialVersionChange(materialId, v || '')}
-                      allowClear
-                      style={{ width: 140 }}
-                      options={versions.map(v => ({
-                        value: v.version,
-                        label: v.isDefault ? `${v.version}${t('app.kuaizhizao.demandComputation.bomVersionDefault')}` : v.version,
-                      }))}
-                    />
-                  )
-                }
-                return (
-                  <Input
-                    placeholder={t('app.kuaizhizao.demandComputation.placeholderBomVersionExample')}
-                    value={currentVal}
-                    onChange={e =>
-                      handleMaterialVersionChange(materialId, e.target.value?.trim() || '')
-                    }
-                    allowClear
-                    style={{ width: 120 }}
-                  />
-                )
-              },
-            },
-          ]}
-        />
-      </div>
-    </>
-  )
-
-  if (expandedFourColumn) {
-    const expandedCol = { xs: 24, sm: 12, xl: 6 } as const
-    const workCalendarLabel = t('app.kuaizhizao.performance.workCalendar.pageTitle')
-    const bomExpandLevelLabel = t('app.kuaizhizao.demandComputation.paramsBomExpandLevel')
-    return (
-      <div>
-        <Row gutter={[16, 16]}>
-          {!useGrossSuggestion ? (
-            <>
-              <Col {...expandedCol}>
-                {switchRow(t('app.kuaizhizao.demandComputation.paramsIncludeSafetyStock'), 'include_safety_stock', params.include_safety_stock !== false, true)}
-              </Col>
-              <Col {...expandedCol}>
-                {switchRow(t('app.kuaizhizao.demandComputation.paramsIncludeInTransit'), 'include_in_transit', params.include_in_transit === true, true)}
-              </Col>
-              <Col {...expandedCol}>
-                {switchRow(t('app.kuaizhizao.demandComputation.paramsIncludeReserved'), 'include_reserved', params.include_reserved === true, true)}
-              </Col>
-            </>
-          ) : (
-            <Col xs={24} sm={12} xl={12}>
-              <Typography.Text type="secondary" style={{ fontSize: token.fontSizeSM }}>
-                {t('app.kuaizhizao.demandComputation.paramsGrossHint')}
-              </Typography.Text>
-            </Col>
-          )}
-          <Col {...expandedCol}>
-            {switchRow(t('app.kuaizhizao.demandComputation.paramsApplyLotSizing'), 'apply_lot_sizing', params.apply_lot_sizing !== false, true)}
-          </Col>
-          <Col {...expandedCol}>
-            {switchRow(workCalendarLabel, 'use_work_calendar', params.use_work_calendar !== false, true)}
-          </Col>
-        </Row>
-        <Row gutter={[16, 16]} style={{ marginTop: token.marginMD }}>
-          <Col {...expandedCol}>
-            {fieldLabel(t('app.kuaizhizao.demandComputation.paramsScheduleDirection'))}
-            <ThemedSegmented
-              block
-              value={params.schedule_direction === 'forward' ? 'forward' : 'backward'}
-              options={getScheduleDirectionSegmentedOptions(t)}
-              onChange={v =>
-                handleChange('schedule_direction', v === 'forward' ? 'forward' : 'backward')
-              }
-            />
-            <Typography.Text
-              type="secondary"
-              style={{ display: 'block', marginTop: token.marginXXS, fontSize: token.fontSizeSM }}
-            >
-              {params.schedule_direction === 'forward'
-                ? t('app.kuaizhizao.demandComputation.scheduleDirectionForwardHint')
-                : t('app.kuaizhizao.demandComputation.scheduleDirectionBackwardHint')}
-            </Typography.Text>
-          </Col>
-        </Row>
-        <Row gutter={[16, 16]} style={{ marginTop: token.marginMD }}>
-          <Col {...expandedCol}>
-            {fieldLabel(t('app.kuaizhizao.demandComputation.paramsScheduleBufferDays'))}
-            <InputNumber
-              min={0}
-              max={365}
-              style={{ width: '100%' }}
-              placeholder={t('app.kuaizhizao.demandComputation.placeholderScheduleBuffer')}
-              value={params.schedule_buffer_days ?? 0}
-              onChange={v => handleChange('schedule_buffer_days', v === null ? 0 : v)}
-            />
-          </Col>
-          <Col {...expandedCol}>
-            {fieldLabel(t('app.kuaizhizao.demandComputation.paramsPlanningFenceDays'))}
-            <InputNumber
-              min={0}
-              max={365}
-              style={{ width: '100%' }}
-              placeholder={t('app.kuaizhizao.demandComputation.placeholderPlanningFenceDays')}
-              value={params.planning_fence_days ?? 7}
-              onChange={v => handleChange('planning_fence_days', v === null ? 7 : v)}
-            />
-          </Col>
-          <Col {...expandedCol}>
-            {fieldLabel(t('app.kuaizhizao.demandComputation.paramsPlanningHorizon'))}
-            <InputNumber
-              min={1}
-              max={3650}
-              style={{ width: '100%' }}
-              placeholder={t('app.kuaizhizao.demandComputation.placeholderPlanningHorizon')}
-              value={params.planning_horizon}
-              onChange={v => handleChange('planning_horizon', v === null ? undefined : v)}
-            />
-          </Col>
-          <Col {...expandedCol}>
-            {fieldLabel(bomExpandLevelLabel)}
-            <InputNumber
-              min={1}
-              max={100}
-              style={{ width: '100%' }}
-              value={params.bom_expand_level ?? 10}
-              onChange={v => handleChange('bom_expand_level', v === null ? 10 : v)}
-            />
-          </Col>
-        </Row>
-        <Row gutter={[16, 16]} style={{ marginTop: token.marginMD }}>
-          <Col span={24}>
-            <div style={sectionBox}>
-              <Typography.Title level={5} style={{ marginTop: 0, marginBottom: token.marginSM }}>
-                {t('app.kuaizhizao.demandComputation.paramsWarehouses')}
-              </Typography.Title>
-              <div style={{ display: 'flex', flexDirection: 'column', gap: token.marginSM }}>
-                <Select
-                  mode="multiple"
-                  allowClear
-                  placeholder={t('app.kuaizhizao.demandComputation.placeholderWarehouses')}
-                  style={{ width: '100%' }}
-                  options={warehouseOptions}
-                  value={whValue}
-                  onChange={ids => handleChange('warehouse_ids', Array.isArray(ids) ? ids : [])}
-                />
-                {bomMultiVersionAllowed && materials.length === 0 && (
-                  <div>
-                    {fieldLabel(t('app.kuaizhizao.demandComputation.paramsGlobalBomVersion'))}
-                    <Input
-                      placeholder={t('app.kuaizhizao.demandComputation.placeholderGlobalBomVersion')}
-                      value={params.bom_version ?? ''}
-                      onChange={e => handleChange('bom_version', e.target.value || undefined)}
-                      allowClear
-                    />
-                  </div>
-                )}
-              </div>
-              {bomByMaterialTable}
-            </div>
-          </Col>
-        </Row>
-      </div>
-    )
-  }
-
-  return (
-    <div>
-      <Row gutter={[16, 16]} align="stretch">
-        <Col xs={24} md={12}>
-          <div style={sectionBox}>
-            <Typography.Title level={5} style={{ marginTop: 0, marginBottom: token.marginSM }}>
-              {useGrossSuggestion ? t('app.kuaizhizao.demandComputation.paramsSuggestionRules') : t('app.kuaizhizao.demandComputation.paramsSupplyNetting')}
-            </Typography.Title>
-            {!useGrossSuggestion ? (
-              <div style={{ display: 'grid', gap: token.marginXS }}>
-                {switchRow(t('app.kuaizhizao.demandComputation.paramsIncludeSafetyStock'), 'include_safety_stock', params.include_safety_stock !== false)}
-                {switchRow(t('app.kuaizhizao.demandComputation.paramsIncludeInTransit'), 'include_in_transit', params.include_in_transit === true)}
-                {switchRow(t('app.kuaizhizao.demandComputation.paramsIncludeReserved'), 'include_reserved', params.include_reserved === true)}
-              </div>
-            ) : (
-              <Typography.Paragraph
-                type="secondary"
-                style={{ marginBottom: token.marginSM, marginTop: 0, fontSize: token.fontSizeSM }}
-              >
-                {t('app.kuaizhizao.demandComputation.paramsGrossHint')}
-              </Typography.Paragraph>
-            )}
-            <div style={{ display: 'grid', gap: token.marginXS }}>
-              {switchRow(t('app.kuaizhizao.demandComputation.paramsApplyLotSizing'), 'apply_lot_sizing', params.apply_lot_sizing !== false)}
-            </div>
-          </div>
-        </Col>
-        <Col xs={24} md={12}>
-          <div style={sectionBox}>
-            <Typography.Title level={5} style={{ marginTop: 0, marginBottom: token.marginSM }}>
-              {t('app.kuaizhizao.demandComputation.paramsTimeWindow')}
-            </Typography.Title>
-            <Row gutter={[16, 16]}>
-              <Col xs={24} sm={8}>
-                {fieldLabel(t('app.kuaizhizao.demandComputation.paramsPlanningHorizon'))}
-                <InputNumber
-                  min={1}
-                  max={3650}
-                  style={{ width: '100%' }}
-                  placeholder={t('app.kuaizhizao.demandComputation.placeholderPlanningHorizon')}
-                  value={params.planning_horizon}
-                  onChange={v => handleChange('planning_horizon', v === null ? undefined : v)}
-                />
-              </Col>
-              <Col xs={24} sm={8}>
-                {fieldLabel(t('app.kuaizhizao.demandComputation.paramsScheduleBufferDays'))}
-                <InputNumber
-                  min={0}
-                  max={365}
-                  style={{ width: '100%' }}
-                  placeholder={t('app.kuaizhizao.demandComputation.placeholderScheduleBuffer')}
-                  value={params.schedule_buffer_days ?? 0}
-                  onChange={v => handleChange('schedule_buffer_days', v === null ? 0 : v)}
-                />
-              </Col>
-              <Col xs={24} sm={8}>
-                {fieldLabel(t('app.kuaizhizao.demandComputation.paramsPlanningFenceDays'))}
-                <InputNumber
-                  min={0}
-                  max={365}
-                  style={{ width: '100%' }}
-                  placeholder={t('app.kuaizhizao.demandComputation.placeholderPlanningFenceDays')}
-                  value={params.planning_fence_days ?? 7}
-                  onChange={v => handleChange('planning_fence_days', v === null ? 7 : v)}
-                />
-              </Col>
-              <Col xs={24}>
-                {fieldLabel(t('app.kuaizhizao.demandComputation.paramsScheduleDirection'))}
-                <ThemedSegmented
-                  block
-                  value={params.schedule_direction === 'forward' ? 'forward' : 'backward'}
-                  options={getScheduleDirectionSegmentedOptions(t)}
-                  onChange={v =>
-                    handleChange('schedule_direction', v === 'forward' ? 'forward' : 'backward')
-                  }
-                />
-                <Typography.Text
-                  type="secondary"
-                  style={{ display: 'block', marginTop: token.marginXXS, fontSize: token.fontSizeSM }}
-                >
-                  {params.schedule_direction === 'forward'
-                    ? t('app.kuaizhizao.demandComputation.scheduleDirectionForwardHint')
-                    : t('app.kuaizhizao.demandComputation.scheduleDirectionBackwardHint')}
-                </Typography.Text>
-              </Col>
-            </Row>
-          </div>
-        </Col>
-        <Col xs={24}>
-          <div style={sectionBox}>
-            <Typography.Title level={5} style={{ marginTop: 0, marginBottom: token.marginSM }}>
-              {t('app.kuaizhizao.demandComputation.paramsWarehouses')}
-            </Typography.Title>
-            <div style={{ display: 'flex', flexDirection: 'column', gap: token.marginSM }}>
-              <Select
-                mode="multiple"
-                allowClear
-                placeholder={t('app.kuaizhizao.demandComputation.placeholderWarehouses')}
-                style={{ width: '100%' }}
-                options={warehouseOptions}
-                value={whValue}
-                onChange={ids => handleChange('warehouse_ids', Array.isArray(ids) ? ids : [])}
-              />
-              {bomMultiVersionAllowed && materials.length === 0 && (
-                <div>
-                  {fieldLabel(t('app.kuaizhizao.demandComputation.paramsGlobalBomVersion'))}
-                  <Input
-                    placeholder={t('app.kuaizhizao.demandComputation.placeholderGlobalBomVersion')}
-                    value={params.bom_version ?? ''}
-                    onChange={e => handleChange('bom_version', e.target.value || undefined)}
-                    allowClear
-                  />
-                </div>
-              )}
-            </div>
-            {bomByMaterialTable}
-          </div>
-        </Col>
-      </Row>
-    </div>
-  )
 }
 
 const DemandComputationPage: React.FC = () => {
@@ -950,6 +437,10 @@ const DemandComputationPage: React.FC = () => {
   const [modalVisible, setModalVisible] = useState(false)
   const [createSubmitting, setCreateSubmitting] = useState(false)
   const [selectedDemandIds, setSelectedDemandIds] = useState<number[]>([])
+  /** 取单直接下推 MRP：待创建运算的需求与参数窗状态（保存才创建，取消不创建） */
+  const [pullPushDemandIds, setPullPushDemandIds] = useState<number[] | null>(null)
+  const [pullPushMaterials, setPullPushMaterials] = useState<MaterialInfo[]>([])
+  const [pullPushSubmitting, setPullPushSubmitting] = useState(false)
 
   // 执行计算 Modal 相关状态
   const [executeModalVisible, setExecuteModalVisible] = useState(false)
@@ -1341,64 +832,71 @@ const DemandComputationPage: React.FC = () => {
     ],
   )
 
+  /** 新建计算与取单直接下推共用的创建提交：唯一调用 createDemandComputation 的入口 */
+  const submitCreateComputation = useCallback(
+    async (demandIds: number[], computationParams: Record<string, any>, notes?: string) => {
+      const createData: any = {
+        computation_type: 'MRP',
+        computation_params: computationParams,
+        notes,
+      }
+      if (demandIds.length === 1) {
+        createData.demand_id = demandIds[0]
+      } else {
+        createData.demand_ids = demandIds
+      }
+      return createDemandComputation(createData)
+    },
+    [],
+  )
+
+  /** 取单直接下推 MRP：参数窗保存后才创建运算 */
+  const handlePullPushParamsSubmit = useCallback(
+    async ({ computationParams, notes }: { computationParams: Record<string, any>; notes?: string }) => {
+      if (!pullPushDemandIds?.length) return
+      setPullPushSubmitting(true)
+      try {
+        const created = await submitCreateComputation(pullPushDemandIds, computationParams, notes)
+        setPullPushDemandIds(null)
+        handleSourcePullPreviewSuccess(
+          created.computation_code ? { computation_code: created.computation_code } : created,
+          'demand',
+        )
+      } catch (error: any) {
+        messageApi.error(
+          error?.response?.data?.detail
+            || error?.message
+            || t('app.kuaizhizao.demandComputation.createFromSourceFailed', {
+              source: pullFromDemandAction.sourceLabel,
+              target: pullFromDemandAction.targetLabel,
+            }),
+        )
+      } finally {
+        setPullPushSubmitting(false)
+      }
+    },
+    [
+      pullPushDemandIds,
+      submitCreateComputation,
+      handleSourcePullPreviewSuccess,
+      messageApi,
+      pullFromDemandAction.sourceLabel,
+      pullFromDemandAction.targetLabel,
+      t,
+    ],
+  )
+
   React.useEffect(() => {
     if (!selectedDemandIds?.length) {
       setCreateModalMaterials([])
       return
     }
     const load = async () => {
-      const demands = await Promise.all(selectedDemandIds.map(id => getDemand(id, true)))
-      const seen = new Set<number>()
-      const materials: MaterialInfo[] = []
-      for (const d of demands) {
-        for (const item of d.items || []) {
-          if (item.material_id && !seen.has(item.material_id)) {
-            seen.add(item.material_id)
-            materials.push({
-              material_id: item.material_id,
-              material_code: item.material_code || '',
-              material_name: item.material_name || '',
-            })
-          }
-        }
-      }
-      // 获取各物料的 BOM 版本列表
-      const withVersions = await Promise.all(
-        materials.map(async m => {
-          try {
-            const boms = await bomApi.getByMaterial(m.material_id, undefined, true)
-            const versionMap = new Map<string, boolean>()
-            for (const b of boms) {
-              if (b.version) versionMap.set(b.version, !!b.isDefault || !!versionMap.get(b.version))
-            }
-            const bomVersions: BomVersionOption[] = Array.from(versionMap.entries()).map(
-              ([version, isDefault]) => ({ version, isDefault: !!isDefault })
-            )
-            return { ...m, bomVersions }
-          } catch {
-            return { ...m, bomVersions: [] }
-          }
-        })
-      )
+      const withVersions = await loadMaterialInfosForDemandIds(selectedDemandIds)
       setCreateModalMaterials(withVersions)
     }
     load().catch(() => setCreateModalMaterials([]))
   }, [selectedDemandIds])
-
-  /** 新建计算：物料 BOM 版本加载完成后，预填各物料默认 BOM 版本 */
-  React.useEffect(() => {
-    if (!createModalMaterials.length || !modalVisible) return
-    const defaults: Record<number, string> = {}
-    for (const m of createModalMaterials) {
-      const def = m.bomVersions?.find(v => v.isDefault)?.version ?? m.bomVersions?.[0]?.version
-      if (def) defaults[m.material_id] = def
-    }
-    if (Object.keys(defaults).length === 0) return
-    const current = formRef.current?.getFieldValue('computation_params') || {}
-    formRef.current?.setFieldsValue({
-      computation_params: { ...current, material_bom_versions: { ...defaults, ...(current.material_bom_versions || {}) } },
-    })
-  }, [createModalMaterials, modalVisible])
 
   /**
    * 处理新建计算
@@ -1510,33 +1008,13 @@ const DemandComputationPage: React.FC = () => {
         )
         return
       }
-      try {
-        if (selectedIds.length > 1) {
-          const created = await createDemandComputation({
-            demand_ids: selectedIds,
-            computation_type: 'MRP',
-            computation_params: PUSH_DEMAND_COMPUTATION_PARAMS,
-            notes: t('app.kuaizhizao.demandComputation.sourcePullMergeNote', { count: selectedIds.length }),
-          })
-          handleSourcePullPreviewSuccess(
-            created.computation_code ? { computation_code: created.computation_code } : created,
-            'demand',
-          )
-        } else {
-          const res = await pushDemandToComputation(selectedIds[0])
-          handleSourcePullPreviewSuccess(res, 'demand')
-        }
-        pullFromDemandQuery.closeModal()
-      } catch (error: any) {
-        messageApi.error(
-          error?.response?.data?.detail
-            || error?.message
-            || t('app.kuaizhizao.demandComputation.createFromSourceFailed', {
-              source: pullFromDemandAction.sourceLabel,
-              target: pullFromDemandAction.targetLabel,
-            }),
-        )
-      }
+      // 取单确认后不直接创建：打开与新建计算相同的 MRP 参数窗，保存后才创建运算
+      pullFromDemandQuery.closeModal()
+      setPullPushMaterials([])
+      setPullPushDemandIds(selectedIds)
+      loadMaterialInfosForDemandIds(selectedIds)
+        .then(setPullPushMaterials)
+        .catch(() => setPullPushMaterials([]))
     },
   })
 
@@ -3363,60 +2841,22 @@ const DemandComputationPage: React.FC = () => {
         okText={t('app.kuaizhizao.demandComputation.createComputation')}
       />
 
-      {/* 新建计算：FormModalTemplate（UI_Standard 新建/编辑 Modal） */}
-      <FormModalTemplate
+      {/* 新建计算：与直接下推共用的 MRP 参数窗（XL 四栏，保存才创建） */}
+      <MrpParamsModal
         title={t('app.kuaizhizao.demandComputation.createTitle')}
         open={modalVisible}
         onClose={() => setModalVisible(false)}
-        width={MODAL_CONFIG.XL}
         loading={createSubmitting}
         formRef={formRef}
-        initialValues={{
-          demand_ids: [],
-          computation_params: {
-            ...PARAM_DEFAULTS,
-            material_bom_versions: {},
-          },
-        }}
-        onFinish={async (values: any) => {
+        materials={createModalMaterials}
+        onSubmit={async ({ computationParams, notes }) => {
           if (!selectedDemandIds || selectedDemandIds.length === 0) {
             messageApi.error(t('app.kuaizhizao.demandComputation.selectDemandsRequired'))
             return
           }
           setCreateSubmitting(true)
           try {
-            const params = values.computation_params || {}
-            const materialBomVersions = params.material_bom_versions || {}
-            const filteredMaterialBomVersions = Object.fromEntries(
-              Object.entries(materialBomVersions).filter(([, v]) => v != null && String(v).trim() !== '')
-            )
-            const computationParams = { ...params }
-            if (Object.keys(filteredMaterialBomVersions).length > 0) {
-              computationParams.material_bom_versions = filteredMaterialBomVersions
-            } else {
-              delete computationParams.material_bom_versions
-            }
-            if (createModalMaterials.length > 0) {
-              delete computationParams.bom_version
-            }
-            if (!Array.isArray(computationParams.warehouse_ids)) {
-              computationParams.warehouse_ids = [...normalWarehouseIds]
-            } else {
-              computationParams.warehouse_ids = computationParams.warehouse_ids
-                .map((id: unknown) => Number(id))
-                .filter((id: number) => Number.isFinite(id) && id > 0)
-            }
-            const createData: any = {
-              computation_type: 'MRP',
-              computation_params: computationParams,
-              notes: values.notes,
-            }
-            if (selectedDemandIds.length === 1) {
-              createData.demand_id = selectedDemandIds[0]
-            } else {
-              createData.demand_ids = selectedDemandIds
-            }
-            await createDemandComputation(createData)
+            await submitCreateComputation(selectedDemandIds, computationParams, notes)
             messageApi.success(t('app.kuaizhizao.demandComputation.createSuccessMerged', { count: selectedDemandIds.length }))
             setModalVisible(false)
             invalidateStatistics(); actionRef.current?.reload()
@@ -3442,45 +2882,24 @@ const DemandComputationPage: React.FC = () => {
           rules={[{ required: true, message: t('app.kuaizhizao.demandComputation.selectDemandsRequired') }]}
           tooltip={t('app.kuaizhizao.demandComputation.selectDemandsTooltip')}
         />
-        <ProForm.Item
-          name="computation_params"
-          label={
-            <Space align="center" wrap size={8}>
-              <span>{t('app.kuaizhizao.demandComputation.paramsTitle')}</span>
-              <ProFormDependency name={['computation_params']}>
-                {({ computation_params: cp }) => {
-                  const cur = cp || {}
-                  const segVal = cur.mrp_suggestion_basis === 'gross' ? 'gross' : 'net'
-                  return (
-                    <ThemedSegmented
-                      size="small"
-                      options={getMrpSuggestionSegmentedOptions(t)}
-                      value={segVal}
-                      onChange={val =>
-                        formRef.current?.setFieldsValue({
-                          computation_params: mergeComputationParamsForSuggestionBasis(
-                            cur,
-                            val as 'net' | 'gross'
-                          ),
-                        })
-                      }
-                    />
-                  )
-                }}
-              </ProFormDependency>
-            </Space>
-          }
-        >
-          <InventoryParamsForm
-            bomMultiVersionAllowed={bomMultiVersionAllowed}
-            materials={createModalMaterials}
-            normalWarehouseIds={normalWarehouseIds}
-            warehouseOptions={warehouseSelectOptions}
-            expandedFourColumn
-          />
-        </ProForm.Item>
-        <ProFormTextArea name="notes" label={t('common.remark')} placeholder={t('app.kuaizhizao.demandComputation.notesPlaceholder')} />
-      </FormModalTemplate>
+      </MrpParamsModal>
+
+      {/* 取单直接下推 MRP：同一参数窗，保存才创建运算，取消不创建 */}
+      <MrpParamsModal
+        title={t('app.kuaizhizao.demandComputation.createTitle')}
+        open={pullPushDemandIds != null}
+        onClose={() => setPullPushDemandIds(null)}
+        loading={pullPushSubmitting}
+        materials={pullPushMaterials}
+        initialNotes={
+          pullPushDemandIds && pullPushDemandIds.length > 1
+            ? t('app.kuaizhizao.demandComputation.sourcePullMergeNote', { count: pullPushDemandIds.length })
+            : undefined
+        }
+        onSubmit={async ({ computationParams, notes }) => {
+          await handlePullPushParamsSubmit({ computationParams, notes })
+        }}
+      />
 
       {/* 单一下推面板 Modal */}
       <Modal

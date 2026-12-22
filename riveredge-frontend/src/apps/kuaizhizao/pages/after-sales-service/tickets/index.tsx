@@ -71,7 +71,7 @@ import {
   KUAIZHIZAO_DOC_HOST,
   loadCustomerFormReferenceList,
 } from '../../../../../utils/documentFormReferenceLoad';
-import { listSalesOrders } from '../../../services/sales-order';
+import { getSalesOrder, listSalesOrders } from '../../../services/sales-order';
 import { warehouseApi } from '../../../services/warehouse-execution';
 import {
   buildKuaizhizaoPullCreateMenuItems,
@@ -683,13 +683,29 @@ const AfterSalesTicketsPage: React.FC = () => {
         return;
       }
       pullFromSalesOrderQuery.closeModal();
-      setEditing(null);
-      setPreset({
-        customer_id: Number(row.customer_id),
-        sales_order_id: row.id,
-        sales_order_code: row.order_code,
-      });
-      setModalOpen(true);
+      // 明细行按后端 pull_from_sales_order 同一口径 prefill：物料快照 + sales_order_item_id + order_quantity
+      try {
+        const detail = await getSalesOrder(row.id, true, false, { view: 'options' });
+        const items = (detail.items ?? []).map((it) => ({
+          material_id: it.material_id != null ? Number(it.material_id) : undefined,
+          material_code: it.material_code ?? undefined,
+          material_name: it.material_name ?? undefined,
+          material_spec: it.material_spec ?? undefined,
+          material_unit: it.material_unit ?? undefined,
+          sales_order_item_id: it.id != null ? Number(it.id) : undefined,
+          quantity: it.order_quantity != null ? Number(it.order_quantity) : undefined,
+        }));
+        setEditing(null);
+        setPreset({
+          customer_id: Number(row.customer_id),
+          sales_order_id: row.id,
+          sales_order_code: row.order_code,
+          items,
+        });
+        setModalOpen(true);
+      } catch (error: any) {
+        message.error(error?.message || t('app.kuaizhizao.afterSalesTicket.loadSalesOrderItemsFailed'));
+      }
     },
   });
 
@@ -756,15 +772,36 @@ const AfterSalesTicketsPage: React.FC = () => {
         return;
       }
       pullFromSalesDeliveryQuery.closeModal();
-      setEditing(null);
-      setPreset({
-        customer_id: Number(row.customer_id),
-        sales_order_id: row.sales_order_id,
-        sales_order_code: row.sales_order_code,
-        sales_delivery_id: row.id,
-        sales_delivery_code: row.delivery_code,
-      });
-      setModalOpen(true);
+      // 明细行按后端 pull_from_sales_delivery 同一口径 prefill：物料快照 + sales_delivery_item_id + batch_number + delivery_quantity
+      try {
+        const deliveryDetail: any = await warehouseApi.salesDelivery.get(String(row.id));
+        const items = ((deliveryDetail?.items ?? []) as any[]).map((it) => ({
+          material_id: it.material_id != null ? Number(it.material_id) : undefined,
+          material_code: it.material_code ?? undefined,
+          material_name: it.material_name ?? undefined,
+          material_spec: it.material_spec ?? undefined,
+          material_unit: it.material_unit ?? undefined,
+          sales_order_item_id:
+            it.sales_order_item_id != null && Number(it.sales_order_item_id) > 0
+              ? Number(it.sales_order_item_id)
+              : undefined,
+          sales_delivery_item_id: it.id != null ? Number(it.id) : undefined,
+          batch_no: it.batch_number ?? undefined,
+          quantity: it.delivery_quantity != null ? Number(it.delivery_quantity) : undefined,
+        }));
+        setEditing(null);
+        setPreset({
+          customer_id: Number(row.customer_id),
+          sales_order_id: row.sales_order_id,
+          sales_order_code: row.sales_order_code,
+          sales_delivery_id: row.id,
+          sales_delivery_code: row.delivery_code,
+          items,
+        });
+        setModalOpen(true);
+      } catch (error: any) {
+        message.error(error?.message || t('app.kuaizhizao.afterSalesTicket.pullFailed'));
+      }
     },
   });
 

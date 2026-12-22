@@ -37,6 +37,7 @@ ENTITY_MODEL_BY_RULE_CODE: Dict[str, Tuple[str, str]] = {
         "OutsourceSettlement",
     ),
     "spare_part_requisition_code": ("apps.kuaizhizao.models.spare_part", "SparePartRequisition"),
+    "spare_part_receipt_code": ("apps.kuaizhizao.models.spare_part", "SparePartReceipt"),
     "NOTES_RECEIVABLE_CODE": ("apps.kuaicaiwu.models.finance_note", "FinanceNote"),
     "NOTES_PAYABLE_CODE": ("apps.kuaicaiwu.models.finance_note", "FinanceNote"),
     "FA_ASSET_CODE": ("apps.kuaicaiwu.models.fixed_asset", "FaAsset"),

@@ -562,6 +562,13 @@ export const PLATFORM_UPDATE_LOG_GENERAL: PlatformUpdateLogEntry[] = [
     descriptionKey: 'pages.dashboard.updateLog.entries.remaining-doc-serial-rule-enabled.description',
   },
   {
+    id: 'spare-part-receipt-independent-r01',
+    date: '2026-12-19',
+    type: 'feature',
+    titleKey: 'pages.dashboard.updateLog.entries.spare-part-receipt-independent-r01.title',
+    descriptionKey: 'pages.dashboard.updateLog.entries.spare-part-receipt-independent-r01.description',
+  },
+  {
     id: 'modal-width-stepped-tiers',
     date: '2026-12-19',
     type: 'improvement',

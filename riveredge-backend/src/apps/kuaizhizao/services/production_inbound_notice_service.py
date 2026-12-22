@@ -311,6 +311,46 @@ class ProductionInboundNoticeService(AppBaseService[ProductionInboundNotice]):
             receipt_withdrawable=True,
         )
 
+    async def get_work_order_notice_remaining_quantity(
+        self,
+        tenant_id: int,
+        work_order_id: int,
+    ) -> Dict[str, Any]:
+        """工单可通知入库剩余量：工单生产数量 - 已入（入库单占用） - 已通知占用。
+
+        已通知占用与 create_from_work_order 同一口径（待入库/已通知通知单明细合计）；
+        已入与入库取单同一口径（成品+半成品入库单含待入库/草稿，通知下推的入库单不计入，
+        避免与通知占用重复扣减）。
+        """
+        from apps.kuaizhizao.services.warehouse_service import FinishedGoodsReceiptService
+
+        wo = await WorkOrder.get_or_none(
+            tenant_id=tenant_id, id=int(work_order_id), deleted_at__isnull=True
+        )
+        if not wo:
+            raise NotFoundError(f"工单不存在: {work_order_id}")
+        planned = Decimal(str(wo.quantity or 0))
+        received = Decimal(
+            str(
+                await FinishedGoodsReceiptService()._sum_work_order_inbound_quantity(
+                    tenant_id, int(work_order_id)
+                )
+            )
+        )
+        open_occ = await sum_open_production_inbound_notice_qty_for_work_order(
+            tenant_id, int(work_order_id)
+        )
+        remaining = planned - received - open_occ
+        if remaining < 0:
+            remaining = Decimal("0")
+        return {
+            "work_order_id": int(work_order_id),
+            "planned_quantity": float(planned),
+            "inbound_occupied_quantity": float(received),
+            "notice_occupied_quantity": float(open_occ),
+            "remaining_quantity": float(remaining),
+        }
+
     async def create_notice(
         self,
         tenant_id: int,

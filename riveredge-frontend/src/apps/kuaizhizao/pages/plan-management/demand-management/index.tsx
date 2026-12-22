@@ -59,7 +59,6 @@ import {
   revokeDemandApproval,
   updateDemand,
   deleteDemand,
-  pushDemandToComputation,
   previewPushDemandToComputation,
   withdrawDemandFromComputation,
   getDemandStatistics,
@@ -67,6 +66,12 @@ import {
   DemandStatus,
   ReviewStatus,
 } from '../../../services/demand';
+import { createDemandComputation } from '../../../services/demand-computation';
+import {
+  MrpParamsModal,
+  loadMaterialInfosForDemandIds,
+  type MaterialInfo,
+} from '../demand-computation/components/MrpComputationParams';
 import { getApiErrorMessage } from '../../../../../utils/errorHandler';
 import { demandPushCapabilityReasonMessage } from '../../../../../hooks/useDocumentCapabilities';
 import { UniMaterialSelect } from '../../../../../components/uni-material-select';
@@ -642,6 +647,11 @@ const DemandManagementPage: React.FC = () => {
     [currentDemand?.id],
   );
 
+  /** 直接下推 MRP：预览通过后打开与新建计算相同的参数窗，保存才创建运算 */
+  const [pushParamsDemandId, setPushParamsDemandId] = useState<number | null>(null);
+  const [pushParamsMaterials, setPushParamsMaterials] = useState<MaterialInfo[]>([]);
+  const [pushParamsSubmitting, setPushParamsSubmitting] = useState(false);
+
   const handlePushToComputation = useCallback(
     async (id: number) => {
       const hideLoading = messageApi.loading(t('app.kuaizhizao.demandManagement.pushPreviewLoading'), 0);
@@ -661,16 +671,43 @@ const DemandManagementPage: React.FC = () => {
           messageApi.warning(t('app.kuaizhizao.demandManagement.pushPreviewNoLines'));
           return;
         }
-        const result = await pushDemandToComputation(id);
-        messageApi.success(result.message || t('app.kuaizhizao.demandManagement.pushSuccess'));
-        refreshDemandAfterPush(id);
+        setPushParamsMaterials([]);
+        setPushParamsDemandId(id);
+        loadMaterialInfosForDemandIds([id])
+          .then(setPushParamsMaterials)
+          .catch(() => setPushParamsMaterials([]));
       } catch (error: any) {
         messageApi.error(error?.message || error?.detail || t('app.kuaizhizao.demandManagement.pushPreviewFailed'));
       } finally {
         hideLoading();
       }
     },
-    [messageApi, refreshDemandAfterPush, t],
+    [messageApi, t],
+  );
+
+  /** 参数窗保存后才创建运算（与新建计算同一提交函数 createDemandComputation） */
+  const handlePushParamsSubmit = useCallback(
+    async ({ computationParams, notes }: { computationParams: Record<string, any>; notes?: string }) => {
+      if (pushParamsDemandId == null) return;
+      const id = pushParamsDemandId;
+      setPushParamsSubmitting(true);
+      try {
+        await createDemandComputation({
+          demand_id: id,
+          computation_type: 'MRP',
+          computation_params: computationParams,
+          notes,
+        });
+        messageApi.success(t('app.kuaizhizao.demandManagement.pushSuccess'));
+        setPushParamsDemandId(null);
+        refreshDemandAfterPush(id);
+      } catch (error: any) {
+        messageApi.error(error?.response?.data?.detail || error?.message || error?.detail || t('app.kuaizhizao.demandManagement.pushPreviewFailed'));
+      } finally {
+        setPushParamsSubmitting(false);
+      }
+    },
+    [pushParamsDemandId, messageApi, refreshDemandAfterPush, t],
   );
 
   const executeWithdrawFromComputation = async (id: number) => {
@@ -1862,6 +1899,18 @@ const DemandManagementPage: React.FC = () => {
           if (currentDemand?.id) {
             void getDemand(currentDemand.id, true, false).then(setCurrentDemand);
           }
+        }}
+      />
+
+      {/* 直接下推 MRP：与新建计算相同的参数窗，保存才创建运算，取消不创建 */}
+      <MrpParamsModal
+        title={t('app.kuaizhizao.demandComputation.createTitle')}
+        open={pushParamsDemandId != null}
+        onClose={() => setPushParamsDemandId(null)}
+        loading={pushParamsSubmitting}
+        materials={pushParamsMaterials}
+        onSubmit={async ({ computationParams, notes }) => {
+          await handlePushParamsSubmit({ computationParams, notes });
         }}
       />
 

@@ -142,6 +142,22 @@ async def notify_warehouse(
         raise _http_exception(http_status.HTTP_400_BAD_REQUEST, str(e))
 
 
+@router.get("/work-order-remaining", response_model=Dict[str, Any], summary="Work order remaining notice quantity")
+async def get_work_order_notice_remaining(
+    work_order_id: int = Query(..., description="工单ID"),
+    current_user: User = Depends(get_current_user),
+    tenant_id: int = Depends(get_current_tenant),
+):
+    """工单可通知入库剩余量：工单生产数量 - 已入占用 - 已通知占用（取单预填用）。"""
+    try:
+        return await service.get_work_order_notice_remaining_quantity(
+            tenant_id=tenant_id,
+            work_order_id=work_order_id,
+        )
+    except NotFoundError as e:
+        raise _http_exception(http_status.HTTP_404_NOT_FOUND, str(e))
+
+
 @router.get("/{notice_id}", response_model=ProductionInboundNoticeWithItemsResponse)
 async def get_notice(
     notice_id: int = Path(...),
