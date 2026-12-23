@@ -1,0 +1,54 @@
+<template>
+	<view v-if="visible">
+		<button class="dept-mask" :disabled="busy" @click="cancel"></button>
+		<view class="dept-sheet">
+			<text class="dept-title">选择审批部门</text>
+			<text class="dept-hint">审批流程按所选部门确定审批人，请确认后提交</text>
+			<scroll-view class="dept-list" direction="vertical">
+				<selection-row v-for="(item, index) in options" :key="item.uuid" :label="item.name" :description="item.isPrimary ? '主部门' : '兼职部门'" :selected="item.uuid == selectedUuid" :disabled="busy" @choose="choose(index)" />
+			</scroll-view>
+			<view class="dept-actions">
+				<view class="dept-slot">
+					<action-button label="取消" tone="secondary" :disabled="busy" @press="cancel" />
+				</view>
+				<view class="dept-slot">
+					<action-button label="确认提交" tone="primary" :busy="busy" busy-label="提交中" :disabled="selectedUuid.length == 0" @press="confirm" />
+				</view>
+			</view>
+		</view>
+	</view>
+</template>
+<script setup lang="uts">
+	import SelectionRow from './selection-row.uvue'
+	import ActionButton from './action-button.uvue'
+	import { ApprovalDepartmentOption } from '../api/membership.uts'
+	const props = defineProps({
+		visible: { type: Boolean, default: false },
+		options: { type: Array as PropType<ApprovalDepartmentOption[]>, default: (): ApprovalDepartmentOption[] => [] },
+		selectedUuid: { type: String, default: '' },
+		busy: { type: Boolean, default: false }
+	})
+	const emit = defineEmits(['choose', 'confirm', 'cancel'])
+	function choose(index: number) {
+		if (props.busy) { return }
+		if (index < 0 || index >= props.options.length) { return }
+		emit('choose', props.options[index].uuid)
+	}
+	function confirm() {
+		if (props.busy || props.selectedUuid.length == 0) { return }
+		emit('confirm', props.selectedUuid)
+	}
+	function cancel() {
+		if (props.busy) { return }
+		emit('cancel')
+	}
+</script>
+<style>
+	.dept-mask { position: fixed; top: 0px; bottom: 0px; left: 0px; right: 0px; width: 100%; height: 100%; min-height: 0px; padding: 0px; margin: 0px; border-width: 0px; border-radius: 0px; background-color: rgba(15, 23, 42, 0.45); z-index: 98; }
+	.dept-sheet { position: fixed; bottom: 0px; left: 0px; right: 0px; height: 72%; background-color: #F8FAFC; border-top-left-radius: 16px; border-top-right-radius: 16px; padding-top: 14px; padding-right: 16px; padding-bottom: 16px; padding-left: 16px; flex-direction: column; z-index: 99; }
+	.dept-title { font-size: 16px; font-weight: 700; line-height: 24px; color: #28113C; }
+	.dept-hint { font-size: 14px; line-height: 22px; color: #475569; margin-top: 4px; }
+	.dept-list { flex: 1; margin-top: 4px; }
+	.dept-actions { flex-direction: row; padding-top: 8px; }
+	.dept-slot { flex: 1; margin-right: 4px; margin-left: 4px; }
+</style>

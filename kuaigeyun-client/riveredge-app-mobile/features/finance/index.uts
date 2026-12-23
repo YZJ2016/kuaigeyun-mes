@@ -30,6 +30,7 @@ export const featurePackage : FinancePackage = {
 	scope: 'finance',
 	entries: [
 		entry('other-expenses', '其他费用支出', '/finance/other-expenses', 'features/finance/other-expenses/index'),
+		entry('other-expense-applications', '费用支出申请', '/finance/other-expense-applications', 'features/finance/expense-applications/index'),
 	],
 	badge: null,
 }

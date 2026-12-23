@@ -1,6 +1,7 @@
 import { request } from '../../shared/api/index.uts'
 import { fieldBool, fieldNumber, fieldText } from '../../shared/api/fields.uts'
-import { apiGet, EXPENSE_AUDIT_ENTITY, OTHER_EXPENSES } from './http.uts'
+import { ApprovalDepartmentHints, fetchApprovalDepartmentHints } from '../../shared/api/membership.uts'
+import { apiGet, EXPENSE_APPLICATION_AUDIT_ENTITY, EXPENSE_AUDIT_ENTITY, OTHER_EXPENSE_APPLICATIONS, OTHER_EXPENSES } from './http.uts'
 
 function childObject(row : any | null, key : string) : any | null {
 	if (row == null) {
@@ -52,13 +53,23 @@ export function auditAllows(row : any | null, action : string) : boolean {
 	return false
 }
 
-async function postAudit(entity : string, id : number, action : string) : Promise<any | null> {
+async function postAudit(entity : string, id : number, action : string, body : UTSJSONObject | null) : Promise<any | null> {
 	return await request({
 		method: 'POST',
 		path: '/api/v1/core/uni-audit/' + entity + '/' + id.toString() + '/' + action,
 		query: null,
-		body: null,
+		body: body,
 	})
+}
+
+/** 启动审批的请求体：用户确认过审批部门时带 hierarchy_department_uuid，否则为空由服务端按流程解析。 */
+function reviewBody(hierarchyDepartmentUuid : string) : UTSJSONObject | null {
+	if (hierarchyDepartmentUuid.length == 0) {
+		return null
+	}
+	const body = new UTSJSONObject()
+	body.set('hierarchy_department_uuid', hierarchyDepartmentUuid)
+	return body
 }
 
 /** 费用支出是否还能点提交审核（草稿先提交再送审；已提交只送审）。 */
@@ -68,20 +79,36 @@ export function expenseNeedsSubmit(row : any | null) : boolean {
 }
 
 /**
+ * 提交审核前按单据查询审批部门候选（以制单人任职为准）。
+ * 在任何提交动作之前调用，用户取消选择时不发起提交或送审。
+ */
+export async function fetchExpenseApprovalDepartments(row : any | null) : Promise<ApprovalDepartmentHints> {
+	const id = fieldNumber(row, 'id')
+	if (id <= 0) {
+		throw new Error('费用支出无效')
+	}
+	if (!expenseNeedsSubmit(row)) {
+		throw new Error('这张费用支出当前不能提交审核')
+	}
+	return await fetchApprovalDepartmentHints(EXPENSE_AUDIT_ENTITY, id)
+}
+
+/**
  * 费用支出提交审核：草稿先 submit 再 submit_review；已提交直接 submit_review。
  * 与 PC 端 commit / submitForReview 走同一 uni-audit 动作。
+ * 审批由 submit_review 启动，所选审批部门只随 submit_review 传入。
  */
-export async function advanceExpenseSubmit(row : any | null) : Promise<any | null> {
+export async function advanceExpenseSubmit(row : any | null, hierarchyDepartmentUuid : string) : Promise<any | null> {
 	const id = fieldNumber(row, 'id')
 	if (id <= 0) {
 		throw new Error('费用支出无效')
 	}
 	if (capAllowed(row, 'submit') || auditAllows(row, 'submit')) {
-		await postAudit(EXPENSE_AUDIT_ENTITY, id, 'submit')
-		return await postAudit(EXPENSE_AUDIT_ENTITY, id, 'submit_review')
+		await postAudit(EXPENSE_AUDIT_ENTITY, id, 'submit', null)
+		return await postAudit(EXPENSE_AUDIT_ENTITY, id, 'submit_review', reviewBody(hierarchyDepartmentUuid))
 	}
 	if (capAllowed(row, 'submit_review') || auditAllows(row, 'submit_review')) {
-		return await postAudit(EXPENSE_AUDIT_ENTITY, id, 'submit_review')
+		return await postAudit(EXPENSE_AUDIT_ENTITY, id, 'submit_review', reviewBody(hierarchyDepartmentUuid))
 	}
 	throw new Error('这张费用支出当前不能提交审核')
 }
@@ -111,12 +138,82 @@ export async function withdrawExpenseForEdit(row : any | null) : Promise<any | n
 	if (!expenseCanWithdraw(row)) {
 		throw new Error('这张费用支出当前不能撤回编辑')
 	}
-	await postAudit(EXPENSE_AUDIT_ENTITY, id, 'withdraw')
+	await postAudit(EXPENSE_AUDIT_ENTITY, id, 'withdraw', null)
 	let current = await apiGet(OTHER_EXPENSES + '/' + id.toString())
 	let status = expenseReviewStatus(current)
 	if (status == 'SUBMITTED') {
-		await postAudit(EXPENSE_AUDIT_ENTITY, id, 'withdraw')
+		await postAudit(EXPENSE_AUDIT_ENTITY, id, 'withdraw', null)
 		current = await apiGet(OTHER_EXPENSES + '/' + id.toString())
+		status = expenseReviewStatus(current)
+	}
+	if (!expenseIsEditableDraft(status)) {
+		throw new Error('撤回后仍不能编辑，请重试')
+	}
+	return current
+}
+
+/** 费用支出申请是否还能点提交审核（草稿先提交再送审；已提交只送审）。 */
+export function expenseApplicationNeedsSubmit(row : any | null) : boolean {
+	return capAllowed(row, 'submit') || capAllowed(row, 'submit_review')
+		|| auditAllows(row, 'submit') || auditAllows(row, 'submit_review')
+}
+
+/**
+ * 提交审核前按单据查询审批部门候选（以申请人任职为准）。
+ * 在任何提交动作之前调用，用户取消选择时不发起提交或送审。
+ */
+export async function fetchExpenseApplicationApprovalDepartments(row : any | null) : Promise<ApprovalDepartmentHints> {
+	const id = fieldNumber(row, 'id')
+	if (id <= 0) {
+		throw new Error('费用支出申请无效')
+	}
+	if (!expenseApplicationNeedsSubmit(row)) {
+		throw new Error('这张费用支出申请当前不能提交审核')
+	}
+	return await fetchApprovalDepartmentHints(EXPENSE_APPLICATION_AUDIT_ENTITY, id)
+}
+
+/**
+ * 费用支出申请提交审核：草稿先 submit 再 submit_review；已提交直接 submit_review。
+ * 审批由 submit_review 启动，所选审批部门只随 submit_review 传入。
+ */
+export async function advanceExpenseApplicationSubmit(row : any | null, hierarchyDepartmentUuid : string) : Promise<any | null> {
+	const id = fieldNumber(row, 'id')
+	if (id <= 0) {
+		throw new Error('费用支出申请无效')
+	}
+	if (capAllowed(row, 'submit') || auditAllows(row, 'submit')) {
+		await postAudit(EXPENSE_APPLICATION_AUDIT_ENTITY, id, 'submit', null)
+		return await postAudit(EXPENSE_APPLICATION_AUDIT_ENTITY, id, 'submit_review', reviewBody(hierarchyDepartmentUuid))
+	}
+	if (capAllowed(row, 'submit_review') || auditAllows(row, 'submit_review')) {
+		return await postAudit(EXPENSE_APPLICATION_AUDIT_ENTITY, id, 'submit_review', reviewBody(hierarchyDepartmentUuid))
+	}
+	throw new Error('这张费用支出申请当前不能提交审核')
+}
+
+/** 是否允许撤回并编辑（已提交或待审核的申请单）。 */
+export function expenseApplicationCanWithdraw(row : any | null) : boolean {
+	return capAllowed(row, 'withdraw_submit') || auditAllows(row, 'withdraw')
+}
+
+/**
+ * 一次「撤回并编辑」：待审核先撤审批流回到 SUBMITTED，再撤回到可编辑草稿。
+ */
+export async function withdrawExpenseApplicationForEdit(row : any | null) : Promise<any | null> {
+	const id = fieldNumber(row, 'id')
+	if (id <= 0) {
+		throw new Error('费用支出申请无效')
+	}
+	if (!expenseApplicationCanWithdraw(row)) {
+		throw new Error('这张费用支出申请当前不能撤回编辑')
+	}
+	await postAudit(EXPENSE_APPLICATION_AUDIT_ENTITY, id, 'withdraw', null)
+	let current = await apiGet(OTHER_EXPENSE_APPLICATIONS + '/' + id.toString())
+	let status = expenseReviewStatus(current)
+	if (status == 'SUBMITTED') {
+		await postAudit(EXPENSE_APPLICATION_AUDIT_ENTITY, id, 'withdraw', null)
+		current = await apiGet(OTHER_EXPENSE_APPLICATIONS + '/' + id.toString())
 		status = expenseReviewStatus(current)
 	}
 	if (!expenseIsEditableDraft(status)) {

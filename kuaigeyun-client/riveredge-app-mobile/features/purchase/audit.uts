@@ -1,5 +1,7 @@
 import { request } from '../../shared/api/index.uts'
 import { fieldBool, fieldNumber, fieldText } from '../../shared/api/fields.uts'
+import { ApprovalDepartmentHints, fetchApprovalDepartmentHints } from '../../shared/api/membership.uts'
+import { ARRIVAL_DELAY_AUDIT_ENTITY } from './http.uts'
 
 function childObject(row : any | null, key : string) : any | null {
 	if (row == null) {
@@ -55,13 +57,23 @@ function auditPath(entity : string, id : number, action : string) : string {
 	return '/api/v1/core/uni-audit/' + entity + '/' + id.toString() + '/' + action
 }
 
-async function postAudit(entity : string, id : number, action : string) : Promise<any | null> {
+async function postAudit(entity : string, id : number, action : string, body : UTSJSONObject | null) : Promise<any | null> {
 	return await request({
 		method: 'POST',
 		path: auditPath(entity, id, action),
 		query: null,
-		body: null,
+		body: body,
 	})
+}
+
+/** 启动审批的请求体：用户确认过审批部门时带 hierarchy_department_uuid，否则为空由服务端按流程解析。 */
+function reviewBody(hierarchyDepartmentUuid : string) : UTSJSONObject | null {
+	if (hierarchyDepartmentUuid.length == 0) {
+		return null
+	}
+	const body = new UTSJSONObject()
+	body.set('hierarchy_department_uuid', hierarchyDepartmentUuid)
+	return body
 }
 
 /** 采购申请是否还能点提交审核（草稿先提交再送审；已提交只送审）。 */
@@ -70,20 +82,36 @@ export function requisitionNeedsSubmit(row : any | null) : boolean {
 }
 
 /**
+ * 提交审核前按单据查询审批部门候选（以申请人任职为准）。
+ * 在任何提交动作之前调用，用户取消选择时不发起提交或送审。
+ */
+export async function fetchRequisitionApprovalDepartments(row : any | null) : Promise<ApprovalDepartmentHints> {
+	const id = fieldNumber(row, 'id')
+	if (id <= 0) {
+		throw new Error('采购申请无效')
+	}
+	if (!requisitionNeedsSubmit(row)) {
+		throw new Error('这张采购申请当前不能提交审核')
+	}
+	return await fetchApprovalDepartmentHints('purchase_request', id)
+}
+
+/**
  * 采购申请提交审核：草稿先 submit 再 submit_review；已提交直接 submit_review。
  * 已待审核或已审核的单据两个能力都为假，不调用。
+ * 审批由 submit_review 启动，所选审批部门只随 submit_review 传入。
  */
-export async function advanceRequisitionSubmit(row : any | null) : Promise<any | null> {
+export async function advanceRequisitionSubmit(row : any | null, hierarchyDepartmentUuid : string) : Promise<any | null> {
 	const id = fieldNumber(row, 'id')
 	if (id <= 0) {
 		throw new Error('采购申请无效')
 	}
 	if (capAllowed(row, 'submit') || auditAllows(row, 'submit')) {
-		await postAudit('purchase_request', id, 'submit')
-		return await postAudit('purchase_request', id, 'submit_review')
+		await postAudit('purchase_request', id, 'submit', null)
+		return await postAudit('purchase_request', id, 'submit_review', reviewBody(hierarchyDepartmentUuid))
 	}
 	if (auditAllows(row, 'submit_review')) {
-		return await postAudit('purchase_request', id, 'submit_review')
+		return await postAudit('purchase_request', id, 'submit_review', reviewBody(hierarchyDepartmentUuid))
 	}
 	throw new Error('这张采购申请当前不能提交审核')
 }
@@ -102,5 +130,59 @@ export async function withdrawRequisitionForEdit(row : any | null) : Promise<any
 	if (!requisitionCanWithdraw(row)) {
 		throw new Error('这张采购申请当前不能撤回编辑')
 	}
-	return await postAudit('purchase_request', id, 'withdraw')
+	return await postAudit('purchase_request', id, 'withdraw', null)
+}
+
+/**
+ * 到货延期填报是否还能点提交审核。
+ * 预警行带 capabilities/audit；填报详情没有这两个对象时按状态兜底：
+ * 服务端 capabilities.submit 放行 DRAFT 与 REJECTED。
+ */
+export function arrivalDelayNeedsSubmit(row : any | null) : boolean {
+	if (capAllowed(row, 'submit') || auditAllows(row, 'submit')) {
+		return true
+	}
+	const status = fieldText(row, 'status')
+	const delayStatus = fieldText(row, 'delay_status')
+	const effective = status != '' ? status : delayStatus
+	return effective == 'DRAFT' || effective == 'REJECTED'
+}
+
+/** 到货延期填报是否可编辑（DRAFT 或 REJECTED，与服务端 editable 一致）。 */
+export function arrivalDelayCanEdit(row : any | null) : boolean {
+	if (capAllowed(row, 'submit')) {
+		return true
+	}
+	const status = fieldText(row, 'status')
+	return status == 'DRAFT' || status == 'REJECTED'
+}
+
+/**
+ * 提交审核前按单据查询审批部门候选（以填报人任职为准）。
+ * 在任何提交动作之前调用，用户取消选择时不发起提交。
+ */
+export async function fetchArrivalDelayApprovalDepartments(row : any | null) : Promise<ApprovalDepartmentHints> {
+	const id = fieldNumber(row, 'id')
+	if (id <= 0) {
+		throw new Error('到货延期填报无效')
+	}
+	if (!arrivalDelayNeedsSubmit(row)) {
+		throw new Error('这张到货延期填报当前不能提交审核')
+	}
+	return await fetchApprovalDepartmentHints(ARRIVAL_DELAY_AUDIT_ENTITY, id)
+}
+
+/**
+ * 到货延期提交审核：uni-audit submit 一步完成提交并送审（服务端 commit + submit_for_review）。
+ * 所选审批部门随 submit 请求体传入。
+ */
+export async function advanceArrivalDelaySubmit(row : any | null, hierarchyDepartmentUuid : string) : Promise<any | null> {
+	const id = fieldNumber(row, 'id')
+	if (id <= 0) {
+		throw new Error('到货延期填报无效')
+	}
+	if (!arrivalDelayNeedsSubmit(row)) {
+		throw new Error('这张到货延期填报当前不能提交审核')
+	}
+	return await postAudit(ARRIVAL_DELAY_AUDIT_ENTITY, id, 'submit', reviewBody(hierarchyDepartmentUuid))
 }

@@ -1792,6 +1792,40 @@ class ReportService:
             "total": total_groups,
         }
 
+    async def _salesman_by_sales_order_item(
+        self,
+        tenant_id: int,
+        sales_order_item_ids: List[Any],
+        *,
+        current_user: Optional[Any],
+    ) -> Dict[int, str]:
+        """订单行 id → 所属销售订单的销售人员（当前租户、可见范围内）；批量两次查询，不联表放大行数。"""
+        from apps.kuaizhizao.models.sales_order_item import SalesOrderItem
+
+        item_ids = list({int(x) for x in sales_order_item_ids if x})
+        if not item_ids:
+            return {}
+        order_by_item: Dict[int, int] = {
+            int(r["id"]): int(r["sales_order_id"])
+            for r in await SalesOrderItem.filter(
+                tenant_id=tenant_id, id__in=item_ids
+            ).values("id", "sales_order_id")
+        }
+        if not order_by_item:
+            return {}
+        order_query = await self._scoped_sales_order_query(tenant_id=tenant_id, current_user=current_user)
+        salesman_by_order: Dict[int, str] = {
+            int(o["id"]): str(o["salesman_name"] or "").strip()
+            for o in await order_query.filter(
+                id__in=list(set(order_by_item.values()))
+            ).values("id", "salesman_name")
+        }
+        return {
+            item_id: salesman_by_order[order_id]
+            for item_id, order_id in order_by_item.items()
+            if order_id in salesman_by_order
+        }
+
     async def _get_sales_delivery_detail(
         self,
         tenant_id: int,
@@ -1804,7 +1838,11 @@ class ReportService:
         customer_keyword: Optional[str] = None,
         current_user: Optional[Any] = None,
     ) -> Dict[str, Any]:
-        """销售出库单明细表（行级）"""
+        """销售出库单明细表（行级）。
+
+        销售人员按出库行的订单行 id 找到所属销售订单，取订单上的销售人员；
+        行上没有订单行 id、订单不在当前租户或可见范围内时留空，不取出库人或客户负责人。
+        """
         from apps.kuaizhizao.models.sales_delivery import SalesDelivery
         from apps.kuaizhizao.models.sales_delivery_item import SalesDeliveryItem
         from tortoise.functions import Sum
@@ -1841,6 +1879,12 @@ class ReportService:
             "total_amount",
             "batch_number",
             "attachments",
+            "sales_order_item_id",
+        )
+        salesman_by_order_item = await self._salesman_by_sales_order_item(
+            tenant_id,
+            [r.get("sales_order_item_id") for r in rows],
+            current_user=current_user,
         )
         dids = list({r["delivery_id"] for r in rows})
         dmap = {}
@@ -1883,6 +1927,9 @@ class ReportService:
                 "sales_order_code": head.get("sales_order_code"),
                 "status": head.get("status") or "",
                 "deliverer_name": head.get("deliverer_name") or "",
+                "salesman_name": salesman_by_order_item.get(int(r["sales_order_item_id"]), "")
+                if r.get("sales_order_item_id")
+                else "",
                 "quantity": float(r.get("delivery_quantity") or 0),
                 "unit_price": float(r.get("unit_price") or 0),
                 "amount": float(r.get("total_amount") or 0),

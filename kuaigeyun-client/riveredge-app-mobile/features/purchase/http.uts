@@ -4,6 +4,53 @@ import { asJsonObject, fieldNumber, fieldText, firstText, readRows } from '../..
 
 export const REQUISITIONS = '/api/v1/apps/kuaizhizao/purchase-requisitions'
 export const MATERIALS = '/api/v1/apps/master-data/materials'
+export const ARRIVAL_WARNINGS = '/api/v1/apps/kuaizhizao/purchase-arrival/warnings'
+export const ARRIVAL_DELAY_REPORTS = '/api/v1/apps/kuaizhizao/purchase-arrival/delay-reports'
+export const ARRIVAL_DELAY_AUDIT_ENTITY = 'purchase_arrival_delay'
+
+/** 到货延期原因，与后端 DELAY_REASON_OPTIONS 及 PC 端 labelKeys 一致。 */
+export class DelayReasonOption {
+	id: number = 0
+	value: string = ''
+	name: string = ''
+}
+
+export const DELAY_REASONS: DelayReasonOption[] = [
+	{ id: 1, value: 'supplier_capacity', name: '供应商产能' } as DelayReasonOption,
+	{ id: 2, value: 'logistics', name: '物流运输' } as DelayReasonOption,
+	{ id: 3, value: 'quality_rework', name: '质量返工' } as DelayReasonOption,
+	{ id: 4, value: 'drawing_change', name: '图纸变更' } as DelayReasonOption,
+	{ id: 5, value: 'payment_delay', name: '付款延误' } as DelayReasonOption,
+	{ id: 6, value: 'other', name: '其他' } as DelayReasonOption,
+]
+
+export function delayReasonName(value: string): string {
+	for (let i = 0; i < DELAY_REASONS.length; i++) {
+		if (DELAY_REASONS[i].value == value) {
+			return DELAY_REASONS[i].name
+		}
+	}
+	return value
+}
+
+export function warningLevelName(value: string): string {
+	if (value == 'imminent') { return '临期' }
+	if (value == 'overdue') { return '逾期' }
+	if (value == 'normal') { return '正常' }
+	return value
+}
+
+export function processingStatusName(value: string): string {
+	if (value == 'unprocessed') { return '未处理' }
+	if (value == 'reported') { return '已填报' }
+	if (value == 'submitted') { return '已提交' }
+	if (value == 'pending_review') { return '审核中' }
+	if (value == 'approved') { return '已通过' }
+	if (value == 'change_pending') { return '待变更确认' }
+	if (value == 'changed') { return '已变更' }
+	if (value == 'rejected') { return '已驳回' }
+	return value
+}
 
 export function withQuery(url: string, query: string): string {
 	if (query == '') {

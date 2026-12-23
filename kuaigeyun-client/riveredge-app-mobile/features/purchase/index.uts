@@ -30,6 +30,7 @@ export const featurePackage : PurchasePackage = {
 	scope: 'purchase',
 	entries: [
 		entry('purchase-requisitions', '采购申请', '/docs/purchase-requisitions', 'features/purchase/requisitions/index'),
+		entry('purchase-arrival-delays', '采购到货延误', '/docs/purchase-arrival-delays', 'features/purchase/arrival-delays/index'),
 	],
 	badge: null,
 }

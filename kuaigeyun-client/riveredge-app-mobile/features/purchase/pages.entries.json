@@ -10,5 +10,17 @@
 	{
 		"path": "features/purchase/requisition-detail/index",
 		"style": { "navigationBarTitleText": "采购申请详情" }
+	},
+	{
+		"path": "features/purchase/arrival-delays/index",
+		"style": { "navigationBarTitleText": "采购到货延误" }
+	},
+	{
+		"path": "features/purchase/arrival-delay-create/index",
+		"style": { "navigationBarTitleText": "填报到货延期" }
+	},
+	{
+		"path": "features/purchase/arrival-delay-detail/index",
+		"style": { "navigationBarTitleText": "到货延期详情" }
 	}
 ]

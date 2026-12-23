@@ -6886,6 +6886,13 @@
                 "icon": "file",
                 "route": "/finance/other-expenses",
                 "permission": "kuaicaiwu:other-expense:read"
+              },
+              {
+                "key": "other-expense-applications",
+                "label": "费用支出申请",
+                "icon": "file",
+                "route": "/finance/other-expense-applications",
+                "permission": "kuaicaiwu:other-expense-application:read"
               }
             ]
           }

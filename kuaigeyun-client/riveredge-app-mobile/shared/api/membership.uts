@@ -53,3 +53,60 @@ export function automaticMembershipDepartment(list: MembershipDepartment[]): Mem
 	}
 	return null
 }
+
+/** 送审审批部门候选项，来自 GET /core/uni-audit/{entity_type}/submit-initiator-nodes。 */
+export class ApprovalDepartmentOption {
+	uuid: string = ''
+	name: string = ''
+	isPrimary: boolean = false
+}
+
+/** 按单据查询的审批部门提示：是否必选、候选（按审批锚点人的任职）与默认项。 */
+export class ApprovalDepartmentHints {
+	required: boolean = false
+	options: ApprovalDepartmentOption[] = []
+	defaultUuid: string = ''
+}
+
+/**
+ * 按单据查询审批部门候选。候选以服务端按单据解析的审批锚点人任职为准
+ * （采购申请为申请人），不能用 /auth/me 的当前登录人任职代替。
+ */
+export async function fetchApprovalDepartmentHints(entityType: string, entityId: number): Promise<ApprovalDepartmentHints> {
+	const hints = new ApprovalDepartmentHints()
+	const query = new UTSJSONObject()
+	query.set('entity_id', entityId)
+	const raw = await request({
+		method: 'GET',
+		path: '/api/v1/core/uni-audit/' + entityType + '/submit-initiator-nodes',
+		query: query,
+		body: null
+	})
+	const body = asJsonObject(raw)
+	if (body == null) {
+		throw new Error('未读取到审批部门信息，请重试')
+	}
+	hints.required = fieldBool(body, 'hierarchy_department_required', false)
+	hints.defaultUuid = fieldText(body, 'default_hierarchy_department_uuid')
+	const list = body['hierarchy_department_options']
+	if (list != null && Array.isArray(list)) {
+		const items = list as Array<any>
+		for (let i = 0; i < items.length; i++) {
+			const item = asJsonObject(items[i])
+			if (item == null) {
+				continue
+			}
+			const option = new ApprovalDepartmentOption()
+			option.uuid = fieldText(item, 'uuid')
+			option.name = fieldText(item, 'name')
+			option.isPrimary = fieldBool(item, 'is_primary', false)
+			hints.options.push(option)
+		}
+	}
+	return hints
+}
+
+/** 流程要求部门且候选超过一个时，必须由用户确认（即使已有默认主部门）。 */
+export function approvalDepartmentNeedsChoice(hints: ApprovalDepartmentHints): boolean {
+	return hints.required && hints.options.length > 1
+}

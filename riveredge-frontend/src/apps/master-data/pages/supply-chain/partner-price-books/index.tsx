@@ -66,7 +66,7 @@ import {
   getMaterialDefaultTaxRate,
   resolveMaterialForPricing,
 } from '../../../utils/resolve-partner-material-price';
-import { formatDateTime, formatPrice } from '../../../../../utils/format';
+import { EMPTY_VALUE_PLACEHOLDER, formatDateTime, formatPrice } from '../../../../../utils/format';
 import { alignProColumns } from '../../../../kuaizhizao/pages/sales-management/shared/documentFieldAlignment';
 import {
   renderMasterActiveTag,
@@ -181,6 +181,18 @@ function normalizeVariantPricesForSubmit(rows: unknown): PartnerPriceVariantLine
     result.push({ variantAttributes, unitPrice });
   }
   return result.length > 0 ? result : undefined;
+}
+
+/**
+ * 列表标准价按价类拆成含税 / 未税两列：录入一侧直接展示行值，另一侧只按本行税率换算。
+ * 无标准价（仅 SKU / 阶梯价）或换算侧缺税率时显示占位，不当作 0。
+ */
+function renderStandardUnitPriceByType(record: PartnerPriceBook, target: PriceTypeValue): string {
+  if (record.unitPrice == null) return EMPTY_VALUE_PLACEHOLDER;
+  const source: PriceTypeValue = record.priceType === 'tax_exclusive' ? 'tax_exclusive' : 'tax_inclusive';
+  if (source === target) return formatPrice(record.unitPrice);
+  if (record.taxRate == null) return EMPTY_VALUE_PLACEHOLDER;
+  return formatPrice(convertUnitPriceByPriceType(record.unitPrice, record.taxRate, source, target));
 }
 
 function applyPriceBookPriceTypeChange(
@@ -826,16 +838,40 @@ const PartnerPriceBooksPage: React.FC<PartnerPriceBooksPageProps> = ({ partnerTy
         ellipsis: true,
       },
       {
-        title: t('app.master-data.priceBook.standardUnitPrice', '标准价'),
+        title: t('app.master-data.priceBook.listTaxInclusiveUnitPrice'),
         dataIndex: 'unitPrice',
+        key: 'price_book_tax_inclusive_unit_price',
         width: 100,
         minWidth: 100,
         uniTableKeepWidth: true,
         resizable: false,
         align: 'right',
         hideInSearch: true,
-        sorter: true,
-        render: (_, r) => (r.unitPrice != null ? formatPrice(r.unitPrice) : '—'),
+        render: (_, r) => renderStandardUnitPriceByType(r, 'tax_inclusive'),
+      },
+      {
+        title: t('app.master-data.priceBook.listTaxRate'),
+        dataIndex: 'taxRate',
+        key: 'price_book_tax_rate',
+        width: 80,
+        minWidth: 80,
+        uniTableKeepWidth: true,
+        resizable: false,
+        align: 'right',
+        hideInSearch: true,
+        render: (_, r) => (r.taxRate != null ? `${Number(r.taxRate)}%` : EMPTY_VALUE_PLACEHOLDER),
+      },
+      {
+        title: t('app.master-data.priceBook.listTaxExclusiveUnitPrice'),
+        dataIndex: 'unitPrice',
+        key: 'price_book_tax_exclusive_unit_price',
+        width: 100,
+        minWidth: 100,
+        uniTableKeepWidth: true,
+        resizable: false,
+        align: 'right',
+        hideInSearch: true,
+        render: (_, r) => renderStandardUnitPriceByType(r, 'tax_exclusive'),
       },
       {
         // 长表头「属性 SKU 单价」+「N 条 SKU 价」徽章：勿标 MarkerBadge（会强制 ~80）
@@ -979,7 +1015,7 @@ const PartnerPriceBooksPage: React.FC<PartnerPriceBooksPageProps> = ({ partnerTy
           selectedRowKeys={selectedRowKeys}
           onRowSelectionChange={setSelectedRowKeys}
           columns={alignProColumns(columns, GLOBAL_DOC_LIST_FIELD_RANK)}
-          columnPersistenceId={`apps.master-data.pages.supply-chain.partner-price-books.${partnerType}.list-v8`}
+          columnPersistenceId={`apps.master-data.pages.supply-chain.partner-price-books.${partnerType}.list-v9`}
         viewTypes={['table', 'help']}
           helpViewConfig={buildListPageHelpViewConfig('masterData.partnerPriceBooks')}
           headerTitle={pageTitle}

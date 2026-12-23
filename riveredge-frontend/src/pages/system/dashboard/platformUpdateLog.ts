@@ -44,6 +44,41 @@ export const PLATFORM_UPDATE_TYPE_ORDER: PlatformUpdateType[] = [
  */
 export const PLATFORM_UPDATE_LOG_GENERAL: PlatformUpdateLogEntry[] = [
   {
+    id: 'tenant-restore-tree-integrity',
+    date: '2026-12-23',
+    type: 'fix',
+    titleKey: 'pages.dashboard.updateLog.entries.tenant-restore-tree-integrity.title',
+    descriptionKey: 'pages.dashboard.updateLog.entries.tenant-restore-tree-integrity.description',
+  },
+  {
+    id: 'partner-price-book-tax-columns',
+    date: '2026-12-23',
+    type: 'improvement',
+    titleKey: 'pages.dashboard.updateLog.entries.partner-price-book-tax-columns.title',
+    descriptionKey: 'pages.dashboard.updateLog.entries.partner-price-book-tax-columns.description',
+  },
+  {
+    id: 'mobile-approval-department-choice',
+    date: '2026-12-23',
+    type: 'fix',
+    titleKey: 'pages.dashboard.updateLog.entries.mobile-approval-department-choice.title',
+    descriptionKey: 'pages.dashboard.updateLog.entries.mobile-approval-department-choice.description',
+  },
+  {
+    id: 'sales-delivery-detail-salesman',
+    date: '2026-12-23',
+    type: 'feature',
+    titleKey: 'pages.dashboard.updateLog.entries.sales-delivery-detail-salesman.title',
+    descriptionKey: 'pages.dashboard.updateLog.entries.sales-delivery-detail-salesman.description',
+  },
+  {
+    id: 'payment-voucher-header-code',
+    date: '2026-12-23',
+    type: 'fix',
+    titleKey: 'pages.dashboard.updateLog.entries.payment-voucher-header-code.title',
+    descriptionKey: 'pages.dashboard.updateLog.entries.payment-voucher-header-code.description',
+  },
+  {
     id: 'purchase-payable-existing-invoice-link',
     date: '2026-12-23',
     type: 'fix',

@@ -46,6 +46,7 @@ import {
 import { openFinancePullFormPage, readFinancePullDraft } from '../shared/financeFormTab';
 import { useSubmitShortcut } from '../../../../../hooks/useSubmitShortcut';
 import { getApiErrorMessage } from '../../../../../utils/errorHandler';
+import { getCodeRulePageConfig, testGenerateCode } from '../../../../../services/codeRule';
 import { FinanceVoucherDetailDrawer } from '../shared/FinanceVoucherDetailDrawer';
 import { PaymentVoucherFormBody } from '../shared/PaymentVoucherFormBody';
 import {
@@ -222,6 +223,23 @@ const PaymentsPage: React.FC = () => {
     formRef: paymentFormRef,
   });
   const commitAfterSaveRef = useRef(false);
+  /** 新建页付款单号预览令牌：切到编辑或再次预览后，旧请求结果不得回写表单 */
+  const paymentCodePreviewSeqRef = useRef(0);
+
+  /** 按当前租户 PAYMENT_CODE 预览付款单号（不占号）；保存时后端校验该号仍可用 */
+  const previewPaymentCode = useCallback(async () => {
+    const seq = ++paymentCodePreviewSeqRef.current;
+    paymentFormRef.current?.setFieldsValue({ payment_code: undefined });
+    try {
+      const config = await getCodeRulePageConfig('kuaicaiwu-finance-payment');
+      if (seq !== paymentCodePreviewSeqRef.current || !config?.ruleCode) return;
+      const res = await testGenerateCode({ rule_code: config.ruleCode });
+      if (seq !== paymentCodePreviewSeqRef.current) return;
+      paymentFormRef.current?.setFieldsValue({ payment_code: res.code || undefined });
+    } catch (error: unknown) {
+      console.warn('付款单号预览失败:', error);
+    }
+  }, []);
 
   const lastListParamsRef = useRef<Record<string, string | number | boolean | undefined>>({});
   const [pullPreviewData, setPullPreviewData] = useState<PaymentPullPreview | null>(null);
@@ -452,6 +470,7 @@ const PaymentsPage: React.FC = () => {
       ? mapFormOffsetPrepaymentLinesToApi(values.offset_prepayment_lines)
       : undefined;
     const data = {
+      payment_code: String(values.payment_code ?? '').trim() || undefined,
       supplier_id: values.supplier_id,
       supplier_name: supplierOptions.find(o => o.value === values.supplier_id)?.label || '',
       total_amount: values.total_amount,
@@ -501,6 +520,8 @@ const PaymentsPage: React.FC = () => {
       }
     } catch (error) {
       messageApi.error(getApiErrorMessage(error, t('common.createFailed')));
+      // 预览号可能已被其它会话占用：后端已拒绝保存，这里重新展示当前可用号，由用户确认后再保存
+      void previewPaymentCode();
       return false;
     } finally {
       commitAfterSaveRef.current = false;
@@ -1686,6 +1707,7 @@ const PaymentsPage: React.FC = () => {
   }, [alignedPaymentColumns, paymentTableRows, paymentFilterAmountTotals]);
 
   const buildPaymentFormInitialValues = (detail: PaymentVoucher) => ({
+    payment_code: detail.payment_code,
     supplier_id: detail.supplier_id,
     total_amount: detail.total_amount,
     payment_date: detail.payment_date ? dayjs(detail.payment_date) : dayjs(),
@@ -1745,12 +1767,14 @@ const PaymentsPage: React.FC = () => {
       };
       paymentFormRef.current?.resetFields();
       paymentFormRef.current?.setFieldsValue(seed ? { ...base, ...seed } : base);
+      void previewPaymentCode();
       return;
     }
     if (!isEditPage || editRouteId == null) return;
     const initKey = `edit-${editRouteId}`;
     if (formPageInitRef.current === initKey) return;
     formPageInitRef.current = initKey;
+    paymentCodePreviewSeqRef.current += 1;
     setFormPageLoading(true);
     void paymentService
       .getPayment(editRouteId)
@@ -1779,6 +1803,7 @@ const PaymentsPage: React.FC = () => {
     location.key,
     location.state,
     messageApi,
+    previewPaymentCode,
     t,
   ]);
 

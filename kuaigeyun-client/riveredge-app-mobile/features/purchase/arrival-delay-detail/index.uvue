@@ -1,0 +1,234 @@
+<template>
+	<view class="page-shell">
+		<home-link />
+	<scroll-view class="page" direction="vertical">
+		<load-feedback :active="loading" :mode="loadSettled ? 'refresh' : 'initial'" />
+		<text v-if="errorTextValue.length > 0" class="error">{{ errorTextValue }}</text>
+		<view v-if="doc != null" class="card">
+			<text class="title">{{ docTitle }}</text>
+			<text class="sub">{{ docSub }}</text>
+			<text v-if="docMeta != ''" class="sub">{{ docMeta }}</text>
+		</view>
+		<view v-if="doc != null" class="card">
+			<text class="title">{{ orderText }}</text>
+			<text class="sub">{{ materialText }}</text>
+			<text v-if="orderMeta != ''" class="sub">{{ orderMeta }}</text>
+		</view>
+		<view v-if="doc != null" class="card">
+			<text class="sub">延期原因 {{ reasonText }}</text>
+			<text class="sub">原交期 {{ plannedDate }}</text>
+			<text class="sub">预计新到货日 {{ estimatedDate }}</text>
+			<text v-if="impactText != ''" class="sub">影响说明 {{ impactText }}</text>
+			<text v-if="assemblyText != ''" class="sub">影响总成 {{ assemblyText }}</text>
+			<text v-if="notesText != ''" class="sub">备注 {{ notesText }}</text>
+			<text v-if="changeText != ''" class="sub">变更单 {{ changeText }}</text>
+		</view>
+		<empty-state v-if="!loading && doc == null && errorTextValue.length == 0" title="未打开到货延期填报" />
+	</scroll-view>
+	<view v-if="submitVisible || editVisible" class="bottom-bar">
+		<view v-if="editVisible" class="bottom-slot">
+			<action-button label="编辑" tone="secondary" :disabled="loading || submitting" @press="openEdit" />
+		</view>
+		<view v-if="submitVisible" class="bottom-slot">
+			<action-button label="提交审核" tone="primary" :busy="submitting" busy-label="提交中" :disabled="loading || submitting" @press="submitReview" />
+		</view>
+	</view>
+	<approval-department-sheet :visible="deptSheetVisible" :options="deptOptions" :selected-uuid="deptSelectedUuid" :busy="submitting" @choose="chooseApprovalDepartment" @confirm="confirmApprovalDepartment" @cancel="cancelApprovalDepartment" />
+	</view>
+</template>
+
+<script setup lang="uts">
+	import LoadFeedback from '../../../shared/ui/load-feedback.uvue'
+	import ActionButton from '../../../shared/ui/action-button.uvue'
+	import HomeLink from '../../../shared/ui/home-link.uvue'
+	import EmptyState from '../../../shared/ui/empty-state.uvue'
+	import ApprovalDepartmentSheet from '../../../shared/ui/approval-department-sheet.uvue'
+	import { ApprovalDepartmentOption, approvalDepartmentNeedsChoice } from '../../../shared/api/membership.uts'
+	import { request } from '../../../shared/api/index.uts'
+	import { asJsonObject, errorText, fieldText } from '../../../shared/api/fields.uts'
+	import { ARRIVAL_DELAY_REPORTS, delayReasonName, joinParts } from '../http.uts'
+	import { advanceArrivalDelaySubmit, arrivalDelayCanEdit, arrivalDelayNeedsSubmit, fetchArrivalDelayApprovalDepartments } from '../audit.uts'
+
+	const doc = ref<any | null>(null)
+	const docId = ref(0)
+	const loading = ref(false)
+	const loadSettled = ref(false)
+	const submitting = ref(false)
+	const errorTextValue = ref('')
+	const deptSheetVisible = ref(false)
+	const deptOptions = ref<ApprovalDepartmentOption[]>([])
+	const deptSelectedUuid = ref('')
+	let ticket = 0
+
+	const docTitle = computed((): string => {
+		return fieldText(doc.value, 'report_code')
+	})
+
+	const docSub = computed((): string => {
+		return joinParts([
+			fieldText(doc.value, 'order_code'),
+			fieldText(doc.value, 'supplier_name')
+		])
+	})
+
+	const docMeta = computed((): string => {
+		return joinParts([
+			fieldText(doc.value, 'review_status'),
+			fieldText(doc.value, 'status')
+		])
+	})
+
+	const orderText = computed((): string => '采购订单 ' + fieldText(doc.value, 'order_code'))
+
+	const materialText = computed((): string => {
+		return joinParts([
+			fieldText(doc.value, 'material_code'),
+			fieldText(doc.value, 'material_name')
+		])
+	})
+
+	const orderMeta = computed((): string => {
+		return joinParts([
+			fieldText(doc.value, 'supplier_name'),
+			fieldText(doc.value, 'buyer_name')
+		])
+	})
+
+	const reasonText = computed((): string => delayReasonName(fieldText(doc.value, 'delay_reason')))
+	const plannedDate = computed((): string => fieldText(doc.value, 'planned_arrival_date'))
+	const estimatedDate = computed((): string => fieldText(doc.value, 'estimated_arrival_date'))
+	const impactText = computed((): string => fieldText(doc.value, 'impact_description'))
+	const assemblyText = computed((): string => fieldText(doc.value, 'impacted_assembly_summary'))
+	const notesText = computed((): string => fieldText(doc.value, 'notes'))
+	const changeText = computed((): string => fieldText(doc.value, 'purchase_order_change_code'))
+
+	const submitVisible = computed((): boolean => {
+		if (submitting.value) {
+			return true
+		}
+		return arrivalDelayNeedsSubmit(doc.value)
+	})
+
+	const editVisible = computed((): boolean => {
+		return arrivalDelayCanEdit(doc.value)
+	})
+
+	function readQueryId(options : OnLoadOptions) : number {
+		const raw = options['id']
+		if (raw == null) {
+			return 0
+		}
+		const parsed = Math.floor(parseFloat('' + raw))
+		return isNaN(parsed) ? 0 : parsed
+	}
+
+	async function load() {
+		if (docId.value <= 0) {
+			errorTextValue.value = '缺少到货延期填报编号'
+			return
+		}
+		const mine = ticket + 1
+		ticket = mine
+		loading.value = true
+		errorTextValue.value = ''
+		try {
+			const raw = await request({
+				method: 'GET',
+				path: ARRIVAL_DELAY_REPORTS + '/' + docId.value,
+				query: null,
+				body: null,
+			})
+			if (ticket != mine) {
+				return
+			}
+			doc.value = asJsonObject(raw)
+		} catch (err) {
+			if (ticket != mine) {
+				return
+			}
+			errorTextValue.value = errorText(err)
+			doc.value = null
+		}
+		if (ticket != mine) {
+			return
+		}
+		loading.value = false
+		loadSettled.value = true
+	}
+
+	function openEdit() : void {
+		if (docId.value <= 0) { return }
+		uni.navigateTo({ url: '/features/purchase/arrival-delay-create/index?id=' + docId.value })
+	}
+
+	async function runSubmit(departmentUuid : string) : Promise<void> {
+		submitting.value = true
+		errorTextValue.value = ''
+		try {
+			await advanceArrivalDelaySubmit(doc.value, departmentUuid)
+			deptSheetVisible.value = false
+			uni.showToast({ title: '已提交审核', icon: 'none' })
+			await load()
+		} catch (err) {
+			deptSheetVisible.value = false
+			const message = errorText(err)
+			// 提交后按服务端最新状态刷新，避免重复提交
+			await load()
+			errorTextValue.value = message
+		} finally {
+			submitting.value = false
+		}
+	}
+
+	/** 先按单据查询审批部门；需要确认时弹出选择，确认后才发起提交送审。 */
+	async function submitReview() {
+		if (loading.value || submitting.value || doc.value == null) {
+			return
+		}
+		submitting.value = true
+		errorTextValue.value = ''
+		try {
+			const hints = await fetchArrivalDelayApprovalDepartments(doc.value)
+			if (approvalDepartmentNeedsChoice(hints)) {
+				deptOptions.value = hints.options
+				deptSelectedUuid.value = hints.defaultUuid
+				deptSheetVisible.value = true
+				submitting.value = false
+				return
+			}
+		} catch (err) {
+			errorTextValue.value = errorText(err)
+			submitting.value = false
+			return
+		}
+		await runSubmit('')
+	}
+
+	function chooseApprovalDepartment(uuid : string) : void {
+		deptSelectedUuid.value = uuid
+	}
+
+	function confirmApprovalDepartment(uuid : string) : void {
+		if (submitting.value) { return }
+		runSubmit(uuid)
+	}
+
+	function cancelApprovalDepartment() : void {
+		deptSheetVisible.value = false
+	}
+
+	onLoad((options : OnLoadOptions) => {
+		docId.value = readQueryId(options)
+	})
+
+	onShow(() => {
+		load()
+	})
+</script>
+
+<style>
+	.card { margin-bottom: 8px; }
+	.bottom-bar { position: fixed; bottom: 0px; left: 0px; right: 0px; flex-direction: row; padding-top: 8px; padding-right: 16px; padding-bottom: 16px; padding-left: 16px; background-color: #F8FAFC; }
+	.bottom-slot { flex: 1; margin-right: 4px; margin-left: 4px; }
+	.page { padding-bottom: 96px; }
+</style>

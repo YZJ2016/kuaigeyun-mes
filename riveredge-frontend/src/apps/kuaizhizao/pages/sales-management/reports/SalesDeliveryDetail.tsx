@@ -118,6 +118,11 @@ const SalesDeliveryDetail: React.FC = () => {
         width: 100,
         hideInSearch: true,
       },
+      {
+        title: t('app.kuaizhizao.reports.salesmanName'),
+        dataIndex: 'salesman_name',
+        width: 100,
+      },
       buildDocumentLineAttachmentsReportColumn(
         t,
         DOCUMENT_LINE_ATTACHMENT_UPLOAD_CATEGORY.salesDelivery,
@@ -131,7 +136,7 @@ const SalesDeliveryDetail: React.FC = () => {
       title={t('app.kuaizhizao.menu.reports.sales-delivery-detail')}
       reportType="sales-delivery-detail"
       summaryFields={['quantity', 'amount']}
-      columnPersistenceId="apps.kuaizhizao.pages.sales-management.reports.SalesDeliveryDetail-v3"
+      columnPersistenceId="apps.kuaizhizao.pages.sales-management.reports.SalesDeliveryDetail-v4"
       rowKey="id"
       columns={columns}
     />

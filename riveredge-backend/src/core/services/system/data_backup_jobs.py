@@ -54,6 +54,15 @@ TENANT_JUNCTION_TABLES = frozenset(
     }
 )
 
+# 租户恢复受保护的树：表 -> 指向本表 id 的上级列。
+# 逐表确认的自引用（不按列名猜测）：MaterialGroup.parent 为 ORM 外键、
+# 体系条款 parent_id 为普通整数，两者在库内都可能没有正式 FK 约束。
+# 主键偏移时上级列与本表 id 同步偏移；导入后非空上级必须在本租户同表可解析，否则整单回滚。
+TENANT_RESTORE_PROTECTED_TREES: dict[str, str] = {
+    "apps_master_data_material_groups": "parent_id",
+    "apps_kuaizhizao_qms_iso_clauses": "parent_id",
+}
+
 
 class BackupProgressReporter:
     """节流回写备份进度，避免每张表都打库拖慢导出。"""
@@ -1353,6 +1362,8 @@ def _fk_columns_to_serial_parents(
        否则不猜（如多表各自 parent_id 自引用）。
     3. 子表名前缀挂靠：列名全局歧义时（如多表 template_id），用子表名是否
        延展自父表名来消歧（门模板 stages 等）。
+    4. 受保护树（TENANT_RESTORE_PROTECTED_TREES）：逐表确认的自引用上级列，
+       无论库内是否建了 FK，都指向本表。
     """
     mapping: dict[str, dict[str, str]] = defaultdict(dict)
     col_to_parents: dict[str, set[str]] = defaultdict(set)
@@ -1372,6 +1383,13 @@ def _fk_columns_to_serial_parents(
         if child_col not in columns:
             continue
         mapping[child][str(child_col)] = str(parent)
+
+    # 受保护树的上级列逐表确认指向本表，与本表 id 使用同一偏移
+    for table, parent_col in TENANT_RESTORE_PROTECTED_TREES.items():
+        if table not in serial_tables or table not in import_plan:
+            continue
+        if parent_col in import_plan[table][0]:
+            mapping[table][parent_col] = table
 
     unambiguous = {
         col: next(iter(parents))
@@ -2305,6 +2323,42 @@ def _append_self_referential_fk_nullify(
         )
 
 
+def _append_protected_tree_integrity_checks(
+    script_lines: list[str],
+    *,
+    import_plan: dict[str, tuple[list[str], str]],
+    tenant_ids: set[int],
+    table_column_map: dict[str, list[str]],
+) -> None:
+    """受保护树：非空上级必须在本租户同表能解析，否则抛错中止整个恢复事务。
+
+    须在孤儿清理 / 自引用置空之前执行，避免断链被清空父引用掩盖；
+    清理之后再执行一次，保证提交时关系仍完整。错误只含表名、列名与行数。
+    """
+    tenant_sql = ", ".join(str(t) for t in sorted(tenant_ids))
+    for table, parent_col in TENANT_RESTORE_PROTECTED_TREES.items():
+        payload = import_plan.get(table)
+        if not payload or parent_col not in payload[0]:
+            continue
+        if "tenant_id" not in table_column_map.get(table, []):
+            continue
+        script_lines.append(
+            "DO $$ DECLARE broken bigint; BEGIN "
+            f'SELECT COUNT(*) INTO broken FROM "{table}" c '
+            f"WHERE c.tenant_id IN ({tenant_sql}) "
+            f'AND c."{parent_col}" IS NOT NULL '
+            "AND NOT EXISTS ("
+            f'SELECT 1 FROM "{table}" p '
+            f'WHERE p.id = c."{parent_col}" '
+            "AND p.tenant_id = c.tenant_id"
+            "); "
+            "IF broken > 0 THEN "
+            "RAISE EXCEPTION '租户恢复树形上级无法解析: table=% column=% rows=%', "
+            f"'{table}', '{parent_col}', broken; "
+            "END IF; END $$;"
+        )
+
+
 def _append_drop_import_table_fk_constraints(
     script_lines: list[str],
     fk_constraints: list[dict[str, Any]],
@@ -2451,6 +2505,13 @@ def _run_tenant_restore_transaction(
                 f"WITH (FORMAT CSV, HEADER, ENCODING 'UTF8'{force_sql});"
             )
 
+        # 受保护树先于孤儿清理 / 自引用置空校验，断链直接回滚而非被清空掩盖
+        _append_protected_tree_integrity_checks(
+            script_lines,
+            import_plan=import_plan,
+            tenant_ids=tenant_ids_to_clear,
+            table_column_map=table_column_map,
+        )
         _append_fk_orphan_cleanup(
             script_lines,
             fk_rows=fk_rows,
@@ -2464,6 +2525,13 @@ def _run_tenant_restore_transaction(
             script_lines,
             fk_rows=fk_rows,
             import_tables=import_tables,
+            tenant_ids=tenant_ids_to_clear,
+            table_column_map=table_column_map,
+        )
+        # 孤儿清理可能删掉树中节点；提交前再校验一次，保证树仍完整
+        _append_protected_tree_integrity_checks(
+            script_lines,
+            import_plan=import_plan,
             tenant_ids=tenant_ids_to_clear,
             table_column_map=table_column_map,
         )

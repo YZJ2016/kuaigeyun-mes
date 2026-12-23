@@ -607,6 +607,12 @@ class PaymentVoucherBase(BaseSchema):
 class PaymentVoucherCreate(PaymentVoucherBase):
     """付款单创建schema"""
 
+    payment_code: Optional[str] = Field(
+        None,
+        max_length=50,
+        description="新建页预览的付款单号（服务端按 PAYMENT_CODE 校验可用号与占号结果，不一致拒绝；不传则直接分配）",
+    )
+
     source_type: Optional[str] = Field(None, description="加载源单类型 payable|payment（与 pull_lines 二选一）")
     source_id: Optional[int] = Field(None, description="加载源单ID（单源兼容，与 pull_lines 二选一）")
     source_ids: Optional[List[int]] = Field(None, description="加载源付款单ID列表（多源一起退款）")

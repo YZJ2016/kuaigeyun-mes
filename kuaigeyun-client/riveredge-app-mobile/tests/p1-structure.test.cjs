@@ -27,9 +27,9 @@ const files = [
   'features/quality/components/inspection-board.uvue',
   ...['incoming','process-scan','finished','oqc'].map(p=>'features/quality/'+p+'/index.uvue'),
   'features/purchase/index.uts', 'features/purchase/http.uts', 'features/purchase/audit.uts',
-  ...['requisitions','requisition-create','requisition-detail'].map(p=>'features/purchase/'+p+'/index.uvue'),
+  ...['requisitions','requisition-create','requisition-detail','arrival-delays','arrival-delay-create','arrival-delay-detail'].map(p=>'features/purchase/'+p+'/index.uvue'),
   'features/finance/index.uts', 'features/finance/http.uts', 'features/finance/audit.uts',
-  ...['other-expenses','expense-create','other-expense-detail'].map(p=>'features/finance/'+p+'/index.uvue'),
+  ...['other-expenses','expense-create','other-expense-detail','expense-applications','expense-application-create','expense-application-detail'].map(p=>'features/finance/'+p+'/index.uvue'),
   'features/approval/index.uts', 'features/approval/http.uts',
   ...['detail','pdf-view'].map(p=>'features/approval/'+p+'/index.uvue'),
 ];

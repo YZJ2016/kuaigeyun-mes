@@ -177,6 +177,8 @@ export type PaymentPullCandidate = {
 };
 
 export type PaymentCreateData = {
+  /** 新建页按 PAYMENT_CODE 预览的单号；后端校验可用号与占号结果，不一致拒绝 */
+  payment_code?: string;
   supplier_id: number;
   supplier_name: string;
   total_amount: number;

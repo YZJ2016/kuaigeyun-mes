@@ -190,7 +190,7 @@ async def create_payment(
 
         from apps.kuaicaiwu.services.finance_voucher_codes import allocate_payment_code
 
-        code = await allocate_payment_code(tenant_id)
+        code = await allocate_payment_code(tenant_id, expected_code=data.payment_code)
         supplier_id = data.supplier_id
         supplier_name = data.supplier_name
         if pull_preview:

@@ -38,6 +38,7 @@
 			<action-button label="提交审核" tone="primary" :busy="savingSubmit" busy-label="提交中" :disabled="loading || submitting" @press="saveAndSubmit" />
 		</view>
 	</view>
+	<approval-department-sheet :visible="deptSheetVisible" :options="deptOptions" :selected-uuid="deptSelectedUuid" :busy="savingSubmit" @choose="chooseApprovalDepartment" @confirm="confirmApprovalDepartment" @cancel="cancelApprovalDepartment" />
 	</view>
 </template>
 
@@ -47,8 +48,9 @@
 	import DateField from '../../../shared/ui/date-field.uvue'
 	import SheetPicker from '../../../shared/ui/sheet-picker.uvue'
 	import HomeLink from '../../../shared/ui/home-link.uvue'
+	import ApprovalDepartmentSheet from '../../../shared/ui/approval-department-sheet.uvue'
 	import { errorText, fieldId, fieldNumber, fieldText } from '../../../shared/api/fields.uts'
-	import { automaticMembershipDepartment, fetchMyMembershipDepartments, MembershipDepartment } from '../../../shared/api/membership.uts'
+	import { ApprovalDepartmentOption, approvalDepartmentNeedsChoice, automaticMembershipDepartment, fetchMyMembershipDepartments, MembershipDepartment } from '../../../shared/api/membership.uts'
 	import { SheetOption, sheetOption } from '../../../shared/ui/sheet-option.uts'
 	import {
 		MaterialOption,
@@ -65,7 +67,7 @@
 		todayDate,
 		withQuery
 	} from '../http.uts'
-	import { advanceRequisitionSubmit } from '../audit.uts'
+	import { advanceRequisitionSubmit, fetchRequisitionApprovalDepartments } from '../audit.uts'
 
 	type DraftLine = {
 		materialId : number
@@ -129,6 +131,10 @@
 	const savingDraft = ref(false)
 	const savingSubmit = ref(false)
 	const submitting = computed((): boolean => savingDraft.value || savingSubmit.value)
+	const deptSheetVisible = ref(false)
+	const deptOptions = ref<ApprovalDepartmentOption[]>([])
+	const deptSelectedUuid = ref('')
+	let savedForSubmit : UTSJSONObject | null = null
 	let materialTicket = 0
 	let departmentLoaded = false
 	let originalLoading = false
@@ -479,23 +485,80 @@
 		}
 	}
 
+	/** 单据已保存后的后续失败：提示后转到详情页，避免留在开单页再次保存生成重复单据。 */
+	function failAfterSaved(saved : UTSJSONObject | null, err : unknown) : void {
+		deptSheetVisible.value = false
+		const id = fieldId(saved)
+		uni.showToast({ title: errorText(err), icon: 'none' })
+		if (id > 0) {
+			uni.redirectTo({ url: '/features/purchase/requisition-detail/index?id=' + id })
+		} else {
+			hint.value = errorText(err)
+		}
+	}
+
+	async function submitSaved(saved : UTSJSONObject | null, departmentUuid : string) : Promise<void> {
+		savingSubmit.value = true
+		try {
+			await advanceRequisitionSubmit(saved, departmentUuid)
+			deptSheetVisible.value = false
+			uni.showToast({ title: '已提交审核', icon: 'none' })
+			uni.redirectTo({ url: '/features/purchase/requisition-detail/index?id=' + fieldId(saved) })
+		} catch (err) {
+			failAfterSaved(saved, err)
+		} finally {
+			savingSubmit.value = false
+		}
+	}
+
+	/** 保存后先按单据查询审批部门；需要确认时弹出选择，确认后才发起提交或送审。 */
 	async function saveAndSubmit() : Promise<void> {
 		if (loading.value || submitting.value) { return }
 		savingSubmit.value = true
+		let saved : UTSJSONObject | null = null
 		try {
-			const saved = await saveRequisition()
+			saved = await saveRequisition()
 			const id = fieldId(saved)
 			if (id <= 0) {
 				throw new Error('保存结果缺少单据编号')
 			}
-			await advanceRequisitionSubmit(saved)
-			uni.showToast({ title: '已提交审核', icon: 'none' })
-			uni.redirectTo({ url: '/features/purchase/requisition-detail/index?id=' + id })
+			const hints = await fetchRequisitionApprovalDepartments(saved)
+			if (approvalDepartmentNeedsChoice(hints)) {
+				savedForSubmit = saved
+				deptOptions.value = hints.options
+				deptSelectedUuid.value = hints.defaultUuid
+				deptSheetVisible.value = true
+				savingSubmit.value = false
+				return
+			}
 		} catch (err) {
-			hint.value = errorText(err)
-		} finally {
+			if (fieldId(saved) > 0) {
+				failAfterSaved(saved, err)
+			} else {
+				hint.value = errorText(err)
+			}
 			savingSubmit.value = false
+			return
 		}
+		await submitSaved(saved, '')
+	}
+
+	function chooseApprovalDepartment(uuid : string) : void {
+		deptSelectedUuid.value = uuid
+	}
+
+	function confirmApprovalDepartment(uuid : string) : void {
+		if (savingSubmit.value || savedForSubmit == null) { return }
+		submitSaved(savedForSubmit, uuid)
+	}
+
+	/** 取消选择不提交；已保存的草稿转到详情继续使用，避免再次保存生成重复单据。 */
+	function cancelApprovalDepartment() : void {
+		deptSheetVisible.value = false
+		const id = fieldId(savedForSubmit)
+		savedForSubmit = null
+		uni.showToast({ title: '已保存草稿', icon: 'none' })
+		uni.redirectTo({ url: '/features/purchase/requisition-detail/index?id=' + id })
 	}
 
 	function readQueryId(options : OnLoadOptions) : number {

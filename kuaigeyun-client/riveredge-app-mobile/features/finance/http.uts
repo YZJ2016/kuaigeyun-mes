@@ -4,8 +4,10 @@ import { asJsonObject, fieldBool, fieldNumber, fieldText, readRows } from '../..
 
 /** 其他费用支出与「其他支出类别」字典，路径与 PC 端 kuaicaiwu 完全一致。 */
 export const OTHER_EXPENSES = '/api/v1/apps/kuaicaiwu/other-expenses'
+export const OTHER_EXPENSE_APPLICATIONS = '/api/v1/apps/kuaicaiwu/other-expense-applications'
 export const EXPENSE_CATEGORIES = '/api/v1/apps/kuaicaiwu/finance-misc-categories/expense'
 export const EXPENSE_AUDIT_ENTITY = 'other_expense'
+export const EXPENSE_APPLICATION_AUDIT_ENTITY = 'other_expense_application'
 
 export function withQuery(url: string, query: string): string {
 	if (query == '') {
@@ -85,6 +87,7 @@ export async function apiPut(url: string, data: UTSJSONObject): Promise<UTSJSONO
 }
 
 export const REFERENCE_HOST_OTHER_EXPENSE = 'kuaicaiwu:other-expense'
+export const REFERENCE_HOST_EXPENSE_APPLICATION = 'kuaicaiwu:other-expense-application'
 export const SUPPLIER_REFERENCE = 'master-data:supply-chain:supplier'
 export const CUSTOMER_REFERENCE = 'master-data:supply-chain:customer'
 export const USER_REFERENCE = 'system:user'
@@ -185,9 +188,9 @@ function readPayeeAccountRows(raw: Array<any> | null): PayeeAccount[] {
 }
 
 /** 供应商收款账户：先按 id 解析 uuid，再读供应商详情中的结算账户。 */
-export async function fetchSupplierPayeeAccounts(supplierId: number): Promise<PayeeAccountResult> {
+export async function fetchSupplierPayeeAccounts(supplierId: number, hostResource: string = REFERENCE_HOST_OTHER_EXPENSE): Promise<PayeeAccountResult> {
 	const result = new PayeeAccountResult()
-	const resolved = await referenceResolve(SUPPLIER_REFERENCE, REFERENCE_HOST_OTHER_EXPENSE, supplierId)
+	const resolved = await referenceResolve(SUPPLIER_REFERENCE, hostResource, supplierId)
 	const items = resolved == null ? null : (resolved as UTSJSONObject).getArray('items')
 	if (items == null || items.length == 0) {
 		return result
@@ -217,13 +220,13 @@ export async function fetchSupplierPayeeAccounts(supplierId: number): Promise<Pa
  * 职员收款账户。员工银行字段是敏感 extra，沿用 PC 端引用展示链路；
  * 有效与停用分两次检索，因为 is_active 不能一次取全集。
  */
-export async function fetchEmployeePayeeAccount(userId: number): Promise<PayeeAccountResult> {
+export async function fetchEmployeePayeeAccount(userId: number, hostResource: string = REFERENCE_HOST_OTHER_EXPENSE): Promise<PayeeAccountResult> {
 	const result = new PayeeAccountResult()
 	const activeStates: boolean[] = [true, false]
 	for (let stateIndex = 0; stateIndex < activeStates.length; stateIndex++) {
 		let page = 1
 		while (page <= 10) {
-			const body = await referenceSearch(EMPLOYEE_REFERENCE, REFERENCE_HOST_OTHER_EXPENSE, '', page, 200, activeStates[stateIndex])
+			const body = await referenceSearch(EMPLOYEE_REFERENCE, hostResource, '', page, 200, activeStates[stateIndex])
 			const rows = body == null ? null : (body as UTSJSONObject).getArray('items')
 			if (rows == null || rows.length == 0) {
 				break

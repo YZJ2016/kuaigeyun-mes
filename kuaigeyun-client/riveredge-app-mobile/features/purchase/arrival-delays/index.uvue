@@ -1,0 +1,132 @@
+<template>
+	<view class="page-shell">
+		<home-link />
+	<scroll-view class="page" direction="vertical">
+		<load-feedback :active="loading" :mode="loadSettled ? 'refresh' : 'initial'" />
+		<input class="field" v-model="keyword" :disabled="loading" placeholder="搜索采购订单号、供应商" @confirm="load" />
+		<action-button label="查询" tone="secondary" :disabled="loading" @press="load" />
+		<text v-if="errorTextValue.length > 0" class="error">{{ errorTextValue }}</text>
+		<empty-state v-if="!loading && rows.length == 0 && errorTextValue.length == 0" title="暂无到货预警" />
+		<view v-for="(row, index) in rows" :key="index" class="card">
+			<button class="card-open" hover-class="pressed" :disabled="loading" @click="openRow(index)">
+				<text class="title">{{ lineTitle(row) }}</text>
+				<text class="sub">{{ lineSub(row) }}</text>
+				<text v-if="lineMeta(row) != ''" class="sub">{{ lineMeta(row) }}</text>
+			</button>
+		</view>
+	</scroll-view>
+	</view>
+</template>
+
+<script setup lang="uts">
+	import LoadFeedback from '../../../shared/ui/load-feedback.uvue'
+	import ActionButton from '../../../shared/ui/action-button.uvue'
+	import HomeLink from '../../../shared/ui/home-link.uvue'
+	import EmptyState from '../../../shared/ui/empty-state.uvue'
+	import { readRows, fieldNumber, fieldText, errorText } from '../../../shared/api/fields.uts'
+	import { request } from '../../../shared/api/index.uts'
+	import { navigateToPage } from '../../../shared/ui/navigate.uts'
+	import { joinParts, warningLevelName, processingStatusName, ARRIVAL_WARNINGS } from '../http.uts'
+
+	const rows = ref<any[]>([])
+	const keyword = ref('')
+	const loading = ref(false)
+	const loadSettled = ref(false)
+	const errorTextValue = ref('')
+	let ticket = 0
+
+	function lineTitle(row : any) : string {
+		return joinParts([fieldText(row, 'order_code'), fieldText(row, 'delay_report_code')])
+	}
+
+	function lineSub(row : any) : string {
+		return joinParts([
+			fieldText(row, 'supplier_name'),
+			fieldText(row, 'material_code'),
+			fieldText(row, 'material_name')
+		])
+	}
+
+	function lineMeta(row : any) : string {
+		const outstanding = fieldText(row, 'outstanding_quantity')
+		const unit = fieldText(row, 'unit')
+		return joinParts([
+			warningLevelName(fieldText(row, 'warning_level')),
+			processingStatusName(fieldText(row, 'processing_status')),
+			fieldText(row, 'required_date').length > 0 ? '要求到货 ' + fieldText(row, 'required_date') : '',
+			outstanding.length > 0 ? '未到货 ' + outstanding + unit : ''
+		])
+	}
+
+	async function load() {
+		const mine = ticket + 1
+		ticket = mine
+		loading.value = true
+		errorTextValue.value = ''
+		const query = new UTSJSONObject()
+		query.set('limit', '100')
+		const word = keyword.value.trim()
+		if (word.length > 0) {
+			query.set('order_code', word)
+		}
+		try {
+			const payload = await request({
+				method: 'GET',
+				path: ARRIVAL_WARNINGS,
+				query: query,
+				body: null,
+			})
+			if (ticket != mine) {
+				return
+			}
+			rows.value = readRows(payload)
+		} catch (err) {
+			if (ticket != mine) {
+				return
+			}
+			errorTextValue.value = errorText(err)
+		}
+		if (ticket != mine) {
+			return
+		}
+		loading.value = false
+		loadSettled.value = true
+	}
+
+	function openRow(index : number) {
+		if (index < 0 || index >= rows.value.length) {
+			return
+		}
+		const row = rows.value[index]
+		const reportId = fieldNumber(row, 'delay_report_id')
+		if (reportId > 0) {
+			navigateToPage('/features/purchase/arrival-delay-detail/index?id=' + reportId)
+			return
+		}
+		const itemId = fieldNumber(row, 'purchase_order_item_id')
+		if (itemId <= 0) {
+			uni.showToast({ title: '采购订单明细无效', icon: 'none' })
+			return
+		}
+		let url = '/features/purchase/arrival-delay-create/index?item=' + itemId
+		url += '&order=' + encodeURIComponent(fieldText(row, 'order_code'))
+		url += '&supplier=' + encodeURIComponent(fieldText(row, 'supplier_name'))
+		const material = joinParts([fieldText(row, 'material_code'), fieldText(row, 'material_name')])
+		url += '&material=' + encodeURIComponent(material)
+		url += '&required=' + encodeURIComponent(fieldText(row, 'required_date'))
+		const outstanding = fieldText(row, 'outstanding_quantity') + fieldText(row, 'unit')
+		url += '&outstanding=' + encodeURIComponent(outstanding)
+		url += '&impacted=' + encodeURIComponent(fieldText(row, 'impacted_assembly'))
+		navigateToPage(url)
+	}
+
+	onShow(() => {
+		load()
+	})
+</script>
+
+<style>
+	.card { margin-bottom: 8px; }
+	.card-open { width: 100%; margin: 0px; padding-top: 12px; padding-right: 12px; padding-bottom: 12px; padding-left: 12px; text-align: left; flex-direction: column; align-items: flex-start; background-color: #FFFFFF; border-radius: 12px; border-width: 1px; border-style: solid; border-color: #E2E8F0; }
+	.page { padding-bottom: 24px; }
+</style>

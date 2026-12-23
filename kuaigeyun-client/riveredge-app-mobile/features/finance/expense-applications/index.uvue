@@ -1,0 +1,128 @@
+<template>
+	<view class="page-shell">
+		<home-link />
+	<scroll-view class="page" direction="vertical">
+		<load-feedback :active="loading" :mode="loadSettled ? 'refresh' : 'initial'" />
+		<input class="field" v-model="keyword" :disabled="loading" placeholder="搜索单号、往来对象" @confirm="load" />
+		<action-button label="查询" tone="secondary" :disabled="loading" @press="load" />
+		<text v-if="errorTextValue.length > 0" class="error">{{ errorTextValue }}</text>
+		<empty-state v-if="!loading && rows.length == 0 && errorTextValue.length == 0" title="暂无费用支出申请" />
+		<view v-for="(row, index) in rows" :key="index" class="card">
+			<button class="card-open" hover-class="pressed" :disabled="loading" @click="openDetail(index)">
+				<text class="title">{{ lineTitle(row) }}</text>
+				<text class="sub">{{ lineSub(row) }}</text>
+				<text v-if="lineMeta(row) != ''" class="sub">{{ lineMeta(row) }}</text>
+			</button>
+		</view>
+	</scroll-view>
+	<view class="bottom-bar">
+		<view class="bottom-slot">
+			<action-button label="新建费用申请" tone="primary" :disabled="loading" @press="openCreate" />
+		</view>
+	</view>
+	</view>
+</template>
+
+<script setup lang="uts">
+	import LoadFeedback from '../../../shared/ui/load-feedback.uvue'
+	import ActionButton from '../../../shared/ui/action-button.uvue'
+	import HomeLink from '../../../shared/ui/home-link.uvue'
+	import EmptyState from '../../../shared/ui/empty-state.uvue'
+	import { readRows, fieldNumber, fieldText, errorText } from '../../../shared/api/fields.uts'
+	import { request } from '../../../shared/api/index.uts'
+	import { navigateToPage } from '../../../shared/ui/navigate.uts'
+	import { joinParts, OTHER_EXPENSE_APPLICATIONS } from '../http.uts'
+
+	const rows = ref<any[]>([])
+	const keyword = ref('')
+	const loading = ref(false)
+	const loadSettled = ref(false)
+	const errorTextValue = ref('')
+	let ticket = 0
+
+	function lineTitle(row : any) : string {
+		return fieldText(row, 'application_code')
+	}
+
+	function lineSub(row : any) : string {
+		return joinParts([
+			fieldText(row, 'counterparty_name'),
+			fieldText(row, 'business_date'),
+			fieldText(row, 'payment_method')
+		])
+	}
+
+	function lineMeta(row : any) : string {
+		const total = fieldText(row, 'total_amount')
+		const remaining = fieldText(row, 'remaining_amount')
+		return joinParts([
+			fieldText(row, 'review_status'),
+			fieldText(row, 'status'),
+			total.length > 0 ? '申请 ' + total + ' 元' : '',
+			remaining.length > 0 ? '剩余 ' + remaining + ' 元' : ''
+		])
+	}
+
+	async function load() {
+		const mine = ticket + 1
+		ticket = mine
+		loading.value = true
+		errorTextValue.value = ''
+		const query = new UTSJSONObject()
+		query.set('limit', '100')
+		const word = keyword.value.trim()
+		if (word.length > 0) {
+			query.set('keyword', word)
+		}
+		try {
+			const payload = await request({
+				method: 'GET',
+				path: OTHER_EXPENSE_APPLICATIONS,
+				query: query,
+				body: null,
+			})
+			if (ticket != mine) {
+				return
+			}
+			rows.value = readRows(payload)
+		} catch (err) {
+			if (ticket != mine) {
+				return
+			}
+			errorTextValue.value = errorText(err)
+		}
+		if (ticket != mine) {
+			return
+		}
+		loading.value = false
+		loadSettled.value = true
+	}
+
+	function openDetail(index : number) {
+		if (index < 0 || index >= rows.value.length) {
+			return
+		}
+		const id = fieldNumber(rows.value[index], 'id')
+		if (id <= 0) {
+			uni.showToast({ title: '费用支出申请无效', icon: 'none' })
+			return
+		}
+		navigateToPage('/features/finance/expense-application-detail/index?id=' + id)
+	}
+
+	function openCreate() {
+		navigateToPage('/features/finance/expense-application-create/index')
+	}
+
+	onShow(() => {
+		load()
+	})
+</script>
+
+<style>
+	.card { margin-bottom: 8px; }
+	.card-open { width: 100%; margin: 0px; padding-top: 12px; padding-right: 12px; padding-bottom: 12px; padding-left: 12px; text-align: left; flex-direction: column; align-items: flex-start; background-color: #FFFFFF; border-radius: 12px; border-width: 1px; border-style: solid; border-color: #E2E8F0; }
+	.bottom-bar { position: fixed; bottom: 0px; left: 0px; right: 0px; flex-direction: row; padding-top: 8px; padding-right: 16px; padding-bottom: 16px; padding-left: 16px; background-color: #F8FAFC; }
+	.bottom-slot { flex: 1; margin-right: 4px; margin-left: 4px; }
+	.page { padding-bottom: 96px; }
+</style>

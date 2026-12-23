@@ -249,6 +249,9 @@ export function PaymentVoucherFormBody({
       ) : (
         <Row gutter={16}>
           <Col span={8}>
+            <ProFormText name="payment_code" label={t(`${P}.col.code`)} readonly />
+          </Col>
+          <Col span={8}>
             <ProFormSelect
               name="supplier_id"
               label={t('app.kuaicaiwu.common.supplier')}

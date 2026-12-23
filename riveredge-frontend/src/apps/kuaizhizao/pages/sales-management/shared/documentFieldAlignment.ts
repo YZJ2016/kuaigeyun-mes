@@ -799,6 +799,10 @@ export const GLOBAL_DOC_LIST_FIELD_RANK = {
   total_pieces: 32.1,
   unit_price: 33,
   unitPrice: 33,
+  /** 客户/供应商价格本：含税单价 → 税率 → 未税单价（SKU 价 33.1 之前） */
+  price_book_tax_inclusive_unit_price: 33,
+  price_book_tax_rate: 33.02,
+  price_book_tax_exclusive_unit_price: 33.04,
   variantPrices: 33.1,
   standard_value: 33.2,
   unit: 33.3,

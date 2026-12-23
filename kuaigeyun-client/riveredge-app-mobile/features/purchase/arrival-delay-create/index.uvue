@@ -1,0 +1,363 @@
+<template>
+	<view class="page-shell">
+		<home-link />
+	<scroll-view class="page" direction="vertical">
+		<load-feedback :active="loading" :mode="loadSettled ? 'refresh' : 'initial'" />
+		<text class="section">采购明细</text>
+		<view class="card">
+			<text class="title">{{ orderCode }}</text>
+			<text class="sub">{{ materialText }}</text>
+			<text v-if="contextMeta != ''" class="sub">{{ contextMeta }}</text>
+		</view>
+		<text v-if="impactedAssembly != ''" class="sub-note">影响总成 {{ impactedAssembly }}</text>
+		<text class="section">延期信息</text>
+		<sheet-picker title="延期原因" label="延期原因" :options="reasonOptions" :selected-id="reasonId" :selection-text="reasonName" :searchable="false" :disabled="loading || submitting" @choose="chooseReason" />
+		<date-field label="预计新到货日" :required="true" v-model="estimatedDate" :disabled="loading || submitting" />
+		<text class="label">影响说明{{ impactedAssembly == '' ? '（必填）' : '（可选）' }}</text>
+		<input class="field" v-model="impactDescription" :disabled="loading || submitting" placeholder="无法自动解析影响总成时必填" />
+		<text class="label">备注</text>
+		<input class="field" v-model="notes" :disabled="loading || submitting" placeholder="备注（可选）" />
+		<text v-if="hint != ''" class="error">{{ hint }}</text>
+	</scroll-view>
+	<view class="bottom-bar">
+		<view class="bottom-slot">
+			<action-button label="保存" tone="secondary" :busy="savingDraft" :disabled="loading || submitting" @press="saveDraft" />
+		</view>
+		<view class="bottom-slot">
+			<action-button label="提交审核" tone="primary" :busy="savingSubmit" busy-label="提交中" :disabled="loading || submitting" @press="saveAndSubmit" />
+		</view>
+	</view>
+	<approval-department-sheet :visible="deptSheetVisible" :options="deptOptions" :selected-uuid="deptSelectedUuid" :busy="savingSubmit" @choose="chooseApprovalDepartment" @confirm="confirmApprovalDepartment" @cancel="cancelApprovalDepartment" />
+	</view>
+</template>
+
+<script setup lang="uts">
+	import LoadFeedback from '../../../shared/ui/load-feedback.uvue'
+	import ActionButton from '../../../shared/ui/action-button.uvue'
+	import DateField from '../../../shared/ui/date-field.uvue'
+	import SheetPicker from '../../../shared/ui/sheet-picker.uvue'
+	import HomeLink from '../../../shared/ui/home-link.uvue'
+	import ApprovalDepartmentSheet from '../../../shared/ui/approval-department-sheet.uvue'
+	import { errorText, fieldId, fieldNumber, fieldText } from '../../../shared/api/fields.uts'
+	import { ApprovalDepartmentOption, approvalDepartmentNeedsChoice } from '../../../shared/api/membership.uts'
+	import { SheetOption, sheetOption } from '../../../shared/ui/sheet-option.uts'
+	import { ARRIVAL_DELAY_REPORTS, DELAY_REASONS, delayReasonName, apiGet, apiPost, apiPut, isDateText, joinParts, todayDate } from '../http.uts'
+	import { advanceArrivalDelaySubmit, fetchArrivalDelayApprovalDepartments } from '../audit.uts'
+
+	const reportId = ref(0)
+	const orderItemId = ref(0)
+	const originalLoaded = ref(false)
+	const orderCode = ref('')
+	const supplierName = ref('')
+	const materialText = ref('')
+	const requiredDate = ref('')
+	const outstandingText = ref('')
+	const impactedAssembly = ref('')
+	const reasonId = ref(0)
+	const delayReason = ref('')
+	const estimatedDate = ref('')
+	const impactDescription = ref('')
+	const notes = ref('')
+	const hint = ref('')
+	const loading = ref(false)
+	const loadSettled = ref(false)
+	const savingDraft = ref(false)
+	const savingSubmit = ref(false)
+	const submitting = computed((): boolean => savingDraft.value || savingSubmit.value)
+	const deptSheetVisible = ref(false)
+	const deptOptions = ref<ApprovalDepartmentOption[]>([])
+	const deptSelectedUuid = ref('')
+	let savedForSubmit : UTSJSONObject | null = null
+	let originalLoading = false
+
+	const reasonOptions = computed((): SheetOption[] => {
+		const rows : SheetOption[] = []
+		for (let i = 0; i < DELAY_REASONS.length; i++) {
+			rows.push(sheetOption(DELAY_REASONS[i].id, DELAY_REASONS[i].name))
+		}
+		return rows
+	})
+
+	const reasonName = computed((): string => delayReasonName(delayReason.value))
+
+	const contextMeta = computed((): string => {
+		return joinParts([
+			supplierName.value,
+			requiredDate.value.length > 0 ? '要求到货 ' + requiredDate.value : '',
+			outstandingText.value.length > 0 ? '未到货 ' + outstandingText.value : ''
+		])
+	})
+
+	function chooseReason(index : number) : void {
+		if (loading.value || submitting.value) { return }
+		if (index < 0 || index >= DELAY_REASONS.length) { return }
+		reasonId.value = DELAY_REASONS[index].id
+		delayReason.value = DELAY_REASONS[index].value
+	}
+
+	function queryText(options : OnLoadOptions, key : string) : string {
+		const raw = options[key]
+		if (raw == null) { return '' }
+		const text = ('' + raw).trim()
+		if (text == '') { return '' }
+		try {
+			return decodeURIComponent(text)
+		} catch (err) {
+			return text
+		}
+	}
+
+	function queryNumber(options : OnLoadOptions, key : string) : number {
+		const raw = options[key]
+		if (raw == null) { return 0 }
+		const parsed = Math.floor(parseFloat('' + raw))
+		return isNaN(parsed) ? 0 : parsed
+	}
+
+	function monthLimit(year : number, month : number) : number {
+		const limits : number[] = [31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31]
+		let limit = limits[month - 1]
+		if (month == 2 && ((year % 4 == 0 && year % 100 != 0) || year % 400 == 0)) {
+			limit = 29
+		}
+		return limit
+	}
+
+	function addDays(dateText : string, days : number) : string {
+		let y = parseInt(dateText.substring(0, 4))
+		let m = parseInt(dateText.substring(5, 7))
+		let d = parseInt(dateText.substring(8, 10)) + days
+		let limit = monthLimit(y, m)
+		while (d > limit) {
+			d -= limit
+			m += 1
+			if (m > 12) {
+				m = 1
+				y += 1
+			}
+			limit = monthLimit(y, m)
+		}
+		let monthText = '' + m
+		let dayText = '' + d
+		if (m < 10) { monthText = '0' + m }
+		if (d < 10) { dayText = '0' + d }
+		return y + '-' + monthText + '-' + dayText
+	}
+
+	/** 与 PC 端一致：预计新到货日默认要求到货日 +7 天，取不到时用今天 +7 天。 */
+	function defaultEstimatedDate() : string {
+		const baseText = isDateText(requiredDate.value) ? requiredDate.value : todayDate()
+		return addDays(baseText, 7)
+	}
+
+	async function loadOriginal() : Promise<void> {
+		if (reportId.value <= 0 || originalLoaded.value || originalLoading) { return }
+		originalLoading = true
+		loading.value = true
+		hint.value = ''
+		try {
+			const body = await apiGet(ARRIVAL_DELAY_REPORTS + '/' + reportId.value)
+			if (body == null) {
+				throw new Error('到货延期填报详情为空')
+			}
+			orderItemId.value = Math.floor(fieldNumber(body, 'purchase_order_item_id'))
+			orderCode.value = fieldText(body, 'order_code')
+			supplierName.value = fieldText(body, 'supplier_name')
+			materialText.value = joinParts([fieldText(body, 'material_code'), fieldText(body, 'material_name')])
+			requiredDate.value = fieldText(body, 'planned_arrival_date')
+			impactedAssembly.value = fieldText(body, 'impacted_assembly_summary')
+			const reason = fieldText(body, 'delay_reason')
+			delayReason.value = reason
+			reasonId.value = 0
+			for (let i = 0; i < DELAY_REASONS.length; i++) {
+				if (DELAY_REASONS[i].value == reason) {
+					reasonId.value = DELAY_REASONS[i].id
+					break
+				}
+			}
+			estimatedDate.value = fieldText(body, 'estimated_arrival_date')
+			impactDescription.value = fieldText(body, 'impact_description')
+			notes.value = fieldText(body, 'notes')
+			originalLoaded.value = true
+		} catch (err) {
+			hint.value = errorText(err)
+		} finally {
+			originalLoading = false
+			loading.value = false
+			loadSettled.value = true
+		}
+	}
+
+	function buildBody() : UTSJSONObject | null {
+		hint.value = ''
+		if (delayReason.value.trim() == '') {
+			hint.value = '请选择延期原因'
+			return null
+		}
+		const dateText = estimatedDate.value.trim()
+		if (dateText == '' || !isDateText(dateText)) {
+			hint.value = '预计新到货日格式为 YYYY-MM-DD'
+			return null
+		}
+		const impact = impactDescription.value.trim()
+		if (impactedAssembly.value == '' && impact == '') {
+			hint.value = '请填写影响说明'
+			return null
+		}
+		const body = new UTSJSONObject()
+		if (reportId.value <= 0) {
+			if (orderItemId.value <= 0) {
+				hint.value = '缺少采购订单明细'
+				return null
+			}
+			body.set('purchase_order_item_id', orderItemId.value)
+		}
+		body.set('delay_reason', delayReason.value.trim())
+		body.set('estimated_arrival_date', dateText)
+		body.set('impact_description', impact)
+		body.set('notes', notes.value.trim())
+		return body
+	}
+
+	async function saveReport() : Promise<UTSJSONObject | null> {
+		const body = buildBody()
+		if (body == null) { return null }
+		if (reportId.value > 0) {
+			return await apiPut(ARRIVAL_DELAY_REPORTS + '/' + reportId.value, body)
+		}
+		return await apiPost(ARRIVAL_DELAY_REPORTS, body)
+	}
+
+	function detailUrl(saved : UTSJSONObject | null) : string {
+		const id = fieldId(saved) > 0 ? fieldId(saved) : reportId.value
+		return '/features/purchase/arrival-delay-detail/index?id=' + id
+	}
+
+	async function saveDraft() : Promise<void> {
+		if (loading.value || submitting.value) { return }
+		savingDraft.value = true
+		try {
+			const saved = await saveReport()
+			const id = fieldId(saved)
+			uni.showToast({ title: '已保存', icon: 'none' })
+			if (id > 0) {
+				uni.redirectTo({ url: detailUrl(saved) })
+			} else {
+				uni.navigateBack()
+			}
+		} catch (err) {
+			hint.value = errorText(err)
+		} finally {
+			savingDraft.value = false
+		}
+	}
+
+	/** 单据已保存后的后续失败：提示后转到详情页，避免留在填报页再次保存生成重复单据。 */
+	function failAfterSaved(saved : UTSJSONObject | null, err : unknown) : void {
+		deptSheetVisible.value = false
+		const id = fieldId(saved)
+		uni.showToast({ title: errorText(err), icon: 'none' })
+		if (id > 0 || reportId.value > 0) {
+			uni.redirectTo({ url: detailUrl(saved) })
+		} else {
+			hint.value = errorText(err)
+		}
+	}
+
+	async function submitSaved(saved : UTSJSONObject | null, departmentUuid : string) : Promise<void> {
+		savingSubmit.value = true
+		try {
+			await advanceArrivalDelaySubmit(saved, departmentUuid)
+			deptSheetVisible.value = false
+			uni.showToast({ title: '已提交审核', icon: 'none' })
+			uni.redirectTo({ url: detailUrl(saved) })
+		} catch (err) {
+			failAfterSaved(saved, err)
+		} finally {
+			savingSubmit.value = false
+		}
+	}
+
+	/** 保存后先按单据查询审批部门；需要确认时弹出选择，确认后才发起提交送审。 */
+	async function saveAndSubmit() : Promise<void> {
+		if (loading.value || submitting.value) { return }
+		savingSubmit.value = true
+		let saved : UTSJSONObject | null = null
+		try {
+			saved = await saveReport()
+			const id = fieldId(saved)
+			if (id <= 0) {
+				throw new Error('保存结果缺少单据编号')
+			}
+			const hints = await fetchArrivalDelayApprovalDepartments(saved)
+			if (approvalDepartmentNeedsChoice(hints)) {
+				savedForSubmit = saved
+				deptOptions.value = hints.options
+				deptSelectedUuid.value = hints.defaultUuid
+				deptSheetVisible.value = true
+				savingSubmit.value = false
+				return
+			}
+		} catch (err) {
+			if (fieldId(saved) > 0) {
+				failAfterSaved(saved, err)
+			} else {
+				hint.value = errorText(err)
+			}
+			savingSubmit.value = false
+			return
+		}
+		await submitSaved(saved, '')
+	}
+
+	function chooseApprovalDepartment(uuid : string) : void {
+		deptSelectedUuid.value = uuid
+	}
+
+	function confirmApprovalDepartment(uuid : string) : void {
+		if (savingSubmit.value || savedForSubmit == null) { return }
+		submitSaved(savedForSubmit, uuid)
+	}
+
+	/** 取消选择不提交；已保存的填报转到详情继续使用，避免再次保存生成重复单据。 */
+	function cancelApprovalDepartment() : void {
+		deptSheetVisible.value = false
+		uni.showToast({ title: '已保存', icon: 'none' })
+		uni.redirectTo({ url: detailUrl(savedForSubmit) })
+		savedForSubmit = null
+	}
+
+	onLoad((options : OnLoadOptions) => {
+		reportId.value = queryNumber(options, 'id')
+		if (reportId.value > 0) {
+			uni.setNavigationBarTitle({ title: '编辑到货延期' })
+			return
+		}
+		orderItemId.value = queryNumber(options, 'item')
+		orderCode.value = queryText(options, 'order')
+		supplierName.value = queryText(options, 'supplier')
+		materialText.value = queryText(options, 'material')
+		requiredDate.value = queryText(options, 'required')
+		outstandingText.value = queryText(options, 'outstanding')
+		impactedAssembly.value = queryText(options, 'impacted')
+		if (estimatedDate.value == '') {
+			estimatedDate.value = defaultEstimatedDate()
+		}
+	})
+
+	onShow(() => {
+		if (reportId.value > 0) {
+			loadOriginal()
+		}
+		loadSettled.value = true
+	})
+</script>
+
+<style>
+	.section { margin-top: 16px; }
+	.sub-note { margin-top: 8px; font-size: 14px; color: #475569; }
+	.card { margin-bottom: 8px; }
+	.bottom-bar { position: fixed; bottom: 0px; left: 0px; right: 0px; flex-direction: row; padding-top: 8px; padding-right: 16px; padding-bottom: 16px; padding-left: 16px; background-color: #F8FAFC; }
+	.bottom-slot { flex: 1; margin-right: 4px; margin-left: 4px; }
+	.page { padding-bottom: 96px; }
+</style>
