@@ -1,11 +1,9 @@
 /**
- * 工作台欢迎条 — 单行文案（问候图标 + 姓名）+ 右侧上线向导 / 便捷工具
+ * 工作台欢迎条 — 单行文案（问候图标 + 姓名）+ 右侧便捷工具
  */
 
 import React from 'react';
 import { SystemEmoji, WAVING_HAND_EMOJI } from '../../../components/decorative/systemEmoji';
-import { useConfigStore } from '../../../stores/configStore';
-import { OnboardingWizardEntry } from '../../../components/onboarding-guide/OnboardingWizardEntry';
 import WorkplaceToolkit from './WorkplaceToolkit';
 
 /** 欢迎行占用高度（与右侧栏对齐计算共用） */
@@ -26,8 +24,6 @@ export function DashboardWelcomeBar({
   cardRadius,
   backgroundTint,
 }: DashboardWelcomeBarProps) {
-  const launchWizardEnabled = useConfigStore((s) => s.configs.enable_launch_wizard !== false);
-
   return (
     <div className="dashboard-welcome-line">
       <div className="dashboard-welcome-line__main">
@@ -39,7 +35,6 @@ export function DashboardWelcomeBar({
         </p>
       </div>
       <div className="dashboard-welcome-line__actions">
-        {launchWizardEnabled ? <OnboardingWizardEntry /> : null}
         <WorkplaceToolkit
           isDark={isDark}
           cardRadius={cardRadius}

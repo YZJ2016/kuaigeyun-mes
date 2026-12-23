@@ -2689,13 +2689,58 @@ code {
   box-shadow: 0 0 0 2px var(--ant-color-primary-bg, rgba(22, 119, 255, 0.2));
 }
 
-/* 按钮、开关、单选、多选点击光晕画在页面上层，避免被工具栏裁切 */
+/* 按钮、开关、单选、多选点击光晕画在页面级效果层，避免被工具栏或弹窗裁切 */
 .ant-wave,
 .ant-btn,
 .ant-switch,
 .ant-radio-wrapper,
 .ant-checkbox-wrapper {
   overflow: visible;
+}
+
+.page-level-wave-effect,
+.page-level-modal-focus-ring {
+  position: fixed;
+  box-sizing: border-box;
+  margin: 0;
+  padding: 0;
+  background: transparent;
+  pointer-events: none;
+}
+
+.page-level-wave-effect {
+  opacity: 0;
+}
+
+.page-level-modal-focus-ring {
+  box-shadow: 0 0 0 2px var(--ant-color-primary-bg, rgba(22, 119, 255, 0.2));
+}
+
+/* 弹窗内输入聚焦圈由页面级效果层绘制；保留原控件 box-shadow 会被弹窗滚动容器裁切。 */
+.ant-modal .ant-input:focus,
+.ant-modal .ant-input-focused,
+.ant-modal .ant-input-outlined:focus,
+.ant-modal .ant-input-outlined:focus-within,
+.ant-modal .ant-input-affix-wrapper:focus,
+.ant-modal .ant-input-affix-wrapper-focused,
+.ant-modal .ant-input-affix-wrapper-outlined:focus,
+.ant-modal .ant-input-affix-wrapper-outlined:focus-within,
+.ant-modal .ant-input-number:focus,
+.ant-modal .ant-input-number-focused,
+.ant-modal .ant-input-number-outlined:focus,
+.ant-modal .ant-input-number-outlined:focus-within,
+.ant-modal .ant-input-textarea-affix-wrapper-focused,
+.ant-modal .ant-input-textarea-affix-wrapper-outlined:focus-within,
+.ant-modal .ant-picker-focused,
+.ant-modal .ant-picker-outlined:focus,
+.ant-modal .ant-picker-outlined:focus-within,
+.ant-modal .ant-mentions-focused,
+.ant-modal .ant-mentions-outlined:focus-within,
+.ant-modal .ant-select:not(.ant-select-disabled).ant-select-focused .ant-select-selector,
+.ant-modal .ant-cascader-focused .ant-select-selector,
+.ant-modal .ant-tree-select-focused .ant-select-selector,
+.ant-modal .ant-input-number-group-wrapper-outlined:focus-within {
+  box-shadow: none;
 }
 
 /* 全局：Select 下拉优先完整展示选项（配合 ConfigProvider popupMatchSelectWidth=false） */

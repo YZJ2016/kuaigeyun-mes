@@ -5,7 +5,8 @@
  */
 
 import { updateLastActivity } from '../utils/activityUtils';
-import { apiRequest } from './api';
+import { beginFileTransferProtection } from '../utils/fileTransferErrorGuard';
+import { apiRequest, FILE_TRANSFER_TIMEOUT_MS } from './api';
 
 export interface DataBackup {
   uuid: string;
@@ -142,10 +143,17 @@ export async function uploadBackup(file: File, name?: string): Promise<DataBacku
   const formData = new FormData();
   formData.append('file', file);
   if (name) formData.append('name', name);
-  return apiRequest<DataBackup>('/core/data-backups/upload', {
-    method: 'POST',
-    body: formData,
-  });
+  const releaseTransferProtection = beginFileTransferProtection();
+  try {
+    return await apiRequest<DataBackup>('/core/data-backups/upload', {
+      method: 'POST',
+      body: formData,
+      timeoutMs: FILE_TRANSFER_TIMEOUT_MS,
+      maxRetries: 0,
+    });
+  } finally {
+    releaseTransferProtection();
+  }
 }
 
 /**
@@ -182,8 +190,17 @@ export async function reclaimStalledBackups(): Promise<{
 /**
  * 获取备份详情
  */
-export async function getBackupDetail(uuid: string): Promise<DataBackup> {
-  return apiRequest<DataBackup>(`/core/data-backups/${uuid}`);
+export async function getBackupDetail(
+  uuid: string,
+  options?: { background?: boolean; signal?: AbortSignal },
+): Promise<DataBackup> {
+  return apiRequest<DataBackup>(`/core/data-backups/${uuid}`, {
+    background: options?.background === true,
+    suppressErrorToast: options?.background === true,
+    suppressNetworkErrorToast: options?.background === true,
+    maxRetries: options?.background === true ? 0 : undefined,
+    signal: options?.signal,
+  });
 }
 
 /**
@@ -242,20 +259,95 @@ export async function getBackupDownloadUrl(uuid: string): Promise<string> {
   return toSameOriginBackupDownloadUrl(res.download_url);
 }
 
+type BackupTransferStatus = {
+  transfer_id: string;
+  status: 'active' | 'completed' | 'failed' | string;
+  kind: string;
+};
+
+function readBackupDownloadQuery(url: string): { transferId: string | null; downloadToken: string | null } {
+  try {
+    const parsed = new URL(url, window.location.origin);
+    return {
+      transferId: parsed.searchParams.get('transfer_id'),
+      downloadToken: parsed.searchParams.get('download_token'),
+    };
+  } catch {
+    return { transferId: null, downloadToken: null };
+  }
+}
+
+async function getBackupTransferStatus(
+  transferId: string,
+  downloadToken: string,
+): Promise<BackupTransferStatus> {
+  return apiRequest<BackupTransferStatus>(
+    `/core/data-backups/transfer-status/${encodeURIComponent(transferId)}`,
+    {
+      params: { download_token: downloadToken },
+      background: true,
+      maxRetries: 0,
+      timeoutMs: 10000,
+    },
+  );
+}
+
+/**
+ * 等待服务端流式响应真正收尾。浏览器原生下载不受 fetch 超时控制，因此不以固定时长
+ * 提前释放保护；只有服务端写入终态，或状态连续不可读（连接/服务已断开）时才结束监听。
+ */
+async function waitBackupDownloadTransferEnd(
+  transferId: string,
+  downloadToken: string,
+): Promise<void> {
+  let consecutiveFailures = 0;
+  for (;;) {
+    try {
+      const status = await getBackupTransferStatus(transferId, downloadToken);
+      if (status.status !== 'active') {
+        return;
+      }
+      consecutiveFailures = 0;
+    } catch {
+      consecutiveFailures += 1;
+      if (consecutiveFailures >= 3) {
+        return;
+      }
+    }
+    await new Promise((resolve) => window.setTimeout(resolve, 2000));
+  }
+}
+
 /**
  * 触发浏览器原生流式下载
  */
 export async function startBackupDownload(uuid: string, filename: string): Promise<void> {
   updateLastActivity(true);
-  const url = await getBackupDownloadUrl(uuid);
-  const a = document.createElement('a');
-  a.href = url;
-  a.download = filename;
-  a.rel = 'noopener';
-  document.body.appendChild(a);
-  a.click();
-  document.body.removeChild(a);
-  updateLastActivity(true);
+  const releaseTransferProtection = beginFileTransferProtection();
+  let monitorStarted = false;
+  try {
+    const url = await getBackupDownloadUrl(uuid);
+    const { transferId, downloadToken } = readBackupDownloadQuery(url);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = filename;
+    a.rel = 'noopener';
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    updateLastActivity(true);
+    if (transferId && downloadToken) {
+      monitorStarted = true;
+      void waitBackupDownloadTransferEnd(transferId, downloadToken).finally(releaseTransferProtection);
+    }
+  } catch (error) {
+    releaseTransferProtection();
+    throw error;
+  } finally {
+    if (!monitorStarted) {
+      releaseTransferProtection();
+    }
+  }
 }
 
 export interface DataBackupPolicyStorage {

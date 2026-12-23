@@ -44,6 +44,41 @@ export const PLATFORM_UPDATE_TYPE_ORDER: PlatformUpdateType[] = [
  */
 export const PLATFORM_UPDATE_LOG_GENERAL: PlatformUpdateLogEntry[] = [
   {
+    id: 'backup-stream-upload-transfer',
+    date: '2026-12-23',
+    type: 'fix',
+    titleKey: 'pages.dashboard.updateLog.entries.backup-stream-upload-transfer.title',
+    descriptionKey: 'pages.dashboard.updateLog.entries.backup-stream-upload-transfer.description',
+  },
+  {
+    id: 'backup-progress-local-refresh',
+    date: '2026-12-23',
+    type: 'improvement',
+    titleKey: 'pages.dashboard.updateLog.entries.backup-progress-local-refresh.title',
+    descriptionKey: 'pages.dashboard.updateLog.entries.backup-progress-local-refresh.description',
+  },
+  {
+    id: 'button-wave-fade-cleanup',
+    date: '2026-12-23',
+    type: 'fix',
+    titleKey: 'pages.dashboard.updateLog.entries.button-wave-fade-cleanup.title',
+    descriptionKey: 'pages.dashboard.updateLog.entries.button-wave-fade-cleanup.description',
+  },
+  {
+    id: 'modal-input-focus-ring',
+    date: '2026-12-23',
+    type: 'fix',
+    titleKey: 'pages.dashboard.updateLog.entries.modal-input-focus-ring.title',
+    descriptionKey: 'pages.dashboard.updateLog.entries.modal-input-focus-ring.description',
+  },
+  {
+    id: 'onboarding-entry-function-navigation',
+    date: '2026-12-23',
+    type: 'improvement',
+    titleKey: 'pages.dashboard.updateLog.entries.onboarding-entry-function-navigation.title',
+    descriptionKey: 'pages.dashboard.updateLog.entries.onboarding-entry-function-navigation.description',
+  },
+  {
     id: 'sales-order-line-customer-order-no',
     date: '2026-12-23',
     type: 'feature',

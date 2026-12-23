@@ -9,6 +9,7 @@ import i18n from 'i18next';
 import { getAntdMessage, getAntdModal } from './antdAppApis';
 import { isBulkImportErrorToastSuppressed } from './bulkImportErrorSuppress';
 import { handleError } from './errorHandler';
+import { isFileTransferActive } from './fileTransferErrorGuard';
 
 /**
  * 重试配置
@@ -229,6 +230,11 @@ export function handleNetworkError(error: any): void {
                         error?.message?.includes('Failed to fetch');
   
   if (isNetworkError) {
+    // 大文件传输占用连接期间，旁路请求的网络失败仍由调用方按本请求错误处理；
+    // 不能升级成全局中断弹窗并刷新页面。最后一个传输结束后这里自然恢复。
+    if (isFileTransferActive()) {
+      return;
+    }
     getAntdModal().error({
       title: '服务连接中断',
       content: '暂时无法连接服务，请稍后重试。若多次重试仍失败，请检查网络或「服务器设置」后再试。',
@@ -260,6 +266,9 @@ export function handleServerError(error: any): void {
   const status = error?.response?.status;
   
   if (status === 502 || status === 503 || status === 504) {
+    if (isFileTransferActive()) {
+      return;
+    }
     const now = Date.now();
     if (serverUnavailableModalOpen || now < serverUnavailableModalCooldownUntil) {
       return;

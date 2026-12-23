@@ -1,5 +1,5 @@
 /**
- * 上线向导入口（仅工作台欢迎条）
+ * 上线向导入口（功能导航页右上角）
  */
 
 import React, { useState } from 'react';

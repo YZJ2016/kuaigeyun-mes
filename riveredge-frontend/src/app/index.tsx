@@ -17,6 +17,7 @@ import { ModalViewportTierHost } from '../components/layout-templates/modalViewp
 import PageSkeleton, { PageSkeletonProps } from '../components/page-skeleton';
 import { PageLoadingFullscreen } from '../components/page-loading-lottie';
 import { GLOBAL_SPIN_INDICATOR } from '../utils/initSpinIndicator';
+import { installPageLevelModalFocusRing, showPageLevelWaveEffect } from '../utils/controlEffects';
 import zhCN from 'antd/locale/zh_CN';
 import enUS from 'antd/locale/en_US';
 import zhTW from 'antd/locale/zh_TW';
@@ -779,6 +780,8 @@ export default function App() {
     document.querySelector('[data-app-first-paint]')?.remove();
   }, []);
 
+  useEffect(() => installPageLevelModalFocusRing(), []);
+
   const appShellReady = useAppShellReady();
   const subscribeToSystemTheme = useThemeStore((s) => s.subscribeToSystemTheme);
   const themeMode = useThemeStore((s) => s.theme);
@@ -905,6 +908,8 @@ export default function App() {
       tag={{ variant: 'solid' }}
       /** Select/TreeSelect 下拉宽度随选项内容扩展，不与触发器等宽（个别页可显式 popupMatchSelectWidth 覆盖） */
       popupMatchSelectWidth={false}
+      /** 点击光晕固定到页面级效果层，扩张与淡出在同一个动画生命周期内同步结束 */
+      wave={{ showEffect: showPageLevelWaveEffect }}
     >
       <AntdApp>
         {/* 无条件挂载：壳层加载阶段的请求错误提示也必须使用带主题的 App 实例 */}

@@ -59,6 +59,50 @@ function formatFileSize(bytes?: number): string {
   return `${(bytes / (1024 * 1024 * 1024)).toFixed(2)} GB`;
 }
 
+function isActiveBackupStatus(status?: string): boolean {
+  return status === 'pending' || status === 'running';
+}
+
+function isTerminalBackupStatus(status?: string): boolean {
+  return status === 'success' || status === 'failed';
+}
+
+function backupRuntimeTime(backup: DataBackup): number {
+  const timestamp = Date.parse(backup.updated_at || backup.completed_at || backup.started_at || '');
+  return Number.isFinite(timestamp) ? timestamp : 0;
+}
+
+/**
+ * 表格行可能来自较早的整页响应；运行态字段只采用终态优先、其次更新时间较新的那份。
+ */
+function mergeBackupRuntimeFields(record: DataBackup, live?: DataBackup): DataBackup {
+  if (!live) return record;
+  const recordTerminal = isTerminalBackupStatus(record.status);
+  const liveTerminal = isTerminalBackupStatus(live.status);
+  let source: DataBackup;
+  if (recordTerminal || liveTerminal) {
+    if (recordTerminal && liveTerminal) {
+      source = backupRuntimeTime(live) >= backupRuntimeTime(record) ? live : record;
+    } else {
+      source = recordTerminal ? record : live;
+    }
+  } else {
+    source = backupRuntimeTime(live) >= backupRuntimeTime(record) ? live : record;
+  }
+  if (source === record) return record;
+  return {
+    ...record,
+    status: source.status,
+    progress: source.progress,
+    progress_message: source.progress_message,
+    error_message: source.error_message,
+    started_at: source.started_at,
+    completed_at: source.completed_at,
+    file_size: source.file_size,
+    updated_at: source.updated_at,
+  };
+}
+
 
 /**
  * 数据备份页面组件
@@ -124,6 +168,11 @@ const DataBackupsPage: React.FC = () => {
   const [reclaiming, setReclaiming] = useState(false);
   const [selectedRowKeys, setSelectedRowKeys] = useState<React.Key[]>([]);
   const [hasActiveBackupJobs, setHasActiveBackupJobs] = useState(false);
+  const [backupLiveUpdates, setBackupLiveUpdates] = useState<Record<string, DataBackup>>({});
+  const activeBackupPollsRef = useRef(
+    new Map<string, { requestSeq: number; appliedSeq: number; inFlight: boolean }>(),
+  );
+  const backupProgressAbortRef = useRef<AbortController | null>(null);
   const [policyModalVisible, setPolicyModalVisible] = useState(false);
   const boundTenantId = (() => {
     const fromUser = currentUser?.tenant_id;
@@ -138,6 +187,60 @@ const DataBackupsPage: React.FC = () => {
   })();
   const boundTenantName =
     typeof currentUser?.tenant_name === 'string' ? currentUser.tenant_name : null;
+
+  const applyBackupLiveDetail = React.useCallback((detail: DataBackup) => {
+    setBackupLiveUpdates((prev) => {
+      const existing = prev[detail.uuid];
+      const merged = existing ? mergeBackupRuntimeFields(existing, detail) : detail;
+      if (
+        existing &&
+        merged.status === existing.status &&
+        merged.progress === existing.progress &&
+        merged.progress_message === existing.progress_message &&
+        merged.updated_at === existing.updated_at
+      ) {
+        return prev;
+      }
+      return { ...prev, [detail.uuid]: merged };
+    });
+    setAllBackups((prev) => {
+      let changed = false;
+      const mergedRows = prev.map((item) => {
+        if (item.uuid !== detail.uuid) return item;
+        const merged = mergeBackupRuntimeFields(item, detail);
+        if (merged !== item) changed = true;
+        return merged;
+      });
+      return changed ? mergedRows : prev;
+    });
+  }, []);
+
+  const syncObservedBackupRows = React.useCallback((rows: DataBackup[]) => {
+    rows.forEach((row) => {
+      const watched = activeBackupPollsRef.current.get(row.uuid);
+      if (isActiveBackupStatus(row.status)) {
+        if (!watched) {
+          activeBackupPollsRef.current.set(row.uuid, {
+            requestSeq: 0,
+            appliedSeq: 0,
+            inFlight: false,
+          });
+        }
+        applyBackupLiveDetail(row);
+      } else if (watched && isTerminalBackupStatus(row.status)) {
+        activeBackupPollsRef.current.delete(row.uuid);
+        applyBackupLiveDetail(row);
+      }
+    });
+    setHasActiveBackupJobs((prev) => {
+      const next = activeBackupPollsRef.current.size > 0;
+      return prev === next ? prev : next;
+    });
+  }, [applyBackupLiveDetail]);
+
+  const resolveLiveBackup = React.useCallback((record: DataBackup): DataBackup => {
+    return mergeBackupRuntimeFields(record, backupLiveUpdates[record.uuid]);
+  }, [backupLiveUpdates]);
 
   const loadWorkerHealth = React.useCallback(async (silent: boolean = true) => {
     if (!silent) {
@@ -184,14 +287,54 @@ const DataBackupsPage: React.FC = () => {
     return () => window.clearInterval(timer);
   }, [loadWorkerHealth]);
 
-  // 有进行中的备份时刷新列表，驱动进度条更新
+  const pollActiveBackupJobs = React.useCallback(async () => {
+    const entries = Array.from(activeBackupPollsRef.current.entries());
+    await Promise.all(entries.map(async ([uuid, state]) => {
+      if (state.inFlight) return;
+      state.inFlight = true;
+      const seq = state.requestSeq + 1;
+      state.requestSeq = seq;
+      try {
+        const detail = await getBackupDetail(uuid, {
+          background: true,
+          signal: backupProgressAbortRef.current?.signal,
+        });
+        const current = activeBackupPollsRef.current.get(uuid);
+        if (current !== state || seq <= state.appliedSeq) return;
+        state.appliedSeq = seq;
+        applyBackupLiveDetail(detail);
+        if (isTerminalBackupStatus(detail.status)) {
+          activeBackupPollsRef.current.delete(uuid);
+          setHasActiveBackupJobs(activeBackupPollsRef.current.size > 0);
+          void loadWorkerHealth(true);
+        }
+      } catch {
+        // 后台进度请求失败只保留上次已确认进度；Worker 健康卡独立报告执行环境。
+      } finally {
+        state.inFlight = false;
+      }
+    }));
+  }, [applyBackupLiveDetail, loadWorkerHealth]);
+
+  // 执行中只按任务标识读取详情并局部合并，不再整表 reload。离页时中止未完成的读取并释放定时器。
   React.useEffect(() => {
-    if (!hasActiveBackupJobs) return;
+    if (!hasActiveBackupJobs) return undefined;
+    if (!backupProgressAbortRef.current || backupProgressAbortRef.current.signal.aborted) {
+      backupProgressAbortRef.current = new AbortController();
+    }
+    void pollActiveBackupJobs();
     const timer = window.setInterval(() => {
-      actionRef.current?.reload();
+      void pollActiveBackupJobs();
     }, 2500);
     return () => window.clearInterval(timer);
-  }, [hasActiveBackupJobs]);
+  }, [hasActiveBackupJobs, pollActiveBackupJobs]);
+
+  React.useEffect(() => {
+    return () => {
+      backupProgressAbortRef.current?.abort();
+      activeBackupPollsRef.current.clear();
+    };
+  }, []);
 
   const workerHealthMeta = useMemo(() => {
     if (!workerHealth) {
@@ -468,26 +611,27 @@ const DataBackupsPage: React.FC = () => {
   };
 
   const renderBackupProgress = React.useCallback((record: DataBackup) => {
-    const isActive = record.status === 'pending' || record.status === 'running';
-    if (!isActive && record.status !== 'success' && record.status !== 'failed') {
+    const backup = resolveLiveBackup(record);
+    const isActive = isActiveBackupStatus(backup.status);
+    if (!isActive && backup.status !== 'success' && backup.status !== 'failed') {
       return <Text type="secondary">-</Text>;
     }
     const percent =
-      record.status === 'success'
+      backup.status === 'success'
         ? 100
-        : record.status === 'failed'
-          ? Math.max(0, Number(record.progress) || 0)
-          : record.status === 'pending'
-            ? Math.max(0, Number(record.progress) || 0)
-            : Math.min(99, Math.max(0, Number(record.progress) || 0));
+        : backup.status === 'failed'
+          ? Math.max(0, Number(backup.progress) || 0)
+          : backup.status === 'pending'
+            ? Math.max(0, Number(backup.progress) || 0)
+            : Math.min(99, Math.max(0, Number(backup.progress) || 0));
     const status =
-      record.status === 'success' ? 'success' : record.status === 'failed' ? 'exception' : 'active';
+      backup.status === 'success' ? 'success' : backup.status === 'failed' ? 'exception' : 'active';
     return (
       <div style={{ minWidth: 120 }}>
         <Progress percent={percent} size="small" status={status} />
       </div>
     );
-  }, []);
+  }, [resolveLiveBackup]);
 
   const getBackupTypeInfo = (backupType: string) => {
     const typeMap: Record<string, { color: string; text: string }> = {
@@ -564,7 +708,8 @@ const DataBackupsPage: React.FC = () => {
   /**
    * 卡片渲染函数
    */
-  const renderCard = (backup: DataBackup, index: number) => {
+  const renderCard = (rawBackup: DataBackup, index: number) => {
+    const backup = resolveLiveBackup(rawBackup);
     const typeInfo = getBackupTypeInfo(backup.backup_type);
     const statusInfo = getStatusInfo(backup.status);
     
@@ -828,7 +973,7 @@ const DataBackupsPage: React.FC = () => {
         success: { text: t('pages.system.dataBackups.statusSuccess') },
         failed: { text: t('pages.system.dataBackups.statusFailed') },
       },
-      render: (_: any, record: DataBackup) => getStatusTag(record.status),
+      render: (_: any, record: DataBackup) => getStatusTag(resolveLiveBackup(record).status),
       width: 100,
       minWidth: 100,
       uniTableKeepWidth: true,
@@ -854,16 +999,17 @@ const DataBackupsPage: React.FC = () => {
       fixed: 'right',
       hideInSearch: true,
       render: (_: any, record: DataBackup) => {
+        const liveRecord = resolveLiveBackup(record);
         const actions: React.ReactNode[] = [
-          <Button {...rowActionKind('read')} key="view" onClick={() => handleViewDetail(record)} />,
+          <Button {...rowActionKind('read')} key="view" onClick={() => handleViewDetail(liveRecord)} />,
         ];
-        if (record.status === 'success') {
+        if (liveRecord.status === 'success') {
           actions.push(
             <Button
               {...rowActionKind('skip')}
               {...rowActionLabelKeep()}
               key="download"
-              onClick={() => handleDownload(record)}
+              onClick={() => handleDownload(liveRecord)}
             >
               {t('pages.system.dataBackups.downloadBackup')}
             </Button>,
@@ -873,7 +1019,7 @@ const DataBackupsPage: React.FC = () => {
               {...rowActionKind('skip')}
               {...rowActionLabelKeep()}
               key="restore"
-              onClick={() => handleRestore(record)}
+              onClick={() => handleRestore(liveRecord)}
             >
               {t('pages.system.dataBackups.restore')}
             </Button>,
@@ -883,7 +1029,7 @@ const DataBackupsPage: React.FC = () => {
           <Popconfirm
             key="delete"
             title={t('pages.system.dataBackups.deleteConfirmTitle')}
-            onConfirm={() => handleDelete(record)}
+            onConfirm={() => handleDelete(liveRecord)}
             okText={t('common.confirm')}
             cancelText={t('common.cancel')}
           >
@@ -893,7 +1039,7 @@ const DataBackupsPage: React.FC = () => {
         return actions;
       },
     },
-  ], GLOBAL_DOC_LIST_FIELD_RANK), [t, handleViewDetail, handleDownload, handleRestore, handleDelete, renderBackupProgress]);
+  ], GLOBAL_DOC_LIST_FIELD_RANK), [t, handleViewDetail, handleDownload, handleRestore, handleDelete, renderBackupProgress, resolveLiveBackup]);
 
   /**
    * 详情列定义
@@ -989,16 +1135,7 @@ const DataBackupsPage: React.FC = () => {
                 keyword: filter.keyword,
               });
               
-              const isActiveJob = (item: DataBackup) =>
-                item.status === 'pending' || item.status === 'running';
-              const markActiveJobs = (items: DataBackup[]) => {
-                const nextActive = items.some(isActiveJob);
-                setHasActiveBackupJobs(nextActive);
-                if (!nextActive) {
-                  void loadWorkerHealth(true);
-                }
-              };
-              // 进度轮询时只合并当前页，禁止每 2.5s 再拉 1000 条（全平台包曾拖死页面）
+              // 统计快照只在非执行中首页请求补齐；执行中进度由按 uuid 的详情轮询合并，禁止整表周期 reload。
               if ((current || 1) === 1 && !hasActiveBackupJobs) {
                 try {
                   const allResponse = await getBackups({
@@ -1006,13 +1143,11 @@ const DataBackupsPage: React.FC = () => {
                     page_size: 1000,
                   });
                   setAllBackups(allResponse.items);
-                  markActiveJobs(allResponse.items);
+                  syncObservedBackupRows(allResponse.items);
                 } catch (e) {
                   setAllBackups(response.items);
-                  markActiveJobs(response.items);
                 }
               } else {
-                markActiveJobs(response.items);
                 setAllBackups((prev) => {
                   if (!prev.length) return response.items;
                   const byUuid = new Map(response.items.map((item) => [item.uuid, item]));
@@ -1049,6 +1184,7 @@ const DataBackupsPage: React.FC = () => {
             }
           }}
           rowKey="uuid"
+          onTableDataChange={syncObservedBackupRows}
           showAdvancedSearch={true}
           showCreateButton
           createButtonText={t('pages.system.dataBackups.createButton')}

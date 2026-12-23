@@ -19,6 +19,75 @@ def upload(marker):
     return UploadFile(file=buf)
 
 
+class ProbeReadBytesIO(io.BytesIO):
+    def __init__(self, value: bytes):
+        super().__init__(value)
+        self.max_read_size = 0
+        self.read_sizes = []
+
+    def read(self, size: int = -1) -> bytes:
+        self.max_read_size = max(self.max_read_size, size)
+        self.read_sizes.append(size)
+        return super().read(size)
+
+
+@pytest.mark.asyncio
+async def test_upload_backup_file_reads_in_bounded_chunks(monkeypatch, tmp_path):
+    payload = bytes((index * 37 + 11) % 256 for index in range(1024 * 1024 + 257))
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w", compression=zipfile.ZIP_STORED) as z:
+        z.writestr("backup_metadata.json", json.dumps({"backup_scope": "tenant"}))
+        z.writestr("database.dump", payload)
+    probe = ProbeReadBytesIO(buf.getvalue())
+    monkeypatch.setattr(service, "resolve_data_backup_dir", lambda: str(tmp_path))
+    monkeypatch.setattr(service, "store_backup_file_path", lambda p: p)
+
+    async def create(**kw):
+        return SimpleNamespace(uuid="chunked", **kw)
+
+    monkeypatch.setattr(service.DataBackup, "create", create)
+
+    record = await service.DataBackupService.upload_backup_file(
+        1,
+        UploadFile(file=probe, filename="chunked.zip"),
+        "chunked",
+    )
+
+    assert probe.max_read_size == 1024 * 1024
+    assert probe.read_sizes.count(1024 * 1024) >= 2
+    with zipfile.ZipFile(record.file_path) as z:
+        assert z.read("database.dump") == payload
+
+
+@pytest.mark.asyncio
+async def test_interrupted_upload_stream_removes_partial_file(monkeypatch, tmp_path):
+    class FailingReadBytesIO(io.BytesIO):
+        def __init__(self, value: bytes):
+            super().__init__(value)
+            self.reads = 0
+
+        def read(self, size: int = -1) -> bytes:
+            self.reads += 1
+            if self.reads == 2:
+                raise ConnectionError("client disconnected")
+            return super().read(size)
+
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w", compression=zipfile.ZIP_STORED) as z:
+        z.writestr("backup_metadata.json", json.dumps({"backup_scope": "tenant"}))
+        z.writestr("database.dump", b"x" * (1024 * 1024 + 1))
+    monkeypatch.setattr(service, "resolve_data_backup_dir", lambda: str(tmp_path))
+
+    with pytest.raises(ConnectionError):
+        await service.DataBackupService.upload_backup_file(
+            1,
+            UploadFile(file=FailingReadBytesIO(buf.getvalue()), filename="broken.zip"),
+            "broken",
+        )
+
+    assert list(tmp_path.iterdir()) == []
+
+
 @pytest.mark.asyncio
 async def test_same_name_and_second_uploads_do_not_share_files(monkeypatch, tmp_path):
     monkeypatch.setattr(service, "resolve_data_backup_dir", lambda: str(tmp_path))

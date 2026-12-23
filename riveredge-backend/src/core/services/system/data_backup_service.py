@@ -561,8 +561,12 @@ class DataBackupService:
         try:
             with open(file_path, "xb") as f:
                 created_file = True
-                content = await file.read()
-                f.write(content)
+                while True:
+                    # Starlette UploadFile 支持按 size 流式读取；禁止整包 read() 占内存。
+                    chunk = await file.read(1024 * 1024)
+                    if not chunk:
+                        break
+                    f.write(chunk)
             file_size = os.path.getsize(file_path)
             from core.services.system.data_backup_jobs import read_backup_metadata, zip_has_upload_entries
 
@@ -594,7 +598,7 @@ class DataBackupService:
             )
             logger.info(f"已上传备份文件: {backup.uuid} -> {file_path}")
             return backup
-        except Exception as e:
+        except BaseException:
             if created_file and os.path.exists(file_path):
                 try:
                     os.remove(file_path)

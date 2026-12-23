@@ -39,7 +39,11 @@ from core.services.system.data_backup_policy import (
     list_storage_connections,
     run_policy_backup_now,
 )
-from core.services.system.backup_download_service import BackupDownloadService
+from core.services.system.backup_download_service import (
+    BackupDownloadService,
+    finish_backup_download_transfer,
+    get_backup_download_transfer_status,
+)
 from core.utils.timezone_utils import resolve_business_datetime
 from infra.domain.tenant_context import unscoped
 from infra.exceptions.exceptions import ValidationError
@@ -75,6 +79,40 @@ class BackupWorkerHealthResponse(BaseModel):
 
 class BackupDownloadUrlResponse(BaseModel):
     download_url: str
+
+
+class BackupTransferStatusResponse(BaseModel):
+    transfer_id: str
+    status: str
+    kind: str
+
+
+class TrackedBackupDownloadResponse(FileResponse):
+    """FileResponse 结束时登记终态；用户取消或断流也必须收尾。"""
+
+    def __init__(self, *args: Any, transfer_id: str, **kwargs: Any) -> None:
+        super().__init__(*args, **kwargs)
+        self.transfer_id = transfer_id
+
+    async def __call__(self, scope, receive, send) -> None:
+        try:
+            await super().__call__(scope, receive, send)
+        except BaseException:
+            _finish_download_transfer_quietly(self.transfer_id)
+            raise
+        try:
+            finish_backup_download_transfer(self.transfer_id, succeeded=True)
+        except Exception as exc:
+            logger.warning("登记备份下载完成终态失败 transfer_id={}: {}", self.transfer_id, exc)
+
+
+def _finish_download_transfer_quietly(transfer_id: Optional[str]) -> None:
+    if not transfer_id:
+        return
+    try:
+        finish_backup_download_transfer(transfer_id, succeeded=False)
+    except Exception as exc:
+        logger.warning("登记备份下载失败终态失败 transfer_id={}: {}", transfer_id, exc)
 
 
 def _backup_list_q(tenant_id: Optional[int], *, is_infra_admin: bool):
@@ -460,6 +498,24 @@ async def create_backup(
     return DataBackupService.to_response(backup)
 
 
+@router.get("/transfer-status/{transfer_id}", response_model=BackupTransferStatusResponse)
+async def get_backup_transfer_status(
+    transfer_id: str,
+    download_token: str = Query(..., description="与下载链接同一张短效 token"),
+) -> Any:
+    """查询一次备份下载是否已结束，供前端恢复全局错误处理。"""
+    try:
+        payload = BackupDownloadService.verify_download_token(download_token)
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=str(exc)) from exc
+    if payload.get("transfer_id") != transfer_id or not bool(payload.get("backup_admin")):
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="传输状态链接无效")
+    try:
+        return get_backup_download_transfer_status(transfer_id)
+    except ValueError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+
 @router.get("/{uuid}", response_model=DataBackupResponse)
 async def get_backup(
     uuid: str,
@@ -515,6 +571,7 @@ async def get_backup_download_url(
 async def download_backup(
     uuid: str,
     download_token: str = Query(..., description="短效下载 token，由 download-url 接口签发"),
+    transfer_id: Optional[str] = Query(None, description="下载传输跟踪标识"),
 ) -> Any:
     """
     下载备份文件（FileResponse 流式传输，仅接受 download_token）
@@ -529,7 +586,10 @@ async def download_backup(
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="下载链接与备份不匹配")
     if not bool(payload.get("backup_admin")):
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="下载链接无效")
+    if transfer_id and payload.get("transfer_id") != transfer_id:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="下载传输标识无效")
 
+    response_created = False
     try:
         # spec 143：token 下载端点无请求组织上下文，按 uuid 内部定位须显式 unscoped
         # （授权由 download_token 负载与 backup_visible_to_user 兜底）
@@ -550,15 +610,25 @@ async def download_backup(
         abs_path, filename = BackupDownloadService.resolve_backup_file(
             uuid, backup.tenant_id, backup.file_path
         )
-        return FileResponse(
+        response_cls = TrackedBackupDownloadResponse if transfer_id else FileResponse
+        extra_kwargs = {"transfer_id": transfer_id} if transfer_id else {}
+        response = response_cls(
             path=abs_path,
             filename=filename,
             media_type="application/zip",
+            **extra_kwargs,
         )
+        response_created = True
+        return response
     except HTTPException:
         raise
     except (ValueError, DoesNotExist) as exc:
         raise HTTPException(status_code=404, detail=str(exc) if str(exc) else "备份不存在") from exc
+    finally:
+        # 响应对象尚未建立时，文件缺失、权限拒绝或客户端提前断开都不会进入
+        # TrackedBackupDownloadResponse；这里必须收尾，否则前端无法恢复全局错误处理。
+        if not response_created:
+            _finish_download_transfer_quietly(transfer_id)
 
 
 @router.delete("/{uuid}")

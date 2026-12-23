@@ -14,6 +14,8 @@ import { useNavigate } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import { useQuery } from '@tanstack/react-query';
 import { apiRequest } from '../../../services/api';
+import { useConfigStore } from '../../../stores/configStore';
+import { OnboardingWizardEntry } from '../../../components/onboarding-guide/OnboardingWizardEntry';
 import { translateMenuName } from '../../../utils/menuTranslation';
 
 const { Text, Title } = Typography;
@@ -72,6 +74,7 @@ export default function FunctionNavigationPage() {
   const [zoom, setZoom] = useState(1);
   const [fullscreen, setFullscreen] = useState(false);
   const [activeGroup, setActiveGroup] = useState<FunctionNavigationGroup | null>(null);
+  const launchWizardEnabled = useConfigStore((s) => s.configs.enable_launch_wizard !== false);
 
   const { data, isLoading } = useQuery({
     queryKey: ['dashboard-function-navigation'],
@@ -123,6 +126,7 @@ export default function FunctionNavigationPage() {
           {t('menu.dashboard.functionNavigation')}
         </Title>
         <Space wrap>
+          {launchWizardEnabled ? <OnboardingWizardEntry /> : null}
           <Input.Search
             allowClear
             placeholder={t('menu.dashboard.functionNavigation.search')}

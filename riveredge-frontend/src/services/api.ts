@@ -221,6 +221,8 @@ export async function apiRequest<T = any>(
     signal?: AbortSignal;
     /** 为 true 时不弹出全局 5xx 网关弹窗（调用方自行处理；用于并行预取、轮询等） */
     suppressErrorToast?: boolean;
+    /** 后台轮询专用：网络异常交给调用方按上下文处理，不弹全局连接中断 */
+    suppressNetworkErrorToast?: boolean;
     /** 与 suppressErrorToast 同义：后台/轮询请求，网关 5xx 不打扰用户 */
     background?: boolean;
     /**
@@ -402,6 +404,7 @@ export async function apiRequest<T = any>(
     maxRetries,
     signal: userSignal,
     stationOperatorSession: _stationOperatorSession,
+    suppressNetworkErrorToast,
     ...otherOptions
   } = options || {};
 
@@ -498,7 +501,9 @@ export async function apiRequest<T = any>(
     if (isRequestCancellation(fetchError) || isRequestCancellation(fetchError?.originalError)) {
       throw fetchError;
     }
-    handleNetworkError(fetchError?.originalError || fetchError);
+    if (!suppressNetworkErrorToast) {
+      handleNetworkError(fetchError?.originalError || fetchError);
+    }
     const err = new Error(fetchError?.message || '网络连接失败') as any;
     err.originalError = fetchError;
     throw err;
@@ -509,7 +514,9 @@ export async function apiRequest<T = any>(
     if (!response.ok) {
       // 处理网络错误
       if (!response.ok && response.status === 0) {
-        handleNetworkError(new Error('网络连接失败'));
+        if (!suppressNetworkErrorToast) {
+          handleNetworkError(new Error('网络连接失败'));
+        }
         const error = new Error('网络连接失败') as any;
         error.response = { data, status: response.status };
         throw error;
