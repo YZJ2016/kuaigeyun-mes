@@ -226,6 +226,8 @@ export interface SalesOrderItem {
   work_order_id?: number;
   work_order_code?: string;
   customer_order_no?: string;
+  /** 客户订单号是否行显式填写；false 时响应值按表头继承，仅用于回显编辑态 */
+  customer_order_no_is_explicit?: boolean;
   /** 属性（配置件专用，如 {"color":"red","size":"M"}） */
   variant_attributes?: Record<string, unknown>;
   notes?: string;

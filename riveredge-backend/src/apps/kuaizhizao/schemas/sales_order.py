@@ -64,6 +64,7 @@ class SalesOrderItemBase(DocumentLineDualQuantitySchemaMixin, BaseSchema):
     partner_material_code: Optional[str] = Field(None, max_length=100, description="客户料号")
     partner_material_name: Optional[str] = Field(None, max_length=200, description="客户品名")
     material_unit: Optional[str] = Field(None, max_length=20, description="物料单位")
+    customer_order_no: Optional[str] = Field(None, max_length=100, description="客户订单号（行显式值；空则继承表头）")
     conversion_factor: Optional[Decimal] = Field(None, gt=0, description="单位换算因子（业务单位->基础单位）")
     required_quantity: Decimal = Field(..., gt=0, description="需求数量")
     delivery_date: date = Field(..., description="交货日期")
@@ -122,7 +123,8 @@ class SalesOrderItemResponse(SalesOrderItemBase):
     delivery_status: Optional[str] = Field(None, max_length=20, description="交货状态")
     work_order_id: Optional[int] = Field(None, description="工单ID")
     work_order_code: Optional[str] = Field(None, max_length=50, description="工单编码")
-    customer_order_no: Optional[str] = Field(None, max_length=100, description="客户订单号（表头同步，只读）")
+    customer_order_no: Optional[str] = Field(None, max_length=100, description="客户订单号（行显式值；空行按表头继承，只读）")
+    customer_order_no_is_explicit: bool = Field(False, description="客户订单号是否行显式填写（只读）")
     price_settled_at: Optional[datetime] = Field(None, description="定价时间")
     price_settled_by: Optional[int] = Field(None, description="定价人ID")
     created_at: datetime

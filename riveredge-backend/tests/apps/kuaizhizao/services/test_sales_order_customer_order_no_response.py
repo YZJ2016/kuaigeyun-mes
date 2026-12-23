@@ -68,6 +68,7 @@ def test_order_to_response_item_includes_customer_order_no():
         work_order_id=None,
         work_order_code=None,
         customer_order_no="XSHT261123-02",
+        customer_order_no_is_explicit=True,
         is_gift=False,
         gift_ref_unit_price=None,
         price_settlement_status=None,
@@ -84,3 +85,12 @@ def test_order_to_response_item_includes_customer_order_no():
     assert resp.items is not None
     assert len(resp.items) == 1
     assert resp.items[0].customer_order_no == "XSHT261123-02"
+    assert resp.items[0].customer_order_no_is_explicit is True
+
+    item.customer_order_no = "STALE-SNAPSHOT"
+    item.customer_order_no_is_explicit = False
+    order.customer_order_no = "HDR-PO"
+    inherited_resp = svc._order_to_response(order, items=[item], audit_enabled=False)
+    assert inherited_resp.items is not None
+    assert inherited_resp.items[0].customer_order_no == "HDR-PO"
+    assert inherited_resp.items[0].customer_order_no_is_explicit is False

@@ -44,6 +44,20 @@ export const PLATFORM_UPDATE_TYPE_ORDER: PlatformUpdateType[] = [
  */
 export const PLATFORM_UPDATE_LOG_GENERAL: PlatformUpdateLogEntry[] = [
   {
+    id: 'sales-order-line-customer-order-no',
+    date: '2026-12-23',
+    type: 'feature',
+    titleKey: 'pages.dashboard.updateLog.entries.sales-order-line-customer-order-no.title',
+    descriptionKey: 'pages.dashboard.updateLog.entries.sales-order-line-customer-order-no.description',
+  },
+  {
+    id: 'shipment-notice-warehouse-at-notify',
+    date: '2026-12-23',
+    type: 'improvement',
+    titleKey: 'pages.dashboard.updateLog.entries.shipment-notice-warehouse-at-notify.title',
+    descriptionKey: 'pages.dashboard.updateLog.entries.shipment-notice-warehouse-at-notify.description',
+  },
+  {
     id: 'group-master-data-distribution',
     date: '2026-12-23',
     type: 'feature',

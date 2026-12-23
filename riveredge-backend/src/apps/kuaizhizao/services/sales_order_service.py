@@ -95,6 +95,43 @@ def _normalize_customer_order_no(value: Any) -> Optional[str]:
     return text or None
 
 
+def _customer_order_no_storage_values(
+    line_value: Any,
+    header_value: Any,
+) -> tuple[Optional[str], bool]:
+    """返回明细落库值与显式标记；行未填写时按当前表头值继承。"""
+    normalized_line = _normalize_customer_order_no(line_value)
+    if normalized_line is not None:
+        return normalized_line, True
+    return _normalize_customer_order_no(header_value), False
+
+
+def _customer_order_no_effective_value(
+    line_value: Any,
+    header_value: Any,
+    is_explicit: Any = False,
+) -> Optional[str]:
+    """响应/下游使用的有效行客户订单号；禁止用“行值等于表头”反推显式。"""
+    if bool(is_explicit):
+        normalized_line = _normalize_customer_order_no(line_value)
+        if normalized_line is not None:
+            return normalized_line
+    return _normalize_customer_order_no(header_value)
+
+
+def _apply_customer_order_no_to_item_row(
+    row: Dict[str, Any],
+    item_data: Any,
+    header_value: Any,
+) -> None:
+    stored_value, is_explicit = _customer_order_no_storage_values(
+        getattr(item_data, "customer_order_no", None),
+        header_value,
+    )
+    row["customer_order_no"] = stored_value
+    row["customer_order_no_is_explicit"] = is_explicit
+
+
 _SALES_ORDER_PERSIST_EXCLUDE = frozenset({
     "items",
     "order_name",
@@ -1355,8 +1392,13 @@ class SalesOrderService:
                     delivery_status=it.delivery_status,
                     work_order_id=getattr(it, "work_order_id", None),
                     work_order_code=getattr(it, "work_order_code", None),
-                    customer_order_no=_normalize_customer_order_no(
-                        getattr(it, "customer_order_no", None)
+                    customer_order_no=_customer_order_no_effective_value(
+                        getattr(it, "customer_order_no", None),
+                        getattr(order, "customer_order_no", None),
+                        getattr(it, "customer_order_no_is_explicit", False),
+                    ),
+                    customer_order_no_is_explicit=bool(
+                        getattr(it, "customer_order_no_is_explicit", False)
                     ),
                     created_at=it.created_at if getattr(it, "created_at", None) else resolve_business_datetime(),
                     updated_at=it.updated_at if getattr(it, "updated_at", None) else resolve_business_datetime(),
@@ -2293,7 +2335,6 @@ class SalesOrderService:
                 order_dict.get("revenue_recognition"),
             )
             order = await SalesOrder.create(tenant_id=tenant_id, **order_dict)
-            line_customer_order_no = getattr(order, "customer_order_no", None)
 
             total_qty = Decimal("0")
             subtotal = Decimal("0")
@@ -2310,6 +2351,9 @@ class SalesOrderService:
                     money_fn=self._money,
                     partner_settlement_method=partner_settlement_method,
                     price_type=order_price_type,
+                )
+                _apply_customer_order_no_to_item_row(
+                    row, item_data, getattr(order, "customer_order_no", None)
                 )
                 total_qty += row["order_quantity"]
                 subtotal += row["_item_amount"]
@@ -2383,7 +2427,10 @@ class SalesOrderService:
                         aux_quantity=row.get("aux_quantity"),
                         aux_unit=row.get("aux_unit"),
                         unit_conversion_rate=row.get("unit_conversion_rate"),
-                        customer_order_no=line_customer_order_no,
+                        customer_order_no=row.get("customer_order_no"),
+                        customer_order_no_is_explicit=bool(
+                            row.get("customer_order_no_is_explicit")
+                        ),
                     )
                     for idx, row in enumerate(item_rows)
                 ]
@@ -3735,7 +3782,9 @@ class SalesOrderService:
                 await SalesOrder.filter(id=sales_order_id).update(**upd)
             if "customer_order_no" in upd and sales_order_data.items is None:
                 await SalesOrderItem.filter(
-                    tenant_id=tenant_id, sales_order_id=sales_order_id
+                    tenant_id=tenant_id,
+                    sales_order_id=sales_order_id,
+                    customer_order_no_is_explicit=False,
                 ).update(customer_order_no=upd.get("customer_order_no"))
 
             if code_changed:
@@ -3751,7 +3800,6 @@ class SalesOrderService:
 
             if sales_order_data.items is not None:
                 order_for_lines = await SalesOrder.get(tenant_id=tenant_id, id=sales_order_id)
-                line_customer_order_no = getattr(order_for_lines, "customer_order_no", None)
                 await SalesOrderItem.filter(
                     tenant_id=tenant_id, sales_order_id=sales_order_id
                 ).delete()
@@ -3773,6 +3821,9 @@ class SalesOrderService:
                         material_map,
                         money_fn=self._money,
                         price_type=update_price_type,
+                    )
+                    _apply_customer_order_no_to_item_row(
+                        row, item_data, getattr(order_for_lines, "customer_order_no", None)
                     )
                     total_qty += row["order_quantity"]
                     subtotal += row["_item_amount"]
@@ -3842,7 +3893,10 @@ class SalesOrderService:
                             aux_quantity=row.get("aux_quantity"),
                             aux_unit=row.get("aux_unit"),
                             unit_conversion_rate=row.get("unit_conversion_rate"),
-                            customer_order_no=line_customer_order_no,
+                            customer_order_no=row.get("customer_order_no"),
+                            customer_order_no_is_explicit=bool(
+                                row.get("customer_order_no_is_explicit")
+                            ),
                         )
                         for idx, row in enumerate(item_rows)
                     ]
@@ -7564,17 +7618,10 @@ class SalesOrderService:
     ) -> Dict[str, Any]:
         """按销售订单行 id 建发货通知，可跨多张订单；同客户合并一张。
 
-        取单创建只落「待发货」通知单；出库仓库在后续「通知仓库」时再选，此处不强制、不自动通知。
-        若物料主数据有默认仓，仅作行/头预填，缺省仓不拦截创建。
+        取单创建只落「待发货」通知单；出库仓库在后续「通知仓库」时再选，此处不写入仓库。
         """
         from apps.kuaizhizao.utils.sales_order_push_qty import batch_pushable_qty_by_order_item
-        from apps.kuaizhizao.services.shipment_notice_service import (
-            ShipmentNoticeService,
-            _resolve_warehouse_name_by_id,
-        )
-        from apps.master_data.services.material_service import (
-            resolve_primary_default_warehouse_from_material,
-        )
+        from apps.kuaizhizao.services.shipment_notice_service import ShipmentNoticeService
 
         selected_ids = [int(v) for v in item_ids if v is not None]
         if not selected_ids:
@@ -7621,8 +7668,6 @@ class SalesOrderService:
             code = await notice_service.generate_code(
                 tenant_id, "SHIPMENT_NOTICE_CODE", prefix=f"SN{today}"
             )
-            header_wh_id: Optional[int] = None
-            header_wh_name: Optional[str] = None
             created_lines = 0
             async with in_transaction():
                 from apps.kuaizhizao.utils.sales_order_currency_carry import currency_fields_for_sales_doc
@@ -7663,20 +7708,6 @@ class SalesOrderService:
                     qty = max(Decimal("0"), Decimal(str(remaining_qty)))
                     if qty <= Decimal("0"):
                         continue
-                    line_wh_id: Optional[int] = None
-                    line_wh_name: Optional[str] = None
-                    if it.material_id:
-                        material_wh = await resolve_primary_default_warehouse_from_material(
-                            tenant_id, material_id=int(it.material_id)
-                        )
-                        if material_wh and material_wh[0]:
-                            line_wh_id = int(material_wh[0])
-                            line_wh_name = material_wh[1] or await _resolve_warehouse_name_by_id(
-                                tenant_id=tenant_id, warehouse_id=line_wh_id
-                            )
-                    if line_wh_id is not None and header_wh_id is None:
-                        header_wh_id = line_wh_id
-                        header_wh_name = line_wh_name
                     amt = ShipmentNoticeService._shipment_notice_line_amount(
                         qty,
                         it.unit_price or Decimal("0"),
@@ -7706,8 +7737,6 @@ class SalesOrderService:
                         gift_ref_unit_price=getattr(it, "gift_ref_unit_price", None),
                         variant_attributes=getattr(it, "variant_attributes", None),
                         sales_order_item_id=it.id,
-                        warehouse_id=line_wh_id,
-                        warehouse_name=line_wh_name,
                         notes=getattr(it, "notes", None),
                     )
                     total_qty += qty
@@ -7723,8 +7752,6 @@ class SalesOrderService:
                 await ShipmentNotice.filter(tenant_id=tenant_id, id=notice.id).update(
                     total_quantity=total_qty,
                     total_amount=total_amt,
-                    warehouse_id=header_wh_id,
-                    warehouse_name=header_wh_name,
                     # 未税金额 / 税额：按通知行金额与行税率拆分汇总
                     **header_amount_split(split_rows, price_type=notice_price_type),
                 )
@@ -7778,9 +7805,6 @@ class SalesOrderService:
 
         tolerance_resolver = OverQtyToleranceResolver(tenant_id)
         material_fallback = await self._load_material_fallback_for_items(tenant_id, items)
-        from apps.master_data.services.material_service import (
-            resolve_primary_default_warehouse_from_material,
-        )
 
         preview_items: List[Dict[str, Any]] = []
         for it in items:
@@ -7795,16 +7819,6 @@ class SalesOrderService:
                 resolver=tolerance_resolver,
             )
             material_code, material_name = self._resolve_item_material_display(it, material_fallback)
-            line_wh_id: Optional[int] = None
-            line_wh_name: Optional[str] = None
-            material_id = getattr(it, "material_id", None)
-            if material_id:
-                material_wh = await resolve_primary_default_warehouse_from_material(
-                    tenant_id,
-                    material_id=int(material_id),
-                )
-                if material_wh:
-                    line_wh_id, line_wh_name = material_wh
             preview_items.append(
                 {
                     "item_id": int(it.id),
@@ -7816,8 +7830,6 @@ class SalesOrderService:
                     "over_issue_tolerance_pct": float(issue_pct),
                     "delivery_date": str(it.delivery_date) if it.delivery_date else None,
                     "suggested_action": "发货",
-                    "warehouse_id": line_wh_id,
-                    "warehouse_name": line_wh_name,
                 }
             )
 
@@ -7832,8 +7844,8 @@ class SalesOrderService:
             "target_type": "shipment_notice",
             "summary": f"请选择本次要通知发货的产品与数量（共 {pushable_count} 条可发货明细）",
             "items": preview_items,
-            "tip": "请为每行选择出库仓库；系统将按所选数量生成发货通知单，并自动通知仓库生成销售出库。",
-            "line_warehouse_required": True,
+            "tip": "请选择本次要通知发货的产品与数量；出库仓库在后续通知仓库时选择。",
+            "line_warehouse_required": False,
         }
 
     async def preview_push_sales_order_to_delivery(

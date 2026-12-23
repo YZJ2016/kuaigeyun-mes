@@ -629,6 +629,92 @@ def test_notice_create_puts_price_type_on_header_and_tax_rate_on_lines():
     assert line_created[6]["variant_attributes"] == {"color": "red"}, "显式传的空字典等同没传，仍从来源行带入"
 
 
+def test_notice_create_does_not_persist_warehouse_from_payload():
+    """spec 534 / 21-01：出库仓库只在通知仓库时写入，建单入参里的仓库不落头也不落行。"""
+    order = SimpleNamespace(
+        id=3, price_type="tax_inclusive", currency_code="CNY", exchange_rate=Decimal("1"),
+        salesman_id=None, salesman_name=None, department_id=None, department_name=None,
+        customer_contact=None, customer_phone=None, customer_order_no=None,
+        shipping_address=None, shipping_method=None,
+    )
+    line_created: List[dict] = []
+    notice_row = SimpleNamespace(
+        id=5, tenant_id=1, notice_code="SN1", sales_order_id=3, sales_order_code="SO1",
+        customer_id=1, customer_name="甲客户", customer_contact=None, customer_phone=None,
+        warehouse_id=None, warehouse_name=None, planned_ship_date=None, shipping_address=None,
+        status="待发货", review_status="草稿", notified_at=None, sales_delivery_id=None,
+        sales_delivery_code=None, related_sales_delivery_ids=None, total_quantity=0,
+        total_amount=0, currency_code="CNY", exchange_rate=Decimal("1"), price_type=None,
+        notes=None, attachments=None, lifecycle=None, capabilities=None,
+        created_by=1, created_by_name="制单", updated_by=1, updated_by_name="制单",
+        created_at=datetime(2026, 12, 5, 9, 0, 0), updated_at=datetime(2026, 12, 5, 9, 0, 0),
+    )
+
+    async def _create_line(**kwargs):
+        line_created.append(kwargs)
+        return SimpleNamespace(id=len(line_created))
+
+    header_create = AsyncMock(return_value=notice_row)
+    payload = ShipmentNoticeCreate(
+        sales_order_id=3,
+        sales_order_code="SO1",
+        customer_id=1,
+        customer_name="甲客户",
+        warehouse_id=9,
+        warehouse_name="成品仓",
+        items=[
+            ShipmentNoticeItemCreate(
+                material_id=10, material_code="M10", material_name="物料十", material_unit="件",
+                notice_quantity=1, unit_price=10, warehouse_id=9, warehouse_name="成品仓",
+            ),
+        ],
+    )
+
+    with patch(
+        "infra.services.business_config_service.BusinessConfigService.check_node_enabled",
+        new=AsyncMock(return_value=True),
+    ), patch(
+        "infra.services.business_config_service.BusinessConfigService.check_audit_required",
+        new=AsyncMock(return_value=False),
+    ), patch.object(
+        SalesOrder, "get_or_none", new=AsyncMock(return_value=order)
+    ), patch.object(
+        ShipmentNotice, "get_or_none", new=AsyncMock(return_value=None)
+    ), patch.object(
+        ShipmentNotice, "create", new=header_create
+    ), patch.object(
+        ShipmentNotice, "get", new=AsyncMock(return_value=notice_row)
+    ), patch.object(
+        ShipmentNotice, "filter", return_value=_query()
+    ), patch.object(
+        ShipmentNoticeItem, "create", new=_create_line
+    ), patch(
+        "apps.kuaizhizao.utils.document_line_material_snapshot.enrich_line_dicts_with_partner_snapshots",
+        new=AsyncMock(side_effect=lambda tenant_id, **kwargs: list(kwargs["lines"])),
+    ), patch(
+        "apps.kuaizhizao.services.manual_create_auto_lifecycle.apply_manual_create_auto_submit",
+        new=AsyncMock(return_value=False),
+    ), patch(
+        "apps.kuaizhizao.services.shipment_notice_service.in_transaction",
+        new=lambda *a, **k: _FakeTx(),
+    ), patch.object(
+        ShipmentNoticeService, "generate_code", new=AsyncMock(return_value="SN1")
+    ), patch.object(
+        ShipmentNoticeService, "get_user_info", new=AsyncMock(return_value={"id": 1, "name": "制单"})
+    ), patch.object(
+        ShipmentNoticeService, "_enrich_notice_response",
+        new=AsyncMock(return_value="ok"),
+    ):
+        asyncio.run(ShipmentNoticeService().create_shipment_notice(1, payload, created_by=1))
+
+    header_kwargs = header_create.await_args.kwargs
+    assert "warehouse_id" not in header_kwargs, "建单入参的表头仓库不落库"
+    assert "warehouse_name" not in header_kwargs, "建单入参的表头仓库名不落库"
+    assert line_created, "通知行已创建"
+    assert "warehouse_id" not in line_created[0], "建单入参的行仓库不落库"
+    assert "warehouse_name" not in line_created[0], "建单入参的行仓库名不落库"
+
+
 def test_notice_push_from_order_carries_line_variant_attributes():
     order = SimpleNamespace(
         id=3, order_code="SO1", customer_id=1, customer_name="甲客户", customer_contact=None,

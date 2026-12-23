@@ -155,6 +155,7 @@ Grep 建议：在 `.cursor/memory/` 搜任务里的组件名、权限码、`sour
 | 新建销售订单很慢、进页预拉物料 2000 | `features/sales-order-form-material-preload.md` |
 | 销售订单列表慢、菜单销售订单徽章不显示 | `features/sales-order-list-perf-menu-badge.md` |
 | 销售出库回写已交数量、同物料多行不分配、表头挂出库出现在物料页 | `features/sales-delivery-order-line-writeback.md` |
+| 销售订单行客户订单号、customer_order_no_is_explicit、发货通知不选仓库、通知仓库时选仓 | `features/sales-line-customer-order-no.md` |
 | 角色同步创建职位、职位代码已存在 | `features/role-create-position-reuse-code.md` |
 | 角色关联用户搜索、添加关联用户、searchUserDisplay keyword | `features/role-linked-user-search.md` |
 | SOP 配错物料、工序兜底、QC 分域 | `features/sop-shopfloor-match-domain.md` |
@@ -266,6 +267,7 @@ Grep 建议：在 `.cursor/memory/` 搜任务里的组件名、权限码、`sour
 | `features/partner-settlement-accounts.md` | 客户/供应商多收付款账户 JSON | master-data | 已交付 |
 | `features/sales-order-form-material-preload.md` | 销售订单表单物料按需缓存 | master-data-ui | 已交付 |
 | `features/sales-order-list-perf-menu-badge.md` | 销售订单列表并行取数与菜单徽章 DataScope | kuaizhizao-sales | 已交付 |
+| `features/sales-line-customer-order-no.md` | 销售订单行客户订单号显式/继承标记与发货通知仓库时点 | kuaizhizao-sales | 已交付 |
 | `features/sales-delivery-order-line-writeback.md` | 销售出库回写唯一订单行与表头挂出库展示 | kuaizhizao-sales | 已交付 |
 | `features/aoci-mcp-three-repos.md` | AOCI MCP 三仓绑定 | tooling | 有效 |
 | `features/station-wo-queue-shared-filter.md` | 工位工单队列筛选固定/共享同一套 | mes-station | 已交付 |

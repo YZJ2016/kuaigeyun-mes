@@ -27,6 +27,8 @@ from apps.kuaizhizao.services.document_recognition import ensure_revenue_recogni
 from apps.kuaizhizao.services.sales_order_service import (
     SalesOrderService,
     _SALES_ORDER_PERSIST_EXCLUDE,
+    _apply_customer_order_no_to_item_row,
+    _normalize_customer_order_no,
 )
 from apps.master_data.config.partner_settlement_codes import partner_settlement_terms_for_pricing
 from apps.master_data.models.customer import Customer
@@ -748,6 +750,9 @@ class SalesOrderSyncService:
             total_fee_amount=getattr(create_data, "total_fee_amount", None),
         )
         order_dict = create_data.model_dump(exclude=_SALES_ORDER_PERSIST_EXCLUDE)
+        order_dict["customer_order_no"] = _normalize_customer_order_no(
+            order_dict.get("customer_order_no")
+        )
         order_dict["term_group_id"] = None
         order_dict["term_group_name"] = None
         order_dict["contract_terms"] = None
@@ -786,6 +791,7 @@ class SalesOrderSyncService:
             else None,
             discount_amount=Decimal(str(getattr(create_data, "discount_amount", None) or 0)),
             price_type=order_dict.get("price_type"),
+            header_customer_order_no=order_dict.get("customer_order_no"),
         )
         order_dict["total_quantity"] = total_qty
         order_dict["total_amount"] = total_amt
@@ -824,6 +830,10 @@ class SalesOrderSyncService:
                         gift_ref_unit_price=row["gift_ref_unit_price"],
                         price_settlement_status=row["price_settlement_status"],
                         provisional_unit_price=row["provisional_unit_price"],
+                        customer_order_no=row.get("customer_order_no"),
+                        customer_order_no_is_explicit=bool(
+                            row.get("customer_order_no_is_explicit")
+                        ),
                     )
                     for row in item_rows
                 ]
@@ -854,6 +864,10 @@ class SalesOrderSyncService:
         upd = update_data.model_dump(
             exclude_unset=True, exclude=_SALES_ORDER_PERSIST_EXCLUDE
         )
+        if "customer_order_no" in upd:
+            upd["customer_order_no"] = _normalize_customer_order_no(
+                upd.get("customer_order_no")
+            )
         upd.pop("status", None)
         upd.pop("review_status", None)
         upd["updated_by"] = user_id
@@ -890,6 +904,9 @@ class SalesOrderSyncService:
                 )
             ),
             price_type=upd.get("price_type") or getattr(existing, "price_type", None),
+            header_customer_order_no=upd.get(
+                "customer_order_no", getattr(existing, "customer_order_no", None)
+            ),
         )
         upd["total_quantity"] = total_qty
         upd["total_amount"] = total_amt
@@ -925,6 +942,10 @@ class SalesOrderSyncService:
                         gift_ref_unit_price=row["gift_ref_unit_price"],
                         price_settlement_status=row["price_settlement_status"],
                         provisional_unit_price=row["provisional_unit_price"],
+                        customer_order_no=row.get("customer_order_no"),
+                        customer_order_no_is_explicit=bool(
+                            row.get("customer_order_no_is_explicit")
+                        ),
                     )
                     for row in item_rows
                 ]
@@ -940,6 +961,7 @@ class SalesOrderSyncService:
         provided_total: Optional[Decimal],
         discount_amount: Decimal,
         price_type: Optional[str] = None,
+        header_customer_order_no: Optional[str] = None,
     ) -> Tuple[List[Dict[str, Any]], Decimal, Decimal]:
         material_map = {
             int(item.material_id): material_by_id[int(item.material_id)]
@@ -956,6 +978,9 @@ class SalesOrderSyncService:
                 money_fn=sales_order_service._money,
                 partner_settlement_method=partner_settlement_method,
                 price_type=price_type,
+            )
+            _apply_customer_order_no_to_item_row(
+                row, item_data, header_customer_order_no
             )
             total_qty += row["order_quantity"]
             subtotal += row["_item_amount"]

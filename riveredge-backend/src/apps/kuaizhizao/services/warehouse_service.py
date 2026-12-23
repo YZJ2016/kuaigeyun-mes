@@ -1176,9 +1176,10 @@ def _normalize_customer_order_no_text(value: Any) -> Optional[str]:
 
 
 def _customer_order_no_from_so_item(so_item: Any, header_no: Optional[str]) -> Optional[str]:
-    line = _normalize_customer_order_no_text(getattr(so_item, "customer_order_no", None))
-    if line:
-        return line
+    if bool(getattr(so_item, "customer_order_no_is_explicit", False)):
+        line = _normalize_customer_order_no_text(getattr(so_item, "customer_order_no", None))
+        if line:
+            return line
     return _normalize_customer_order_no_text(header_no)
 
 

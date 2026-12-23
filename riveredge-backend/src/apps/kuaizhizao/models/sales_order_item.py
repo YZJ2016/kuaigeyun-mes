@@ -30,7 +30,8 @@ class SalesOrderItem(
     tenant_id = fields.IntField(description="租户ID")
     sales_order_id = fields.IntField(description="销售订单ID")
     line_no = fields.IntField(null=True, description="行号")
-    customer_order_no = fields.CharField(max_length=100, null=True, description="客户订单号（表头同步快照）")
+    customer_order_no = fields.CharField(max_length=100, null=True, description="客户订单号（行显式值或表头继承快照）")
+    customer_order_no_is_explicit = fields.BooleanField(default=False, description="客户订单号是否行显式填写")
 
     # 产品信息
     material_id = fields.IntField(description="物料ID")

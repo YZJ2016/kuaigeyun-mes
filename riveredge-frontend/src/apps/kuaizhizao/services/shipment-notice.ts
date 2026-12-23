@@ -97,6 +97,9 @@ export interface ShipmentNoticeItem {
   material_code?: string;
   material_name?: string;
   material_spec?: string;
+  material_model?: string;
+  partner_material_code?: string;
+  partner_material_name?: string;
   material_unit?: string;
   notice_quantity?: number;
   unit_price?: number;

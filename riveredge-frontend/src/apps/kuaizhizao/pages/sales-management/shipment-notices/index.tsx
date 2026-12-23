@@ -1099,10 +1099,14 @@ const ShipmentNoticesPage: React.FC = () => {
       try {
         const detail = (await shipmentNoticeApi.get(String(id))) as ShipmentNoticeDetail;
         const itemsForm = (detail.items || []).map((it: ShipmentNoticeItem) => ({
+          line_no: it.line_no,
           material_id: it.material_id,
           material_code: it.material_code || '',
           material_name: it.material_name || '',
           material_spec: it.material_spec || '',
+          material_model: it.material_model || '',
+          partner_material_code: it.partner_material_code || '',
+          partner_material_name: it.partner_material_name || '',
           material_unit: it.material_unit || '',
           notice_quantity: Number(it.notice_quantity) || 0,
           unit_price: Number(it.unit_price) || 0,
@@ -1122,8 +1126,6 @@ const ShipmentNoticesPage: React.FC = () => {
           customer_contact: detail.customer_contact,
           customer_phone: detail.customer_phone,
           customer_order_no: detail.customer_order_no,
-          warehouse_id: detail.warehouse_id,
-          warehouse_name: detail.warehouse_name,
           planned_ship_date: detail.planned_ship_date ? dayjs(detail.planned_ship_date) : undefined,
           shipping_address: detail.shipping_address,
           shipping_method: detail.shipping_method,
@@ -1185,8 +1187,6 @@ const ShipmentNoticesPage: React.FC = () => {
         customer_contact: detail.customer_contact,
         customer_phone: detail.customer_phone,
         customer_order_no: detail.customer_order_no,
-        warehouse_id: detail.warehouse_id,
-        warehouse_name: detail.warehouse_name,
         planned_ship_date: dayjs(),
         shipping_address: detail.shipping_address,
         shipping_method: detail.shipping_method,
@@ -1201,6 +1201,9 @@ const ShipmentNoticesPage: React.FC = () => {
               material_code: it.material_code || '',
               material_name: it.material_name || '',
               material_spec: it.material_spec || '',
+              material_model: it.material_model || '',
+              partner_material_code: it.partner_material_code || '',
+              partner_material_name: it.partner_material_name || '',
               material_unit: it.material_unit || defaultUnit,
               notice_quantity: Number(it.notice_quantity) || 0,
               unit_price: Number(it.unit_price) || 0,
@@ -1663,6 +1666,9 @@ const ShipmentNoticesPage: React.FC = () => {
               material_code: it.material_code || it.materialCode || '',
               material_name: it.material_name || it.materialName || '',
               material_spec: it.material_spec || '',
+              material_model: it.material_model || '',
+              partner_material_code: it.partner_material_code || '',
+              partner_material_name: it.partner_material_name || '',
               material_unit: it.material_unit || it.materialUnit || defaultUnit,
               notice_quantity: pushQty > 0 ? pushQty : orderQty,
               unit_price: Number(it.unit_price ?? it.unitPrice) || 0,
@@ -1685,6 +1691,7 @@ const ShipmentNoticesPage: React.FC = () => {
           customer_contact: order.customer_contact,
           customer_phone: order.customer_phone,
           customer_order_no: order.customer_order_no,
+          planned_ship_date: order.delivery_date ? dayjs(order.delivery_date) : undefined,
           shipping_address: order.shipping_address,
           shipping_method: order.shipping_method,
           currency_code: String((order as { currency_code?: string }).currency_code || (order as { currency?: string }).currency || 'CNY').trim().toUpperCase() || 'CNY',
@@ -1731,8 +1738,9 @@ const ShipmentNoticesPage: React.FC = () => {
       customer_name: custName,
       customer_contact: order.customer_contact || cust?.contactPerson || (cust as any)?.contact,
       customer_phone: order.customer_phone || cust?.phone,
-      // 客户订单号 / 发货方式随销售订单带到通知头
+      // 客户订单号 / 交期 / 发货方式随销售订单带到通知头
       customer_order_no: order.customer_order_no,
+      planned_ship_date: order.delivery_date ? dayjs(order.delivery_date) : undefined,
       shipping_address: order.shipping_address || cust?.address,
       shipping_method: order.shipping_method,
       currency_code: String(order.currency_code || order.currency || 'CNY').trim().toUpperCase() || 'CNY',
@@ -1750,6 +1758,9 @@ const ShipmentNoticesPage: React.FC = () => {
             material_code: it.material_code || it.materialCode || '',
             material_name: it.material_name || it.materialName || '',
             material_spec: it.material_spec || '',
+            material_model: it.material_model || '',
+            partner_material_code: it.partner_material_code || '',
+            partner_material_name: it.partner_material_name || '',
             material_unit: it.material_unit || it.materialUnit || defaultUnit,
             notice_quantity: orderQty,
             unit_price: Number((it.unit_price ?? it.unitPrice) || (order.items && order.items[index]?.unit_price)) || 0,
@@ -1799,6 +1810,15 @@ const ShipmentNoticesPage: React.FC = () => {
       material_name: String(it.material_name || '').trim(),
       material_spec: it.material_spec != null && String(it.material_spec).trim()
         ? String(it.material_spec).trim()
+        : undefined,
+      material_model: it.material_model != null && String(it.material_model).trim()
+        ? String(it.material_model).trim()
+        : undefined,
+      partner_material_code: it.partner_material_code != null && String(it.partner_material_code).trim()
+        ? String(it.partner_material_code).trim()
+        : undefined,
+      partner_material_name: it.partner_material_name != null && String(it.partner_material_name).trim()
+        ? String(it.partner_material_name).trim()
         : undefined,
       material_unit: String(it.material_unit || defaultUnit).trim() || defaultUnit,
       ...pickDocumentLineDualQuantityFields(it as Record<string, unknown>),
@@ -1851,10 +1871,6 @@ const ShipmentNoticesPage: React.FC = () => {
         customer_contact: standardValues.customer_contact ?? values.customer_contact,
         customer_phone: standardValues.customer_phone ?? values.customer_phone,
         customer_order_no: standardValues.customer_order_no ?? values.customer_order_no,
-        warehouse_id: values.warehouse_id != null && values.warehouse_id !== ''
-          ? Number(values.warehouse_id)
-          : undefined,
-        warehouse_name: values.warehouse_name || undefined,
         planned_ship_date: values.planned_ship_date ? formatDateTime(values.planned_ship_date, 'YYYY-MM-DD') : undefined,
         shipping_address: standardValues.shipping_address ?? values.shipping_address,
         shipping_method: standardValues.shipping_method ?? values.shipping_method,
@@ -1892,8 +1908,6 @@ const ShipmentNoticesPage: React.FC = () => {
             customer_name: customerName,
             customer_contact: values.customer_contact,
             customer_phone: values.customer_phone,
-            warehouse_id: values.warehouse_id,
-            warehouse_name: values.warehouse_name,
             planned_ship_date: values.planned_ship_date,
             shipping_address: values.shipping_address,
             currency_code: values.currency_code,
@@ -1937,8 +1951,6 @@ const ShipmentNoticesPage: React.FC = () => {
         customer_contact: standardValues.customer_contact ?? values.customer_contact,
         customer_phone: standardValues.customer_phone ?? values.customer_phone,
         customer_order_no: standardValues.customer_order_no ?? values.customer_order_no,
-        warehouse_id: standardValues.warehouse_id ?? values.warehouse_id,
-        warehouse_name: standardValues.warehouse_name ?? values.warehouse_name,
         planned_ship_date: values.planned_ship_date ? formatDateTime(values.planned_ship_date, 'YYYY-MM-DD') : undefined,
         shipping_address: standardValues.shipping_address ?? values.shipping_address,
         shipping_method: standardValues.shipping_method ?? values.shipping_method,
@@ -2227,14 +2239,6 @@ const ShipmentNoticesPage: React.FC = () => {
           </Row>
           <Row gutter={SALES_FORM_ROW_GUTTER} wrap={false}>
             <Col flex="1 1 0" style={{ minWidth: 0 }}>
-              <UniWarehouseSelect
-                name="warehouse_id"
-                label={t('app.kuaizhizao.shipmentNotice.outboundWarehouse')}
-                placeholder={t('app.kuaizhizao.shipmentNotice.selectOutboundWarehouse')}
-                onChange={(_, wh) => createFormRef.current?.setFieldsValue({ warehouse_name: wh?.name ?? '' })}
-              />
-            </Col>
-            <Col flex="1 1 0" style={{ minWidth: 0 }}>
               <ProFormDatePicker
                 name="planned_ship_date"
                 label={t('app.kuaizhizao.shipmentNotice.plannedShipDate')}
@@ -2276,7 +2280,6 @@ const ShipmentNoticesPage: React.FC = () => {
       </div>
       <ProFormText name="sales_order_code" hidden />
       <ProFormText name="customer_name" hidden />
-      <ProFormText name="warehouse_name" hidden />
       <ProFormText name="currency_code" hidden initialValue="CNY" />
       <ProForm.Item name="exchange_rate" hidden initialValue={1}>
         <InputNumber />
@@ -2540,14 +2543,6 @@ const ShipmentNoticesPage: React.FC = () => {
             <Col flex="1 1 0" style={{ minWidth: 0 }}>
               <ProFormText name="customer_phone" label={t('field.customer.phone')} placeholder={t('field.customer.phonePlaceholder')} />
             </Col>
-            <Col flex="1 1 0" style={{ minWidth: 0 }}>
-              <UniWarehouseSelect
-                name="warehouse_id"
-                label={t('app.kuaizhizao.shipmentNotice.outboundWarehouse')}
-                placeholder={t('app.kuaizhizao.shipmentNotice.selectOutboundWarehouse')}
-                onChange={(_, wh) => editFormRef.current?.setFieldsValue({ warehouse_name: wh?.name ?? '' })}
-              />
-            </Col>
           </Row>
           <Row gutter={SALES_FORM_ROW_GUTTER} wrap={false}>
             <Col flex="1 1 0" style={{ minWidth: 0 }}>
@@ -2590,7 +2585,6 @@ const ShipmentNoticesPage: React.FC = () => {
           </Row>
         </div>
       </div>
-      <ProFormText name="warehouse_name" hidden />
       <ProFormText name="customer_name" hidden />
       <ProFormText name="currency_code" hidden />
       <ProForm.Item name="exchange_rate" hidden>

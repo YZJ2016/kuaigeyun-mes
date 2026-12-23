@@ -16,6 +16,10 @@ import helpPagesRichZhReportCommon from './help-pages/rich/zh-CN/report-common';
 import helpPagesRichZhModuleCenters from './help-pages/rich/zh-CN/module-centers';
 
 export default {
+  "pages.dashboard.updateLog.entries.sales-order-line-customer-order-no.title": "销售订单明细可单独填写客户订单号",
+  "pages.dashboard.updateLog.entries.sales-order-line-customer-order-no.description": "销售订单每一行可以单独填写客户订单号；留空的行仍按表头取值，修改表头不再覆盖已经填过的行，下推发货与出库时按行的有效值带出。需重启后端并更新 Web 端。",
+  "pages.dashboard.updateLog.entries.shipment-notice-warehouse-at-notify.title": "发货通知在通知仓库时再选出库仓库",
+  "pages.dashboard.updateLog.entries.shipment-notice-warehouse-at-notify.description": "从销售订单下推或取单生成发货通知时，客户、联系人、电话、交期、客户订单号、发货方式、收货地址以及明细物料、规格、型号、数量和价格会带到新建页；新建和编辑发货通知不再填写仓库，出库仓库改在通知仓库时选择。需重启后端并更新 Web 端。",
   "pages.dashboard.updateLog.entries.group-master-data-distribution.title": "集团可按策略分配主数据",
   "pages.dashboard.updateLog.entries.group-master-data-distribution.description": "组织可标为普通公司、集团公司或子公司。管控型集团可以把物料、客户、供应商、系统账户和员工分配到子公司，并锁定一部分字段。分配动作收进列表的分配下拉，分配情况在详情页签查看。需重启后端并更新 Web 端。",
   "pages.dashboard.updateLog.entries.backup-worker-isolation.title": "数据备份只由生产 Worker 执行",

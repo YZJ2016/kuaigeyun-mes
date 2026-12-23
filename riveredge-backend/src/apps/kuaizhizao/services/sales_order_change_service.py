@@ -1217,6 +1217,7 @@ class SalesOrderChangeService(AppBaseService[SalesOrderChangeOrder]):
                         delivery_date=delivery,
                         notes=ch.notes,
                         customer_order_no=getattr(order, "customer_order_no", None),
+                        customer_order_no_is_explicit=False,
                     )
                     continue
 
@@ -1257,7 +1258,9 @@ class SalesOrderChangeService(AppBaseService[SalesOrderChangeOrder]):
             await svc._sync_sales_order_header_from_items(tenant_id, order.id)
             if header_customer_order_sync:
                 await SalesOrderItem.filter(
-                    tenant_id=tenant_id, sales_order_id=order.id
+                    tenant_id=tenant_id,
+                    sales_order_id=order.id,
+                    customer_order_no_is_explicit=False,
                 ).update(customer_order_no=order.customer_order_no)
 
             contract_id = getattr(order, "contract_id", None)

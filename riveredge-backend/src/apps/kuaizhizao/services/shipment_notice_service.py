@@ -633,6 +633,8 @@ class ShipmentNoticeService(AppBaseService[ShipmentNotice]):
                 exclude={
                     "items", "notice_code", "review_status", "price_type",
                     "skip_post_create_lifecycle",
+                    # 出库仓库只在「通知仓库」动作中写入；创建/编辑入参保留兼容但不再落库
+                    "warehouse_id", "warehouse_name",
                     # 业务员 / 部门在下方显式写入（请求体传了用请求体的，否则取来源订单）
                     *STAFF_SNAPSHOT_FIELDS,
                 },
@@ -768,6 +770,9 @@ class ShipmentNoticeService(AppBaseService[ShipmentNotice]):
                         "partner_material_code",
                         "partner_material_name",
                         "material_model",
+                        # 出库仓库只在「通知仓库」动作中写入，创建通知行不落仓库
+                        "warehouse_id",
+                        "warehouse_name",
                     },
                 )
                 spec = row.get("material_spec") or dump.get("material_spec")
@@ -986,7 +991,11 @@ class ShipmentNoticeService(AppBaseService[ShipmentNotice]):
         assert_shipment_notice_capability(notice_row, "update")
 
         async with in_transaction():
-            dump = notice_data.model_dump(exclude_unset=True, exclude={"notice_code"})
+            dump = notice_data.model_dump(
+                exclude_unset=True,
+                # 保存不得抹掉通知仓库环节已写入的仓库分配
+                exclude={"notice_code", "warehouse_id", "warehouse_name"},
+            )
             user_info = await self.get_user_info(updated_by)
             dump["updated_by"] = updated_by
             dump["updated_by_name"] = user_info["name"]
