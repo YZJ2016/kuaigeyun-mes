@@ -38,6 +38,16 @@ def test_multi_legacy_proportional():
     assert out[2] == Decimal("400.00")
 
 
+def test_mixed_explicit_allocations_keep_exact_and_assign_remainder():
+    out = attribute_invoice_total_to_sources(
+        Decimal("1000"),
+        [(1, Decimal("250")), (2, None)],
+        {1: Decimal("600"), 2: Decimal("400")},
+    )
+    assert out[1] == Decimal("250.00")
+    assert out[2] == Decimal("750.00")
+
+
 def test_encode_parse_roundtrip():
     notes = encode_relation_allocated_amount(Decimal("123.45"))
     assert parse_relation_allocated_amount(notes) == Decimal("123.45")

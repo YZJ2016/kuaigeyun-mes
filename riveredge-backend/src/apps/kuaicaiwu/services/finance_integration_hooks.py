@@ -143,6 +143,7 @@ async def link_finance_document_relation(
     target_code: Optional[str],
     relation_desc: str,
     created_by: int,
+    notes: Optional[str] = None,
 ) -> None:
     """建立业财单据关联。失败向上抛（spec 142）：关系未建成不得显示为成功。"""
     try:
@@ -164,6 +165,7 @@ async def link_finance_document_relation(
                 relation_type="source",
                 relation_mode="push",
                 relation_desc=relation_desc,
+                notes=notes,
             ),
             created_by=created_by,
         )

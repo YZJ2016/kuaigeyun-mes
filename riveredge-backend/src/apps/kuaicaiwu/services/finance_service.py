@@ -237,11 +237,37 @@ class PayableService(AppBaseService[Payable]):
         created_by: int,
         *,
         submit_review: bool = True,
+        receipt_link_source_ids: Optional[List[int]] = None,
     ) -> PayableResponse:
         """创建应付单。外层已有事务时须 submit_review=False，由调用方在提交后审核。"""
         is_enabled = await self.business_config_service.check_node_enabled(tenant_id, "payable")
         if not is_enabled:
             raise BusinessLogicError("应付账款节点未启用，无法创建应付单")
+
+        receipt_link_ids = sorted(
+            {int(x) for x in (receipt_link_source_ids or []) if int(x or 0) > 0}
+        )
+        if not receipt_link_ids and str(payable_data.source_type or "").strip() in {
+            "采购入库",
+            "purchase_receipt",
+            "PurchaseReceipt",
+        } and int(payable_data.source_id or 0) > 0:
+            receipt_link_ids = [int(payable_data.source_id)]
+
+        async def _link_existing_invoices(payable_obj: Any) -> None:
+            if not receipt_link_ids:
+                return
+            from apps.kuaicaiwu.services.purchase_order_finance_lifecycle import (
+                link_existing_purchase_invoices_to_receipt_payable,
+            )
+
+            await link_existing_purchase_invoices_to_receipt_payable(
+                tenant_id,
+                payable=payable_obj,
+                receipt_ids=receipt_link_ids,
+                created_by=created_by,
+            )
+
         if not _skip_finance_source_idempotency(payable_data.source_type, payable_data.source_id):
             existing = await Payable.get_or_none(
                 tenant_id=tenant_id,
@@ -250,6 +276,7 @@ class PayableService(AppBaseService[Payable]):
                 deleted_at__isnull=True,
             )
             if existing:
+                await _link_existing_invoices(existing)
                 return PayableResponse.model_validate(existing)
         user_info = await self.get_user_info(created_by)
         create_fields = payable_data.model_dump(
@@ -296,6 +323,7 @@ class PayableService(AppBaseService[Payable]):
                         review_status="草稿",
                         **create_fields,
                     )
+                    await _link_existing_invoices(payable)
                     await self.accounting_event_service.record_event(
                         tenant_id=tenant_id,
                         event_type="PAYABLE_CREATED",

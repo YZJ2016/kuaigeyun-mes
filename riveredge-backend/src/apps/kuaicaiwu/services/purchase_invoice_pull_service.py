@@ -451,12 +451,19 @@ class PurchaseInvoicePullService(AppBaseService[PurchaseInvoice]):
             source_id__in=payable_ids,
             target_type="purchase_invoice",
         ).all()
+        reverse_seed_relations = await DocumentRelation.filter(
+            tenant_id=tenant_id,
+            source_type="purchase_invoice",
+            target_type="payable",
+            target_id__in=payable_ids,
+        ).all()
         invoice_ids = sorted(
             {int(r.target_id) for r in seed_relations if r.target_id}
+            | {int(r.source_id) for r in reverse_seed_relations if r.source_id}
         )
 
-        by_invoice: Dict[int, List[DocumentRelation]] = defaultdict(list)
-        all_source_ids: set[int] = set()
+        entries_by_invoice: Dict[int, Dict[int, Optional[Decimal]]] = defaultdict(dict)
+        endpoint_ids: set[int] = set()
         if invoice_ids:
             full_relations = await DocumentRelation.filter(
                 tenant_id=tenant_id,
@@ -467,8 +474,29 @@ class PurchaseInvoicePullService(AppBaseService[PurchaseInvoice]):
             for rel in full_relations:
                 if not rel.target_id or not rel.source_id:
                     continue
-                by_invoice[int(rel.target_id)].append(rel)
-                all_source_ids.add(int(rel.source_id))
+                invoice_id = int(rel.target_id)
+                payable_id = int(rel.source_id)
+                entries_by_invoice[invoice_id][payable_id] = parse_relation_allocated_amount(
+                    getattr(rel, "notes", None)
+                )
+                endpoint_ids.add(payable_id)
+
+            full_reverse_relations = await DocumentRelation.filter(
+                tenant_id=tenant_id,
+                source_type="purchase_invoice",
+                source_id__in=invoice_ids,
+                target_type="payable",
+            ).all()
+            for rel in full_reverse_relations:
+                if not rel.target_id or not rel.source_id:
+                    continue
+                invoice_id = int(rel.source_id)
+                payable_id = int(rel.target_id)
+                reverse_amount = parse_relation_allocated_amount(getattr(rel, "notes", None))
+                existing_amount = entries_by_invoice[invoice_id].get(payable_id)
+                if payable_id not in entries_by_invoice[invoice_id] or existing_amount is None:
+                    entries_by_invoice[invoice_id][payable_id] = reverse_amount
+                endpoint_ids.add(payable_id)
 
         inv_map: Dict[int, PurchaseInvoice] = {}
         if invoice_ids:
@@ -479,7 +507,7 @@ class PurchaseInvoicePullService(AppBaseService[PurchaseInvoice]):
             ).exclude(status__in=list(self._EXCLUDED_INVOICE_STATUSES))
             inv_map = {int(inv.id): inv for inv in linked}
 
-        doc_id_list = sorted(all_source_ids | id_set)
+        doc_id_list = sorted(endpoint_ids | id_set)
         doc_totals: Dict[int, Decimal] = {
             int(row["id"]): Decimal(str(row.get("total_amount") or 0))
             for row in await Payable.filter(
@@ -487,17 +515,14 @@ class PurchaseInvoicePullService(AppBaseService[PurchaseInvoice]):
             ).values("id", "total_amount")
         } if doc_id_list else {}
 
-        for iid, rels in by_invoice.items():
+        for iid, entries_by_payable in entries_by_invoice.items():
             inv = inv_map.get(iid)
             if not inv:
                 continue
-            counted_invoice_ids.add(iid)
-            entries = [
-                (int(r.source_id), parse_relation_allocated_amount(getattr(r, "notes", None)))
-                for r in rels
-            ]
+            entries = list(entries_by_payable.items())
             if not entries:
                 continue
+            counted_invoice_ids.add(iid)
             attributed = attribute_invoice_total_to_sources(
                 purchase_invoice_occupancy_amount(inv),
                 entries,
@@ -524,13 +549,33 @@ class PurchaseInvoicePullService(AppBaseService[PurchaseInvoice]):
                 target_type="purchase_invoice",
                 target_id__in=direct_ids,
             ).all()
-            direct_by_invoice: Dict[int, List[DocumentRelation]] = defaultdict(list)
+            extra_reverse_rels = await DocumentRelation.filter(
+                tenant_id=tenant_id,
+                source_type="purchase_invoice",
+                source_id__in=direct_ids,
+                target_type="payable",
+            ).all()
+            direct_by_invoice: Dict[int, Dict[int, Optional[Decimal]]] = defaultdict(dict)
             extra_source_ids: set[int] = set()
             for rel in extra_rels:
                 if not rel.target_id or not rel.source_id:
                     continue
-                direct_by_invoice[int(rel.target_id)].append(rel)
-                extra_source_ids.add(int(rel.source_id))
+                invoice_id = int(rel.target_id)
+                payable_id = int(rel.source_id)
+                direct_by_invoice[invoice_id][payable_id] = parse_relation_allocated_amount(
+                    getattr(rel, "notes", None)
+                )
+                extra_source_ids.add(payable_id)
+            for rel in extra_reverse_rels:
+                if not rel.target_id or not rel.source_id:
+                    continue
+                invoice_id = int(rel.source_id)
+                payable_id = int(rel.target_id)
+                reverse_amount = parse_relation_allocated_amount(getattr(rel, "notes", None))
+                existing_amount = direct_by_invoice[invoice_id].get(payable_id)
+                if payable_id not in direct_by_invoice[invoice_id] or existing_amount is None:
+                    direct_by_invoice[invoice_id][payable_id] = reverse_amount
+                extra_source_ids.add(payable_id)
             extra_doc_totals: Dict[int, Decimal] = {
                 int(row["id"]): Decimal(str(row.get("total_amount") or 0))
                 for row in await Payable.filter(
@@ -539,15 +584,9 @@ class PurchaseInvoicePullService(AppBaseService[PurchaseInvoice]):
             } if extra_source_ids else {}
             for inv in pending_direct:
                 iid = int(inv.id)
-                rels = direct_by_invoice.get(iid) or []
-                if rels:
-                    entries = [
-                        (
-                            int(r.source_id),
-                            parse_relation_allocated_amount(getattr(r, "notes", None)),
-                        )
-                        for r in rels
-                    ]
+                entries_by_payable = direct_by_invoice.get(iid) or {}
+                if entries_by_payable:
+                    entries = list(entries_by_payable.items())
                     attributed = attribute_invoice_total_to_sources(
                         purchase_invoice_occupancy_amount(inv),
                         entries,

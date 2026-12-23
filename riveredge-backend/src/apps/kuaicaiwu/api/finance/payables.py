@@ -115,7 +115,13 @@ async def create_payable(
 
         payable_data = PayableCreate.model_validate(create_payload)
         payable = await payable_service.create_payable(
-            tenant_id, payable_data, current_user.id, submit_review=False
+            tenant_id,
+            payable_data,
+            current_user.id,
+            submit_review=False,
+            receipt_link_source_ids=(
+                pull_source_ids if pull_source_type == "purchase_receipt" else None
+            ),
         )
 
         if pull_preview and pull_source_type and pull_source_ids:

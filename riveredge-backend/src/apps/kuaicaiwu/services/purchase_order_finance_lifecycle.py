@@ -432,6 +432,259 @@ async def compute_purchase_order_finance_lifecycle(
     )[int(order_id)]
 
 
+async def _collect_receipt_invoice_evidence(
+    tenant_id: int,
+    receipt_ids: Sequence[int],
+    *,
+    candidate_invoice_ids: Optional[Sequence[int]] = None,
+) -> Tuple[Set[int], Dict[Tuple[int, int], Decimal], Set[Tuple[int, int]]]:
+    """按入库单收集既有发票证据；返回发票 ID、(发票, 入库) 精确归属金额与归属证据。"""
+    from apps.kuaicaiwu.models.purchase_invoice_item import PurchaseInvoiceItem
+    from apps.kuaicaiwu.services.invoice_source_allocation import parse_relation_allocated_amount
+    from apps.kuaizhizao.models.document_relation import DocumentRelation
+
+    ids = sorted({int(x) for x in receipt_ids if int(x or 0) > 0})
+    invoice_ids: Set[int] = set()
+    allocated: Dict[Tuple[int, int], Decimal] = {}
+    evidence_pairs: Set[Tuple[int, int]] = set()
+    if not ids:
+        return invoice_ids, allocated, evidence_pairs
+
+    detail_query = PurchaseInvoiceItem.filter(
+        tenant_id=tenant_id,
+        source_doc_type__in=["purchase_receipt", "PurchaseReceipt", "采购入库"],
+        deleted_at__isnull=True,
+    )
+    if candidate_invoice_ids is None:
+        detail_query = detail_query.filter(source_doc_id__in=ids)
+    else:
+        detail_query = detail_query.filter(
+            purchase_invoice_id__in=[int(x) for x in candidate_invoice_ids]
+        )
+    detail_rows = await detail_query.all()
+    detail_keys: Set[Tuple[int, int]] = set()
+    for row in detail_rows:
+        invoice_id = int(getattr(row, "purchase_invoice_id", 0) or 0)
+        receipt_id = int(getattr(row, "source_doc_id", 0) or 0)
+        if invoice_id <= 0 or receipt_id <= 0:
+            continue
+        invoice_ids.add(invoice_id)
+        key = (invoice_id, receipt_id)
+        evidence_pairs.add(key)
+        detail_keys.add(key)
+        gross = Decimal(str(getattr(row, "amount", 0) or 0)) + Decimal(
+            str(getattr(row, "tax_amount", 0) or 0)
+        )
+        allocated[key] = allocated.get(key, Decimal("0")) + gross
+
+    rel_query = DocumentRelation.filter(
+        tenant_id=tenant_id,
+        source_type="purchase_receipt",
+        target_type="purchase_invoice",
+    )
+    if candidate_invoice_ids is None:
+        rel_query = rel_query.filter(source_id__in=ids)
+    else:
+        rel_query = rel_query.filter(
+            target_id__in=[int(x) for x in candidate_invoice_ids]
+        )
+    rel_rows = await rel_query.all()
+    for rel in rel_rows:
+        invoice_id = int(getattr(rel, "target_id", 0) or 0)
+        receipt_id = int(getattr(rel, "source_id", 0) or 0)
+        if invoice_id <= 0 or receipt_id <= 0:
+            continue
+        invoice_ids.add(invoice_id)
+        key = (invoice_id, receipt_id)
+        evidence_pairs.add(key)
+        explicit = parse_relation_allocated_amount(getattr(rel, "notes", None))
+        if explicit is not None and key not in detail_keys:
+            allocated[key] = explicit
+    return invoice_ids, allocated, evidence_pairs
+
+
+async def _mark_receipt_payable_invoice_received(
+    tenant_id: int,
+    *,
+    payable: Any,
+    invoice: Any,
+    created_by: int,
+) -> None:
+    """发票关联成立后回写应付收票标记；已完整时重复调用不再写审计时间。"""
+    from apps.common.audit_actor import operator_name_from_user
+    from apps.kuaicaiwu.models.payable import Payable
+    from infra.models.user import User
+
+    invoice_number = str(getattr(invoice, "invoice_number", "") or "").strip()
+    need_invoice_number = not str(getattr(payable, "invoice_number", "") or "").strip() and bool(invoice_number)
+    if bool(getattr(payable, "invoice_received", False)) and not need_invoice_number:
+        return
+
+    actor_id = int(created_by or 0) if int(created_by or 0) > 0 else 1
+    user = await User.get_or_none(id=actor_id, tenant_id=tenant_id)
+    update: Dict[str, Any] = {
+        "invoice_received": True,
+        "updated_by": actor_id,
+        "updated_by_name": operator_name_from_user(user) or "系统",
+    }
+    if need_invoice_number:
+        update["invoice_number"] = invoice_number
+    await Payable.filter(tenant_id=tenant_id, id=int(payable.id)).update(**update)
+    payable.invoice_received = True
+    payable.updated_by = actor_id
+    payable.updated_by_name = update["updated_by_name"]
+    if need_invoice_number:
+        payable.invoice_number = invoice_number
+
+
+async def _link_invoice_to_receipt_payable(
+    tenant_id: int,
+    *,
+    invoice: Any,
+    payable: Any,
+    created_by: int,
+    allocated_amount: Optional[Decimal] = None,
+    relation_desc: str,
+) -> bool:
+    """建立发票→入库应付关联；任一方向已有关联时不重复建行。"""
+    from apps.kuaicaiwu.services.finance_integration_hooks import link_finance_document_relation
+    from apps.kuaicaiwu.services.invoice_source_allocation import encode_relation_allocated_amount
+    from apps.kuaizhizao.models.document_relation import DocumentRelation
+
+    invoice_id = int(invoice.id)
+    payable_id = int(payable.id)
+    exists = await DocumentRelation.get_or_none(
+        tenant_id=tenant_id,
+        source_type="purchase_invoice",
+        source_id=invoice_id,
+        target_type="payable",
+        target_id=payable_id,
+    )
+    if not exists:
+        exists = await DocumentRelation.get_or_none(
+            tenant_id=tenant_id,
+            source_type="payable",
+            source_id=payable_id,
+            target_type="purchase_invoice",
+            target_id=invoice_id,
+        )
+    created = False
+    if not exists:
+        await link_finance_document_relation(
+            tenant_id=tenant_id,
+            source_type="purchase_invoice",
+            source_id=invoice_id,
+            source_code=str(getattr(invoice, "invoice_code", "") or invoice_id),
+            target_type="payable",
+            target_id=payable_id,
+            target_code=str(getattr(payable, "payable_code", "") or payable_id),
+            relation_desc=relation_desc,
+            created_by=created_by,
+            notes=(
+                encode_relation_allocated_amount(allocated_amount)
+                if allocated_amount is not None
+                else None
+            ),
+        )
+        created = True
+    await _mark_receipt_payable_invoice_received(
+        tenant_id,
+        payable=payable,
+        invoice=invoice,
+        created_by=created_by,
+    )
+    return created
+
+
+async def link_existing_purchase_invoices_to_receipt_payable(
+    tenant_id: int,
+    *,
+    payable: Any,
+    receipt_ids: Sequence[int],
+    created_by: int,
+) -> int:
+    """入库应付创建/补立后，回填已存在采购发票关联。
+
+    只补 DocumentRelation 与应付收票标记，不重写入库行收票占用；发票先开后立应付时，
+    明细/汇总占用已在发票创建路径落账，重复写会造成二次占用。
+    """
+    from apps.kuaicaiwu.models.purchase_invoice import PurchaseInvoice
+    from apps.kuaizhizao.models.purchase_receipt import PurchaseReceipt
+
+    normalized_receipt_ids = sorted({int(x) for x in receipt_ids if int(x or 0) > 0})
+    if not normalized_receipt_ids:
+        return 0
+
+    invoice_ids, allocated_by_pair, evidence_pairs = await _collect_receipt_invoice_evidence(
+        tenant_id, normalized_receipt_ids
+    )
+    receipts = await PurchaseReceipt.filter(
+        tenant_id=tenant_id,
+        id__in=normalized_receipt_ids,
+        deleted_at__isnull=True,
+    ).all()
+    order_ids = sorted(
+        {
+            int(getattr(row, "purchase_order_id", 0) or 0)
+            for row in receipts
+            if int(getattr(row, "purchase_order_id", 0) or 0) > 0
+        }
+    )
+    for order_id in order_ids:
+        invoice_ids.update(await _invoice_ids_for_purchase_order(tenant_id, order_id))
+    if not invoice_ids:
+        return 0
+
+    # 订单候选发票可能只属于同订单的另一张入库。第二轮按候选发票全量取入库证据，
+    # 避免把明确归属入库 A 的发票按比例误挂到入库 B 的应付。
+    (
+        evidence_invoice_ids,
+        allocated_by_pair,
+        evidence_pairs,
+    ) = await _collect_receipt_invoice_evidence(
+        tenant_id,
+        normalized_receipt_ids,
+        candidate_invoice_ids=sorted(invoice_ids),
+    )
+    invoice_ids.update(evidence_invoice_ids)
+
+    invoices = await PurchaseInvoice.filter(
+        tenant_id=tenant_id,
+        id__in=sorted(invoice_ids),
+        deleted_at__isnull=True,
+    ).exclude(status__in=list(_EXCLUDED_INVOICE_STATUSES)).all()
+    linked_invoice_count = 0
+    for invoice in sorted(invoices, key=lambda row: int(row.id)):
+        invoice_id = int(invoice.id)
+        evidenced_receipt_ids = {
+            rid for (iid, rid) in evidence_pairs if iid == invoice_id
+        }
+        if evidenced_receipt_ids and not (
+            evidenced_receipt_ids & set(normalized_receipt_ids)
+        ):
+            continue
+        exact_amounts = [
+            amount
+            for (iid, rid), amount in allocated_by_pair.items()
+            if iid == invoice_id and rid in normalized_receipt_ids
+        ]
+        allocated_amount = (
+            sum(exact_amounts, Decimal("0")).quantize(_money_scale())
+            if exact_amounts
+            else None
+        )
+        await _link_invoice_to_receipt_payable(
+            tenant_id,
+            invoice=invoice,
+            payable=payable,
+            created_by=created_by,
+            allocated_amount=allocated_amount,
+            relation_desc="入库应付补关联既有采购发票",
+        )
+        linked_invoice_count += 1
+    return linked_invoice_count
+
+
 async def link_purchase_invoice_to_order_receipt_payables(
     tenant_id: int,
     *,
@@ -442,40 +695,48 @@ async def link_purchase_invoice_to_order_receipt_payables(
 ) -> None:
     """从采购订单开进项发票后，关联同订单入库应付，全链路 PI→PY→PK 可串联。"""
     from apps.kuaicaiwu.models.payable import Payable
-    from apps.kuaicaiwu.services.finance_integration_hooks import link_finance_document_relation
+    from apps.kuaicaiwu.models.purchase_invoice import PurchaseInvoice
+
     receipt_ids = await _receipt_ids_for_purchase_order(tenant_id, int(purchase_order_id))
     if not receipt_ids:
         return
+
+    invoice = await PurchaseInvoice.get_or_none(
+        tenant_id=tenant_id,
+        id=int(invoice_id),
+        deleted_at__isnull=True,
+    )
+    if not invoice or str(getattr(invoice, "status", "") or "").strip() in _EXCLUDED_INVOICE_STATUSES:
+        return
+    if not str(getattr(invoice, "invoice_code", "") or "").strip():
+        invoice.invoice_code = invoice_code
 
     payables = await Payable.filter(
         tenant_id=tenant_id,
         source_id__in=list(receipt_ids),
         deleted_at__isnull=True,
     ).all()
-    from apps.kuaizhizao.models.document_relation import DocumentRelation
-
+    _, allocated_by_pair, evidence_pairs = await _collect_receipt_invoice_evidence(
+        tenant_id,
+        sorted(receipt_ids),
+        candidate_invoice_ids=[int(invoice_id)],
+    )
+    evidenced_receipt_ids = {
+        rid for (iid, rid) in evidence_pairs if iid == int(invoice_id)
+    }
     for payable in payables:
         if str(getattr(payable, "source_type", "") or "").strip() not in _RECEIPT_PAYABLE_SOURCE_TYPES:
             continue
-        exists = await DocumentRelation.get_or_none(
-            tenant_id=tenant_id,
-            source_type="purchase_invoice",
-            source_id=int(invoice_id),
-            target_type="payable",
-            target_id=int(payable.id),
-        )
-        if exists:
+        receipt_id = int(getattr(payable, "source_id", 0) or 0)
+        if evidenced_receipt_ids and receipt_id not in evidenced_receipt_ids:
             continue
-        await link_finance_document_relation(
-            tenant_id=tenant_id,
-            source_type="purchase_invoice",
-            source_id=int(invoice_id),
-            source_code=invoice_code,
-            target_type="payable",
-            target_id=int(payable.id),
-            target_code=str(payable.payable_code or payable.id),
-            relation_desc="采购订单进项发票关联入库应付",
+        await _link_invoice_to_receipt_payable(
+            tenant_id,
+            invoice=invoice,
+            payable=payable,
             created_by=created_by,
+            allocated_amount=allocated_by_pair.get((int(invoice_id), receipt_id)),
+            relation_desc="采购订单进项发票关联入库应付",
         )
 
 

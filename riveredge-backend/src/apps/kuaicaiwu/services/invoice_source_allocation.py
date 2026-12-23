@@ -61,6 +61,35 @@ def attribute_invoice_total_to_sources(
     if all(explicit is not None for _, explicit in source_entries):
         return {int(sid): _q(explicit) for sid, explicit in source_entries}
 
+    fixed_entries = [
+        (int(sid), _q(explicit))
+        for sid, explicit in source_entries
+        if explicit is not None
+    ]
+    missing_entries = [
+        (int(sid), explicit)
+        for sid, explicit in source_entries
+        if explicit is None
+    ]
+    if fixed_entries and missing_entries:
+        fixed_sum = sum((amount for _, amount in fixed_entries), Decimal("0"))
+        remaining = _q(total - fixed_sum)
+        out = dict(fixed_entries)
+        if len(missing_entries) == 1:
+            out[int(missing_entries[0][0])] = remaining
+        elif remaining > 0:
+            out.update(
+                attribute_invoice_total_to_sources(
+                    remaining,
+                    missing_entries,
+                    source_document_totals,
+                )
+            )
+        else:
+            for sid, _ in missing_entries:
+                out[int(sid)] = Decimal("0.00")
+        return out
+
     weights: List[Tuple[int, Decimal]] = []
     for sid, _explicit in source_entries:
         w = _q(source_document_totals.get(int(sid), Decimal("0")))
