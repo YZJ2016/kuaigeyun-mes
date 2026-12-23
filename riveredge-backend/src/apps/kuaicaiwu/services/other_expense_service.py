@@ -29,7 +29,7 @@ from apps.kuaicaiwu.services.other_expense_audit_service import (
 )
 from apps.kuaicaiwu.services.finance_voucher_codes import allocate_other_expense_code
 from core.utils.timezone_utils import resolve_business_datetime
-from infra.exceptions.exceptions import NotFoundError, ValidationError
+from infra.exceptions.exceptions import AuthorizationError, NotFoundError, ValidationError
 
 
 class OtherExpenseService(AppBaseService[OtherExpense]):
@@ -85,6 +85,36 @@ class OtherExpenseService(AppBaseService[OtherExpense]):
         if row is None:
             raise ValidationError(f"所选{label}不存在")
         return kind
+
+    @staticmethod
+    async def _validate_expense_department_reference(
+        tenant_id: int,
+        department_id: Optional[int],
+        user_id: int,
+    ) -> None:
+        """支出单部门必须是有引用权限的当前租户启用部门。"""
+        if not department_id:
+            return
+        from core.services.authorization.access_control_service import AccessControlService
+
+        decision = await AccessControlService.check_reference_display(
+            user_id=int(user_id),
+            tenant_id=tenant_id,
+            resource_key="system:department",
+            host_resource="kuaicaiwu:other-expense",
+        )
+        if not decision.allowed:
+            raise AuthorizationError("无权引用部门")
+        from core.models.department import Department
+
+        row = await Department.get_or_none(
+            tenant_id=tenant_id,
+            id=int(department_id),
+            is_active=True,
+            deleted_at__isnull=True,
+        )
+        if row is None:
+            raise ValidationError("所选部门不存在或已停用")
 
     async def _sum_and_validate_lines(
         self,
@@ -478,6 +508,9 @@ class OtherExpenseService(AppBaseService[OtherExpense]):
             counterparty_id=data.counterparty_id,
             counterparty_name=data.counterparty_name,
         )
+        await self._validate_expense_department_reference(
+            tenant_id, data.department_id, created_by
+        )
         if counterparty_kind in ("supplier", "employee") and str(data.payment_method or "").strip() == BANK_TRANSFER_PAYMENT_METHOD:
             assert_supplier_payee_account(
                 payment_method=data.payment_method,
@@ -708,6 +741,13 @@ class OtherExpenseService(AppBaseService[OtherExpense]):
             counterparty_id=dump.get("counterparty_id", head.counterparty_id),
             counterparty_name=dump.get("counterparty_name", head.counterparty_name),
         )
+        next_department_id = dump.get("department_id", head.department_id)
+        if int(next_department_id or 0) != int(head.department_id or 0):
+            await self._validate_expense_department_reference(
+                tenant_id,
+                next_department_id,
+                updated_by,
+            )
         merged_payment_method = dump.get("payment_method", head.payment_method)
         if (
             merged_counterparty_kind in ("supplier", "employee")

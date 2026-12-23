@@ -89,6 +89,7 @@ export const SUPPLIER_REFERENCE = 'master-data:supply-chain:supplier'
 export const CUSTOMER_REFERENCE = 'master-data:supply-chain:customer'
 export const USER_REFERENCE = 'system:user'
 export const EMPLOYEE_REFERENCE = 'kuaioa:employee'
+export const DEPARTMENT_REFERENCE = 'system:department'
 
 /** 引用资源展示搜索，供供应商、客户、职员和领款人使用。 */
 export async function referenceSearch(resource: string, hostResource: string, keyword: string, page: number, pageSize: number, isActive: boolean): Promise<UTSJSONObject | null> {

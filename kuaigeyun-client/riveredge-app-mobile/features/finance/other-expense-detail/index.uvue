@@ -8,6 +8,7 @@
 			<text class="title">{{ docTitle }}</text>
 			<text class="sub">{{ docSub }}</text>
 			<text v-if="docMeta != ''" class="sub">{{ docMeta }}</text>
+			<text v-if="departmentText != ''" class="sub">部门 {{ departmentText }}</text>
 			<text v-if="notesText != ''" class="sub">备注 {{ notesText }}</text>
 		</view>
 		<text v-if="items.length > 0" class="section">费用明细</text>
@@ -72,6 +73,7 @@
 		])
 	})
 
+	const departmentText = computed((): string => fieldText(doc.value, 'department_name'))
 	const notesText = computed((): string => fieldText(doc.value, 'notes'))
 
 	const submitVisible = computed((): boolean => {

@@ -12,8 +12,7 @@
 			<text class="label">往来对象</text>
 			<input class="field" v-model="counterpartyName" :disabled="loading || submitting" placeholder="往来对象名称" />
 		</view>
-		<sheet-picker v-if="departmentOptions.length > 1" title="部门" label="部门" :options="departmentSheetOptions" :selected-id="departmentId" :selection-text="departmentName" :searchable="false" :disabled="loading || submitting" @choose="chooseDepartment" />
-		<text v-if="departmentOptions.length <= 1 && departmentName != ''" class="label">部门：{{ departmentName }}</text>
+		<sheet-picker title="部门" label="部门" :options="departmentSheetOptions" :selected-id="departmentId" :selection-text="departmentName" :loading="departmentLoading" :appending="departmentAppending" :total="departmentTotal" :error="departmentError" empty-title="没有可引用部门" :disabled="loading || submitting" @open="openDepartments" @search="onDepartmentSearch" @more="loadMoreDepartments" @choose="chooseDepartment" />
 		<sheet-picker v-if="accountRequired" title="收款账户" label="收款账户" :options="accountSheetOptions" :selected-id="accountId" :selection-text="accountText" :loading="accountLoading" :error="accountError" :empty-title="accountEmptyTitle" :searchable="false" :disabled="loading || submitting || counterpartyId <= 0" @open="openPayeeAccounts" @choose="choosePayeeAccount" />
 		<sheet-picker v-if="isEmployeeAdvance" title="领款人" label="领款人" :options="payeeSheetOptions" :selected-id="payeeId" :selection-text="payeeName" :loading="payeeLoading" :appending="payeeAppending" :total="payeeTotal" :error="payeeError" empty-title="没有可选领款人" :disabled="loading || submitting" @open="openPayees" @search="onPayeeSearch" @more="loadMorePayees" @choose="choosePayee" />
 		<text class="label">备注</text>
@@ -63,6 +62,7 @@
 		ExpenseCategoryOption,
 		PayeeAccount,
 		CUSTOMER_REFERENCE,
+		DEPARTMENT_REFERENCE,
 		EMPLOYEE_REFERENCE,
 		EXPENSE_CATEGORIES,
 		OTHER_EXPENSES,
@@ -143,7 +143,13 @@
 	const amount = ref('')
 	const description = ref('')
 	const lines = ref<DraftLine[]>([])
-	const departmentOptions = ref<MembershipDepartment[]>([])
+	const departmentRows = ref<UTSJSONObject[]>([])
+	const departmentKeyword = ref('')
+	const departmentPage = ref(1)
+	const departmentTotal = ref(0)
+	const departmentLoading = ref(false)
+	const departmentAppending = ref(false)
+	const departmentError = ref('')
 	const departmentId = ref(0)
 	const departmentName = ref('')
 	const hint = ref('')
@@ -155,7 +161,8 @@
 	const savingSubmit = ref(false)
 	const submitting = computed((): boolean => savingDraft.value || savingSubmit.value)
 	let categoryTicket = 0
-	let departmentLoaded = false
+	let membershipLoaded = false
+	let departmentTicket = 0
 	let originalLoading = false
 
 	const counterpartyRows = ref<UTSJSONObject[]>([])
@@ -251,9 +258,9 @@
 
 	const departmentSheetOptions = computed((): SheetOption[] => {
 		const rows : SheetOption[] = []
-		for (let i = 0; i < departmentOptions.value.length; i++) {
-			const item = departmentOptions.value[i]
-			rows.push(sheetOption(item.id, item.name, item.isPrimary ? '主部门' : ''))
+		for (let i = 0; i < departmentRows.value.length; i++) {
+			const item = departmentRows.value[i]
+			rows.push(sheetOption(fieldId(item), referenceDisplayText(item), fieldText(item, 'code')))
 		}
 		return rows
 	})
@@ -693,12 +700,11 @@
 		lines.value.splice(index, 1)
 	}
 
-	async function loadDepartments() : Promise<void> {
-		if (departmentLoaded) { return }
-		departmentLoaded = true
+	async function loadMembershipDepartments() : Promise<void> {
+		if (editId.value > 0 || membershipLoaded) { return }
+		membershipLoaded = true
 		try {
 			const list = await fetchMyMembershipDepartments()
-			departmentOptions.value = list
 			if (departmentId.value <= 0) {
 				const auto = automaticMembershipDepartment(list)
 				if (auto != null) {
@@ -711,12 +717,69 @@
 		}
 	}
 
+	async function loadDepartmentCandidates(reset : boolean) : Promise<void> {
+		const mine = departmentTicket + 1
+		departmentTicket = mine
+		if (reset) {
+			departmentPage.value = 1
+			departmentLoading.value = true
+		} else {
+			departmentAppending.value = true
+		}
+		departmentError.value = ''
+		try {
+			const body = await referenceSearch(DEPARTMENT_REFERENCE, REFERENCE_HOST_OTHER_EXPENSE, departmentKeyword.value, departmentPage.value, 50, true)
+			if (departmentTicket != mine) { return }
+			const rawRows = body == null ? null : (body as UTSJSONObject).getArray('items')
+			const next : UTSJSONObject[] = []
+			if (!reset) {
+				for (let i = 0; i < departmentRows.value.length; i++) {
+					next.push(departmentRows.value[i])
+				}
+			}
+			if (rawRows != null) {
+				for (let i = 0; i < rawRows.length; i++) {
+					const item = rawRows[i]
+					if (item instanceof UTSJSONObject) {
+						next.push(item as UTSJSONObject)
+					}
+				}
+			}
+			departmentRows.value = next
+			departmentTotal.value = body == null ? next.length : fieldNumber(body, 'total')
+		} catch (err) {
+			if (departmentTicket != mine) { return }
+			departmentError.value = errorText(err)
+		}
+		if (departmentTicket != mine) { return }
+		departmentLoading.value = false
+		departmentAppending.value = false
+	}
+
+	function openDepartments() : void {
+		if (departmentRows.value.length == 0 && !departmentLoading.value) {
+			loadDepartmentCandidates(true)
+		}
+	}
+
+	function onDepartmentSearch(keyword : string) : void {
+		departmentKeyword.value = keyword
+		loadDepartmentCandidates(true)
+	}
+
+	function loadMoreDepartments() : void {
+		if (departmentLoading.value || departmentAppending.value) { return }
+		if (departmentRows.value.length >= departmentTotal.value) { return }
+		departmentPage.value += 1
+		loadDepartmentCandidates(false)
+	}
+
 	function chooseDepartment(index : number) : void {
 		if (loading.value || submitting.value) { return }
-		if (index < 0 || index >= departmentOptions.value.length) { return }
-		const row = departmentOptions.value[index]
-		departmentId.value = row.id
-		departmentName.value = row.name
+		if (index < 0 || index >= departmentRows.value.length) { return }
+		const row = departmentRows.value[index]
+		departmentId.value = fieldId(row)
+		departmentName.value = referenceDisplayText(row)
 	}
 
 	function setMethodByName(name : string) : void {
@@ -959,7 +1022,7 @@
 		if (categories.value.length == 0) {
 			loadCategories()
 		}
-		loadDepartments()
+		loadMembershipDepartments()
 		loadSettled.value = true
 	})
 </script>
