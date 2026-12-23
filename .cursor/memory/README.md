@@ -156,6 +156,10 @@ Grep 建议：在 `.cursor/memory/` 搜任务里的组件名、权限码、`sour
 | 销售订单列表慢、菜单销售订单徽章不显示 | `features/sales-order-list-perf-menu-badge.md` |
 | 销售出库回写已交数量、同物料多行不分配、表头挂出库出现在物料页 | `features/sales-delivery-order-line-writeback.md` |
 | 销售订单行客户订单号、customer_order_no_is_explicit、发货通知不选仓库、通知仓库时选仓 | `features/sales-line-customer-order-no.md` |
+| 对账单双单价、打印精简列、客户订单号末列、对账 PDF 打印 | `features/partner-statement-pricing-print-contract.md` |
+| 备份上传撑断、transfer_id、下载进度保护、备份进度局部刷新 | `features/backup-transfer-progress.md` |
+| 后补应付挂已收发票、PI→PY→PK、allocated_amount、收票占用重复 | `features/purchase-payable-existing-invoices.md` |
+| 手机其他费用类别、可引用部门、reference-display 部门 | `features/mobile-expense-reference-department.md` |
 | 角色同步创建职位、职位代码已存在 | `features/role-create-position-reuse-code.md` |
 | 角色关联用户搜索、添加关联用户、searchUserDisplay keyword | `features/role-linked-user-search.md` |
 | SOP 配错物料、工序兜底、QC 分域 | `features/sop-shopfloor-match-domain.md` |
@@ -382,5 +386,9 @@ Grep 建议：在 `.cursor/memory/` 搜任务里的组件名、权限码、`sour
 | `features/picking-department-from-person.md` | 领用人换人时写入所属部门 | kuaizhizao | 已交付 |
 | `features/group-master-data-distribution.md` | 集团主数据分配、同码认领与受控字段 | master-data | 已交付 |
 | `features/group-account-distribution.md` | 集团账户/员工档案分配与固定锁定字段 | organization | 已交付 |
+| `features/partner-statement-pricing-print-contract.md` | 往来对账双单价、页面布局与打印精简列 | finance-ui | 已交付 |
+| `features/backup-transfer-progress.md` | 备份分块传输、传输保护与进度局部刷新 | system | 已交付 |
+| `features/purchase-payable-existing-invoices.md` | 后补采购应付关联既有发票与精确分摊 | finance | 已交付 |
+| `features/mobile-expense-reference-department.md` | 手机其他费用类别与可引用部门 | mobile | 已交付 |
 
 Obsidian 镜像可用 wikilink，Agent 检索请用上表路径，不要只依赖 `[[...]]`。
