@@ -1,0 +1,10 @@
+[
+	{
+		"path": "features/approval/detail/index",
+		"style": { "navigationBarTitleText": "审批详情" }
+	},
+	{
+		"path": "features/approval/pdf-view/index",
+		"style": { "navigationBarTitleText": "附件预览" }
+	}
+]

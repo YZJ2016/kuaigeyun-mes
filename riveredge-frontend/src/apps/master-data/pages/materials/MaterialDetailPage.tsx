@@ -66,6 +66,7 @@ import {
 import { translateMaterialInventoryCategory } from '../../utils/materialInventoryCategory';
 import { normalizeStagesInput, MATERIAL_STAGE_KEYS } from '../../components/InspectionStagesEditor';
 import { MaterialVariantSkusPanel } from '../../components/MaterialVariantSkusPanel';
+import { GroupAssignmentRelationPanel } from '../../components/GroupAssignmentRelationPanel';
 
 /** 「基本信息」段字段（其余列归「规格与属性」，物料来源单列一段） */
 const BASIC_SECTION_KEYS = new Set([
@@ -164,6 +165,7 @@ export interface MaterialDetailPageProps {
   customFieldValues: Record<string, any>;
   linkedDrawings: EngineeringDrawing[];
   linkedDrawingsLoading: boolean;
+  canRead: boolean;
   canReadDrawings: boolean;
   /** 属性 SKU 面板变更后刷新列表 */
   onSkuRefresh: () => void;
@@ -182,6 +184,7 @@ export const MaterialDetailPage: React.FC<MaterialDetailPageProps> = ({
   customFieldValues,
   linkedDrawings,
   linkedDrawingsLoading,
+  canRead,
   canReadDrawings,
   onSkuRefresh,
 }) => {
@@ -975,6 +978,17 @@ export const MaterialDetailPage: React.FC<MaterialDetailPageProps> = ({
                     label: t('app.master-data.materialForm.defaults'),
                     children: defaultsNode,
                   },
+                  ...(canRead
+                    ? [
+                        {
+                          key: 'assignment',
+                          label: t('app.master-data.groupAssignment.detailTab'),
+                          children: (
+                            <GroupAssignmentRelationPanel objectType="material" objectUuid={material.uuid} />
+                          ),
+                        },
+                      ]
+                    : []),
                 ]}
               />
               {material.variantManaged || material.variantAttributes || (material as any).variant_attributes ? (

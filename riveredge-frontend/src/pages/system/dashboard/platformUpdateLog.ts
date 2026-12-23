@@ -44,6 +44,48 @@ export const PLATFORM_UPDATE_TYPE_ORDER: PlatformUpdateType[] = [
  */
 export const PLATFORM_UPDATE_LOG_GENERAL: PlatformUpdateLogEntry[] = [
   {
+    id: 'group-master-data-distribution',
+    date: '2026-12-23',
+    type: 'feature',
+    titleKey: 'pages.dashboard.updateLog.entries.group-master-data-distribution.title',
+    descriptionKey: 'pages.dashboard.updateLog.entries.group-master-data-distribution.description',
+  },
+  {
+    id: 'backup-worker-isolation',
+    date: '2026-12-23',
+    type: 'fix',
+    titleKey: 'pages.dashboard.updateLog.entries.backup-worker-isolation.title',
+    descriptionKey: 'pages.dashboard.updateLog.entries.backup-worker-isolation.description',
+  },
+  {
+    id: 'backup-backlog-drain',
+    date: '2026-12-23',
+    type: 'fix',
+    titleKey: 'pages.dashboard.updateLog.entries.backup-backlog-drain.title',
+    descriptionKey: 'pages.dashboard.updateLog.entries.backup-backlog-drain.description',
+  },
+  {
+    id: 'file-transfer-long-timeout',
+    date: '2026-12-23',
+    type: 'fix',
+    titleKey: 'pages.dashboard.updateLog.entries.file-transfer-long-timeout.title',
+    descriptionKey: 'pages.dashboard.updateLog.entries.file-transfer-long-timeout.description',
+  },
+  {
+    id: 'platform-login-decoration-preview-fix',
+    date: '2026-12-23',
+    type: 'fix',
+    titleKey: 'pages.dashboard.updateLog.entries.platform-login-decoration-preview-fix.title',
+    descriptionKey: 'pages.dashboard.updateLog.entries.platform-login-decoration-preview-fix.description',
+  },
+  {
+    id: 'mobile-approval-pdf-preview',
+    date: '2026-12-22',
+    type: 'feature',
+    titleKey: 'pages.dashboard.updateLog.entries.mobile-approval-pdf-preview.title',
+    descriptionKey: 'pages.dashboard.updateLog.entries.mobile-approval-pdf-preview.description',
+  },
+  {
     id: 'maintenance-reminder-due-only',
     date: '2026-12-19',
     type: 'improvement',

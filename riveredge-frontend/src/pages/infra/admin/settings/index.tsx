@@ -114,6 +114,16 @@ export default function PlatformSettingsPage({ mode = 'basic' }: PlatformSetting
     placeholderData: (prev) => prev,
   });
 
+  /**
+   * 判断字符串是否是UUID格式。
+   * 须在下方所有同步预览计算（useMemo）之前初始化，
+   * 否则首次渲染即触发「初始化前访问」错误，整页显示异常。
+   */
+  const isUUID = (str: string): boolean => {
+    const uuidRegex = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+    return uuidRegex.test(str);
+  };
+
   const decorationLayerEnabled = isLoginVisualLayerEnabled(loginDecorationEnabledValue);
   const decorationLottieLayerEnabled = isLoginVisualLayerEnabled(loginDecorationLottieEnabledValue);
   const loginDecorationPreviewMode = resolveLoginDecorationMode({
@@ -220,14 +230,6 @@ export default function PlatformSettingsPage({ mode = 'basic' }: PlatformSetting
       messageApi.error(error?.message || t('pages.infra.platform.updateFailed'));
     },
   });
-
-  /**
-   * 判断字符串是否是UUID格式
-   */
-  const isUUID = (str: string): boolean => {
-    const uuidRegex = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-    return uuidRegex.test(str);
-  };
 
   /**
    * 加载 Favicon 预览 URL

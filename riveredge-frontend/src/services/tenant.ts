@@ -30,6 +30,20 @@ export enum TenantPlan {
   ENTERPRISE = 'enterprise',  // 旗舰版（存库码仍为 enterprise）
 }
 
+/** 组织类型（子公司由 parent_tenant_id 推导） */
+export enum TenantOrganizationType {
+  NORMAL = 'normal',
+  GROUP = 'group',
+  SUBSIDIARY = 'subsidiary',
+}
+
+/** 集团管控策略 */
+export enum GroupControlPolicy {
+  NONE = 'none',
+  OPERATING = 'operating',
+  CONTROLLING = 'controlling',
+}
+
 /** 套餐档位展示序真源：体验 → 基础 → 专业 → 旗舰（与后端 TenantPlan 声明序一致） */
 export const TENANT_PLAN_SORT_ORDER: readonly TenantPlan[] = [
   TenantPlan.TRIAL,
@@ -178,6 +192,8 @@ export interface Tenant {
   settings: Record<string, any>;
   parent_tenant_id?: number | null;
   is_subtenant?: boolean;
+  organization_type: TenantOrganizationType;
+  group_control_policy: GroupControlPolicy;
   max_users: number;
   max_storage: number;
   sensitive_word_enabled?: boolean;
@@ -234,6 +250,8 @@ export interface CreateTenantData {
   plan?: TenantPlan;
   settings?: Record<string, any>;
   parent_tenant_id?: number;
+  organization_type?: TenantOrganizationType;
+  group_control_policy?: GroupControlPolicy;
   max_users?: number;
   max_storage?: number;
   expires_at?: string;
@@ -256,6 +274,8 @@ export interface UpdateTenantData {
   expires_at?: string;
   sensitive_word_enabled?: boolean;
   show_pro_badge?: boolean;
+  organization_type?: TenantOrganizationType;
+  group_control_policy?: GroupControlPolicy;
 }
 
 /**

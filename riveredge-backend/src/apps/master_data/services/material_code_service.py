@@ -15,6 +15,10 @@ from loguru import logger
 
 from apps.master_data.models.material import Material
 from apps.master_data.models.material_code_alias import MaterialCodeAlias
+from apps.master_data.services.group_distribution_service import (
+    OBJECT_TYPE_MATERIAL,
+    assert_group_update_allowed,
+)
 from infra.exceptions.exceptions import NotFoundError, ValidationError, BusinessLogicError
 from core.utils.timezone_utils import resolve_business_datetime
 
@@ -671,6 +675,12 @@ class MaterialCodeService:
         # 合并物料属性（取并集）
         # 如果目标物料的某个字段为空，使用源物料的值
         if not target_material.specification and source_material.specification:
+            await assert_group_update_allowed(
+                tenant_id=tenant_id,
+                object_type=OBJECT_TYPE_MATERIAL,
+                record=target_material,
+                proposed={"specification": source_material.specification},
+            )
             target_material.specification = source_material.specification
         
         if not target_material.description and source_material.description:

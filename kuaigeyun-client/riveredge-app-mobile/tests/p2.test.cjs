@@ -153,7 +153,7 @@ test('registered pages and their local components have no clickable text or view
     for (const match of source.matchAll(/from\s+['"](\.[^'"]+\.uvue)['"]/g)) inspect(path.resolve(path.dirname(file),match[1]));
   }
   for(const page of pages)inspect(path.join(root,page.path+'.uvue'));
-  assert.equal(pages.length,57);
+  assert.equal(pages.length,59);
 });
 test('login freezes organization selection and prevents competing authentication',async()=>{
   const chosen=[],calls=[];let finish;

@@ -15,8 +15,25 @@ from apps.kuaioa.schemas.employee import (
 from apps.kuaioa.services.employee_service import EmployeeProfileService
 from core.api.deps.access import require_permission_codes
 from core.api.deps.deps import get_current_tenant
+from core.schemas.group_assignment import (
+    GroupAssignmentBatchResponse,
+    GroupAssignmentRelationListResponse,
+    GroupAssignmentTargetsResponse,
+    GroupEmployeeActionRequest,
+    GroupEmployeeBatchAssignRequest,
+)
+from core.services.organization.group_account_distribution_service import (
+    GroupAccountDistributionService,
+)
 from infra.api.deps.deps import get_current_user
-from infra.exceptions.exceptions import BusinessLogicError, NotFoundError
+from infra.exceptions.exceptions import (
+    AuthorizationError,
+    BusinessLogicError,
+    ConflictError,
+    NotFoundError,
+    ValidationError,
+)
+from infra.models.group_assignment import GroupAssignmentStatus
 from infra.models.user import User
 
 router = APIRouter(prefix="/employees", tags=["App - Kuaioa - Employees"])
@@ -112,6 +129,130 @@ async def quick_create_employee_account(
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail={"message": str(e)})
 
 
+def _raise_group_assignment_http_error(exc: Exception) -> None:
+    if isinstance(exc, AuthorizationError):
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=str(exc)) from exc
+    if isinstance(exc, NotFoundError):
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+    if isinstance(exc, ConflictError):
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc)) from exc
+    if isinstance(exc, ValidationError):
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)) from exc
+    raise exc
+
+
+@router.get("/group-assignments/targets", summary="List group assignment target subsidiaries")
+async def list_employee_group_assignment_targets(
+    _auth=Depends(require_permission_codes("kuaioa:employee:read")),
+    tenant_id: int = Depends(get_current_tenant),
+):
+    try:
+        items = await GroupAccountDistributionService().list_available_targets(
+            source_tenant_id=tenant_id
+        )
+        return {"data": GroupAssignmentTargetsResponse(items=items), "success": True}
+    except Exception as exc:
+        _raise_group_assignment_http_error(exc)
+
+
+@router.post("/group-assignments/assign", summary="Assign employees to subsidiaries")
+async def assign_employees_to_group_targets(
+    data: GroupEmployeeBatchAssignRequest,
+    current_user: User = Depends(get_current_user),
+    _auth=Depends(require_permission_codes("kuaioa:employee:assign")),
+    tenant_id: int = Depends(get_current_tenant),
+):
+    try:
+        result = await GroupAccountDistributionService().assign_employees(
+            source_tenant_id=tenant_id,
+            source_record_ids=data.source_record_ids,
+            target_tenant_ids=data.target_tenant_ids,
+            same_code_strategy=data.same_code_strategy,
+            current_user_id=current_user.id,
+        )
+        return {"data": GroupAssignmentBatchResponse(**result), "success": True}
+    except Exception as exc:
+        _raise_group_assignment_http_error(exc)
+
+
+@router.post("/group-assignments/sync", summary="Sync assigned employees")
+async def sync_employees_to_group_targets(
+    data: GroupEmployeeActionRequest,
+    current_user: User = Depends(get_current_user),
+    _auth=Depends(require_permission_codes("kuaioa:employee:assign")),
+    tenant_id: int = Depends(get_current_tenant),
+):
+    try:
+        result = await GroupAccountDistributionService().sync_employees(
+            source_tenant_id=tenant_id,
+            source_record_ids=data.source_record_ids,
+            target_tenant_ids=data.target_tenant_ids,
+            current_user_id=current_user.id,
+        )
+        return {"data": GroupAssignmentBatchResponse(**result), "success": True}
+    except Exception as exc:
+        _raise_group_assignment_http_error(exc)
+
+
+@router.post("/group-assignments/release", summary="Release assigned employees")
+async def release_employees_from_group_control(
+    data: GroupEmployeeActionRequest,
+    current_user: User = Depends(get_current_user),
+    _auth=Depends(require_permission_codes("kuaioa:employee:assign")),
+    tenant_id: int = Depends(get_current_tenant),
+):
+    try:
+        result = await GroupAccountDistributionService().finish_employees(
+            source_tenant_id=tenant_id,
+            source_record_ids=data.source_record_ids,
+            target_tenant_ids=data.target_tenant_ids,
+            finish_status=GroupAssignmentStatus.RELEASED,
+            current_user_id=current_user.id,
+        )
+        return {"data": GroupAssignmentBatchResponse(**result), "success": True}
+    except Exception as exc:
+        _raise_group_assignment_http_error(exc)
+
+
+@router.post("/group-assignments/cancel", summary="Cancel employee assignments")
+async def cancel_employees_group_assignment(
+    data: GroupEmployeeActionRequest,
+    current_user: User = Depends(get_current_user),
+    _auth=Depends(require_permission_codes("kuaioa:employee:assign")),
+    tenant_id: int = Depends(get_current_tenant),
+):
+    try:
+        result = await GroupAccountDistributionService().finish_employees(
+            source_tenant_id=tenant_id,
+            source_record_ids=data.source_record_ids,
+            target_tenant_ids=data.target_tenant_ids,
+            finish_status=GroupAssignmentStatus.CANCELLED,
+            current_user_id=current_user.id,
+        )
+        return {"data": GroupAssignmentBatchResponse(**result), "success": True}
+    except Exception as exc:
+        _raise_group_assignment_http_error(exc)
+
+
+@router.get(
+    "/group-assignments/by-source/{profile_id}",
+    summary="List employee group assignments",
+)
+async def list_employee_group_assignments(
+    profile_id: int = Path(..., ge=1),
+    _auth=Depends(require_permission_codes("kuaioa:employee:read")),
+    tenant_id: int = Depends(get_current_tenant),
+):
+    try:
+        items = await GroupAccountDistributionService().list_employee_assignments(
+            source_tenant_id=tenant_id,
+            source_record_id=profile_id,
+        )
+        return {"data": GroupAssignmentRelationListResponse(items=items), "success": True}
+    except Exception as exc:
+        _raise_group_assignment_http_error(exc)
+
+
 @router.get("/{profile_id}", summary="Get employee profile")
 async def get_employee(
     profile_id: int = Path(..., ge=1),
@@ -152,6 +293,8 @@ async def update_employee(
         return {"data": row, "success": True}
     except NotFoundError as e:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail={"message": str(e)})
+    except AuthorizationError as e:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail={"message": str(e)})
     except BusinessLogicError as e:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail={"message": str(e)})
 

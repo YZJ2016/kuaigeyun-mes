@@ -466,6 +466,7 @@
     "kuaioa:employee:delete",
     "kuaioa:employee:import",
     "kuaioa:employee:export",
+    "kuaioa:employee:assign",
     "kuaioa:attendance:read",
     "kuaioa:attendance:create",
     "kuaioa:attendance:update",

@@ -320,6 +320,14 @@ type Props = {
   importTemplateName?: string;
   /** 模板列变更时 bump，使 UniImport 在线表与下载模板一致 */
   importTemplateRevision?: string;
+  /**
+   * 删除按钮之后追加工具栏动作（如集团「分配」下拉）。
+   * 由页面按当前勾选键与行缓存渲染，未传时行为不变。
+   */
+  renderToolBarActionsAfterDelete?: (
+    selectedRowKeys: React.Key[],
+    selectedRows: Record<string, unknown>[],
+  ) => React.ReactNode[];
 };
 
 type KuaioaListScope = 'all' | 'expiring';
@@ -384,6 +392,7 @@ const KuaioaCrudListPage: React.FC<Props> = ({
   importFieldMap,
   importTemplateName,
   importTemplateRevision,
+  renderToolBarActionsAfterDelete,
 }) => {
   const { t } = useTranslation();
   const currentUser = useCurrentUser();
@@ -970,6 +979,16 @@ const KuaioaCrudListPage: React.FC<Props> = ({
         }}
         permissionResource={resource}
         toolBarActionsBeforeCreate={toolBarActionsBeforeCreate}
+        toolBarActionsAfterDelete={
+          renderToolBarActionsAfterDelete
+            ? renderToolBarActionsAfterDelete(
+                selectedRowKeys,
+                tableRowsRef.current.filter((row) =>
+                  selectedRowKeys.some((key) => String(row[rowKey]) === String(key)),
+                ),
+              )
+            : undefined
+        }
         beforeSearchButtons={
           expiringListFn ? (
             <ThemedSegmented

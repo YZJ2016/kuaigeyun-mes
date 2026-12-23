@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+	<meta charset="utf-8">
+	<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+	<meta name="referrer" content="no-referrer">
+	<title>附件预览</title>
+	<link rel="stylesheet" href="./viewer.css">
+</head>
+<body>
+	<header class="toolbar">
+		<div class="title-wrap">
+			<strong id="docTitle">附件预览</strong>
+			<span id="pageInfo"></span>
+		</div>
+		<div class="actions" aria-label="预览操作">
+			<button id="zoomOut" type="button" aria-label="缩小">−</button>
+			<span id="zoomLabel">100%</span>
+			<button id="zoomIn" type="button" aria-label="放大">＋</button>
+			<button id="rotate" type="button">旋转</button>
+		</div>
+	</header>
+	<main id="viewer" class="viewer" aria-live="polite">
+		<div id="status" class="status">正在加载附件</div>
+		<div id="pages" class="pages"></div>
+	</main>
+	<script type="module" src="./viewer.js"></script>
+</body>
+</html>

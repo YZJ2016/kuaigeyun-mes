@@ -17,6 +17,10 @@ from apps.master_data.constants.material_conversion_type import (
 )
 from apps.master_data.models.master_data_sync_binding import MaterialMultiUnitSyncBinding
 from apps.master_data.models.material import Material
+from apps.master_data.services.group_distribution_service import (
+    OBJECT_TYPE_MATERIAL,
+    assert_group_update_allowed,
+)
 from apps.master_data.models.unit import MaterialUnit
 from apps.master_data.schemas.master_data_sync import (
     MasterDataSyncBindingOut,
@@ -338,6 +342,12 @@ class MaterialMultiUnitSyncService:
                 if normalized == material.units:
                     skipped += 1
                     continue
+                await assert_group_update_allowed(
+                    tenant_id=tenant_id,
+                    object_type=OBJECT_TYPE_MATERIAL,
+                    record=material,
+                    proposed={"units": normalized},
+                )
                 material.units = normalized
                 apply_update_audit(material, current_user)
                 await material.save(

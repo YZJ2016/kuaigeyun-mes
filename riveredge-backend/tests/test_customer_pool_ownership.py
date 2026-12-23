@@ -126,6 +126,9 @@ class CustomerPoolOwnershipTests(unittest.IsolatedAsyncioTestCase):
         )
         assigned.code = "C001"
         assigned.name = "客户A"
+        group_lock_patcher = patch.object(scs, "assert_group_update_allowed", AsyncMock())
+        group_lock_patcher.start()
+        self.addCleanup(group_lock_patcher.stop)
 
         with patch(
             "apps.master_data.services.supply_chain_service.Customer.filter"

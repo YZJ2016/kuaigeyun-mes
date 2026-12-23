@@ -20,7 +20,7 @@ def _instance() -> SimpleNamespace:
 
 
 @pytest.mark.asyncio
-async def test_internal_approval_message_uses_h5_detail_deep_link():
+async def test_internal_approval_message_uses_mobile_detail_deep_link():
     instance = _instance()
     send_message = AsyncMock()
 
@@ -42,10 +42,10 @@ async def test_internal_approval_message_uses_h5_detail_deep_link():
 
     request = send_message.await_args.kwargs["request"]
     assert request.variables["mobile_path"] == (
-        f"/h5/approval/detail?uuid={instance.uuid}"
+        f"/mobile/approval/detail?uuid={instance.uuid}"
     )
     assert request.variables["approval_instance_uuid"] == instance.uuid
-    assert "/mobile/approval/detail" not in request.variables["mobile_path"]
+    assert "/h5/approval/detail" not in request.variables["mobile_path"]
 
 
 @pytest.mark.asyncio

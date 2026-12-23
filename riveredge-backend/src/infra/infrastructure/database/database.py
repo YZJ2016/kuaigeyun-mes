@@ -197,6 +197,7 @@ TORTOISE_ORM = {
                 "infra.models.tenant",
                 "infra.models.tenant_config",
                 "infra.models.tenant_activity_log",
+                "infra.models.group_assignment",  # 集团分配关系底座
                 "infra.models.user",
                 "infra.models.biometric",  # 生物识别信息模型
                 "infra.models.face_template",  # 工位人脸特征模板

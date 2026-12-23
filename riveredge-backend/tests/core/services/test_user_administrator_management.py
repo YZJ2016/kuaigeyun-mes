@@ -79,6 +79,7 @@ def setup(monkeypatch, *, administrator=False, target_admin=False):
         yield object()
     monkeypatch.setattr(service, "in_transaction", transaction)
     monkeypatch.setattr(service.PermissionVersionService, "bump", AsyncMock())
+    monkeypatch.setattr(service, "assert_system_account_fields_editable", AsyncMock())
     return actor, target
 
 

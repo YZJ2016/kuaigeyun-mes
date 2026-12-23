@@ -21,6 +21,10 @@ from apps.kuaizhizao.schemas.inventory_sync import (
 from apps.master_data.constants.batch_quality_status import QUALIFIED
 from apps.master_data.models.material import Material
 from apps.master_data.models.material_batch import MaterialBatch
+from apps.master_data.services.group_distribution_service import (
+    OBJECT_TYPE_MATERIAL,
+    assert_group_update_allowed,
+)
 from apps.master_data.models.warehouse import StorageLocation, Warehouse
 from apps.kuaiconnect.services.inbound_sync.master_data_sync_common import (
     attach_sync_fetch_meta,
@@ -327,7 +331,14 @@ async def ensure_material_fixed_aux_from_inventory_row(
 
     from apps.master_data.services.material_service import _normalize_trade_unit_scenarios_on_write
 
-    material.units = _normalize_trade_unit_scenarios_on_write(units_cfg, material.base_unit)
+    normalized_units = _normalize_trade_unit_scenarios_on_write(units_cfg, material.base_unit)
+    await assert_group_update_allowed(
+        tenant_id=int(material.tenant_id),
+        object_type=OBJECT_TYPE_MATERIAL,
+        record=material,
+        proposed={"units": normalized_units},
+    )
+    material.units = normalized_units
     update_fields = ["units", "updated_at"]
     if current_user is not None:
         from apps.common.audit_actor import operator_name_from_user

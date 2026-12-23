@@ -5,7 +5,7 @@
  * 注意：所有 API 自动过滤当前组织的文件
  */
 
-import { apiRequest } from './api';
+import { apiRequest, FILE_TRANSFER_TIMEOUT_MS } from './api';
 import { compressImageForUpload } from '../utils/compressImageForUpload';
 import {
   privateVaultFileManagerHeaders,
@@ -218,6 +218,7 @@ export async function uploadFile(
     method: 'POST',
     body: formData,
     headers: resolveFileManagerPrivateHeaders(options?.fileManagerPrivate),
+    timeoutMs: FILE_TRANSFER_TIMEOUT_MS,
   });
 }
 
@@ -264,6 +265,7 @@ export async function uploadMultipleFiles(
     method: 'POST',
     body: formData,
     headers: resolveFileManagerPrivateHeaders(options?.fileManagerPrivate),
+    timeoutMs: FILE_TRANSFER_TIMEOUT_MS,
   });
 }
 

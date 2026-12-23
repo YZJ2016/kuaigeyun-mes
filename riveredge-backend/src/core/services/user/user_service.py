@@ -23,6 +23,9 @@ from core.services.authorization.permission_version_service import PermissionVer
 from core.services.authorization.role_type_policy import assert_pure_role_types
 from core.services.user.user_import_reference_service import UserImportReferenceService
 from core.services.user.user_administrator_guard import authorize_administrator_management
+from core.services.organization.group_assignment_field_locks import (
+    assert_system_account_fields_editable,
+)
 from infra.services.tenant_service import TenantService
 from infra.exceptions.exceptions import NotFoundError, ValidationError, AuthorizationError
 from core.utils.timezone_utils import resolve_business_datetime, to_api_isoformat
@@ -521,6 +524,7 @@ class UserService:
         password_to_set: Optional[str] = None
         if "password" in update_data:
             password_to_set = update_data.pop("password") or None
+        await assert_system_account_fields_editable(user=user, changed_fields=update_data)
         for key, value in update_data.items():
             if hasattr(user, key):
                 setattr(user, key, value)

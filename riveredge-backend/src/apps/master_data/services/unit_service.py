@@ -274,16 +274,68 @@ class MaterialUnitService:
         for conv in to_rows:
             await conv.update_from_dict({"to_unit_code": new}).save()
 
-        await Material.filter(
-            tenant_id=tenant_id, base_unit=old, deleted_at=None
-        ).update(base_unit=new)
-
+        from apps.master_data.services.group_distribution_service import (
+            OBJECT_TYPE_MATERIAL,
+            filter_records_with_locked_changes,
+        )
         from apps.master_data.services.material_defaults_pricing import (
             normalize_material_default_trade_units,
         )
         from apps.master_data.services.material_service import (
             _normalize_trade_unit_scenarios_on_write,
         )
+
+        # 单位编码重命名会级联改写物料 base_unit/units；受集团管控的物料必须先整体拦截，
+        # 不能先改一部分再在后续逐行失败。
+        base_rows = await Material.filter(
+            tenant_id=tenant_id, base_unit=old, deleted_at=None
+        ).all()
+        unit_rows = await Material.filter(
+            tenant_id=tenant_id, units__isnull=False, deleted_at=None
+        ).all()
+        candidate_rows: list[Material] = []
+        candidate_ids: set[int] = set()
+        proposed_by_id: dict[int, dict[str, Any]] = {}
+
+        def add_candidate(row: Material, patch: dict[str, Any]) -> None:
+            if not patch:
+                return
+            if row.id not in candidate_ids:
+                candidate_ids.add(row.id)
+                candidate_rows.append(row)
+            proposed_by_id.setdefault(row.id, {}).update(patch)
+
+        for row in base_rows:
+            add_candidate(row, {"base_unit": new})
+        for row in unit_rows:
+            rewritten = _rewrite_units_json_token(row.units, old, new)
+            if rewritten is None:
+                continue
+            effective_base = new if row.base_unit == old else row.base_unit
+            add_candidate(
+                row,
+                {
+                    "units": _normalize_trade_unit_scenarios_on_write(
+                        rewritten, effective_base
+                    )
+                },
+            )
+        blocked = await filter_records_with_locked_changes(
+            tenant_id=tenant_id,
+            object_type=OBJECT_TYPE_MATERIAL,
+            records=candidate_rows,
+            proposed_factory=lambda row: proposed_by_id.get(row.id, {}),
+        )
+        if blocked:
+            preview = ", ".join(
+                f"{getattr(row, 'code', None) or getattr(row, 'main_code', '')}({','.join(fields[:3])})"
+                for row, fields in blocked[:5]
+            )
+            raise ValidationError(f"集团分配管控的物料不能随单位编码重命名修改锁定字段: {preview}")
+
+        await Material.filter(
+            tenant_id=tenant_id, base_unit=old, deleted_at=None
+        ).update(base_unit=new)
 
         materials = await Material.filter(
             tenant_id=tenant_id, deleted_at=None

@@ -6,6 +6,7 @@ const path = require('node:path');
 const ts = require('../../../riveredge-frontend/node_modules/typescript');
 const root = path.resolve(__dirname, '..');
 const files = [
+  'App.uvue',
   'shared/ui/load-feedback.uvue',
   'features/workshop/exceptions/index.uvue', 'shared/ui/action-card.uvue',
   'shell/login/index.uvue', 'shell/account/index.uvue', 'shared/ui/home-link.uvue', 'shared/ui/choice-button.uvue',
@@ -29,6 +30,8 @@ const files = [
   ...['requisitions','requisition-create','requisition-detail'].map(p=>'features/purchase/'+p+'/index.uvue'),
   'features/finance/index.uts', 'features/finance/http.uts', 'features/finance/audit.uts',
   ...['other-expenses','expense-create','other-expense-detail'].map(p=>'features/finance/'+p+'/index.uvue'),
+  'features/approval/index.uts', 'features/approval/http.uts',
+  ...['detail','pdf-view'].map(p=>'features/approval/'+p+'/index.uvue'),
 ];
 test('P1/P2 source syntax, relative imports and template tags remain valid',()=>{
   for (const file of files) {
@@ -40,7 +43,9 @@ test('P1/P2 source syntax, relative imports and template tags remain valid',()=>
       assert.ok(fs.existsSync(path.resolve(root,path.dirname(file),match[1])),file+': '+match[1]);
     }
     if(!file.endsWith('.uvue')) continue;
-    const template=source.match(/<template>([\s\S]*?)<\/template>/)[1];
+    const templateMatch=source.match(/<template>([\s\S]*?)<\/template>/);
+    if(templateMatch==null) continue;
+    const template=templateMatch[1];
     for (const match of template.matchAll(/:(?:label|disabled|busy|selected|key|value)="([^"]*)"/g)) {
       const parsed=ts.createSourceFile('binding.ts','const binding = ('+match[1]+');',ts.ScriptTarget.ES2020,true);
       assert.deepEqual(parsed.parseDiagnostics.map(d=>d.messageText),[],file+': '+match[0]);

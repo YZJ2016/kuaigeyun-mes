@@ -9,6 +9,7 @@ import { featurePackage as equipmentPackage } from '../../features/equipment/ind
 import { featurePackage as moldPackage } from '../../features/mold/index.uts'
 import { featurePackage as purchasePackage } from '../../features/purchase/index.uts'
 import { featurePackage as financePackage } from '../../features/finance/index.uts'
+import { featurePackage as approvalPackage } from '../../features/approval/index.uts'
 
 /**
  * 已安装的功能包。scope 从各包的声明读取。
@@ -21,7 +22,8 @@ const installed : Array<any> = [
 	equipmentPackage,
 	moldPackage,
 	purchasePackage,
-	financePackage
+	financePackage,
+	approvalPackage
 ]
 
 export function installedPackages() : Array<any> {

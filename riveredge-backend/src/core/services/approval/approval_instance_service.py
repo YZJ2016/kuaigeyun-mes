@@ -5269,7 +5269,7 @@ class ApprovalInstanceService:
         """审批站内信：recipient 必须为用户 ID（不走邮件）。"""
         if instance is not None:
             detail_path = ApprovalInstanceService._approval_detail_path(instance)
-            mobile_path = f"/h5/approval/detail?uuid={instance.uuid}"
+            mobile_path = f"/mobile/approval/detail?uuid={instance.uuid}"
         else:
             detail_path = "/personal/tasks"
             mobile_path = "/h5/approval/my"

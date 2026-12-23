@@ -192,23 +192,51 @@ async def _handle_database_backup_requested_body(ctx: TaskContext, step: TaskSte
         lock_conn = await _try_acquire_backup_lock()
         if lock_conn is not None:
             break
+        # 队列迟到消息可能与本任务接管并发：排队提示只允许覆盖仍为 pending 的记录，
+        # 禁止把已 running / success / failed 的状态改回去。
+        queued_rows = await DataBackup.filter(uuid=backup_uuid, status="pending").update(
+            error_message=None,
+            progress_message="排队中：等待其它备份完成",
+            updated_at=resolve_business_datetime(),
+        )
+        if not queued_rows:
+            logger.info("备份状态已变化，取消本次入队执行 uuid={}", backup_uuid)
+            return
         backup.status = "pending"
         backup.error_message = None
         backup.progress_message = "排队中：等待其它备份完成"
-        await backup.save()
         if attempt + 1 >= attempts:
             logger.info("备份排队超时 uuid={} name={}", backup_uuid, backup.name)
             return
         await asyncio.sleep(_LOCK_RETRY_SEC)
 
     try:
+        started_at = resolve_business_datetime()
+        # 抢到锁后必须先原子确认任务仍可执行。原队列消息迟到时，接管流程可能已经完成，
+        # 此处若直接 save 会把终态重新覆盖成 running 并制造第二份备份。
+        running_rows = await DataBackup.filter(
+            uuid=backup_uuid,
+            status__in=("pending", "running"),
+        ).update(
+            status="running",
+            progress=0,
+            progress_message="任务已开始",
+            started_at=started_at,
+            inngest_run_id=ctx.run_id,
+            error_message=None,
+            updated_at=started_at,
+        )
+        if not running_rows:
+            logger.info("跳过已到达终态的迟到备份消息 uuid={}", backup_uuid)
+            await _release_backup_lock(lock_conn)
+            lock_conn = None
+            return
         backup.status = "running"
         backup.progress = 0
         backup.progress_message = "任务已开始"
-        backup.started_at = resolve_business_datetime()
+        backup.started_at = started_at
         backup.inngest_run_id = ctx.run_id
         backup.error_message = None
-        await backup.save()
     except Exception as e:
         logger.exception(f"备份任务进入 running 状态失败: {e}")
         await _release_backup_lock(lock_conn)

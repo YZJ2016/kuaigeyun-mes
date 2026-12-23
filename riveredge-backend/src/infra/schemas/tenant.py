@@ -10,7 +10,12 @@ import re
 
 from pydantic import BaseModel, Field, ConfigDict, field_validator
 
-from infra.models.tenant import TenantStatus, TenantPlan
+from infra.models.tenant import (
+    GroupControlPolicy,
+    TenantOrganizationType,
+    TenantStatus,
+    TenantPlan,
+)
 
 
 class TenantBase(BaseModel):
@@ -96,6 +101,14 @@ class TenantCreate(TenantBase):
         ge=1,
         description="父组织 ID。传入表示创建子组织，不传表示创建主组织",
     )
+    organization_type: Optional[TenantOrganizationType] = Field(
+        default=None,
+        description="组织类型。子组织由 parent_tenant_id 推导；主组织缺省为 normal",
+    )
+    group_control_policy: Optional[GroupControlPolicy] = Field(
+        default=None,
+        description="集团管控策略。主组织缺省为 none；集团必须为 operating/controlling",
+    )
 
 
 class TenantUpdate(BaseModel):
@@ -127,6 +140,8 @@ class TenantUpdate(BaseModel):
     sensitive_word_enabled: Optional[bool] = Field(None, description="是否开启敏感词控制")
     show_pro_badge: Optional[bool] = Field(None, description="高级应用是否显示PRO徽章")
     expires_at: Optional[datetime] = Field(None, description="过期时间")
+    organization_type: Optional[TenantOrganizationType] = Field(None, description="组织类型")
+    group_control_policy: Optional[GroupControlPolicy] = Field(None, description="集团管控策略")
 
 
 class TenantResponse(TenantBase):
@@ -156,6 +171,8 @@ class TenantResponse(TenantBase):
     uuid: str = Field(..., description="组织 UUID（对外暴露，业务标识）")
     parent_tenant_id: Optional[int] = Field(None, description="父组织 ID（仅子组织有值）")
     is_subtenant: bool = Field(default=False, description="是否子组织")
+    organization_type: TenantOrganizationType = Field(..., description="组织类型")
+    group_control_policy: GroupControlPolicy = Field(..., description="集团管控策略")
     last_login_at: Optional[datetime] = Field(None, description="组织内用户最后登录时间")
     user_count: int = Field(default=0, description="已使用用户数")
     created_at: datetime = Field(..., description="创建时间")

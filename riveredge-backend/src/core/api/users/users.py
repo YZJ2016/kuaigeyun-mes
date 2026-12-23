@@ -25,6 +25,16 @@ from core.schemas.user_display import (
 )
 from core.services.user.user_display_service import UserDisplayService
 from core.services.user.user_service import UserService
+from core.services.organization.group_account_distribution_service import (
+    GroupAccountDistributionService,
+)
+from core.schemas.group_assignment import (
+    GroupAccountActionRequest,
+    GroupAccountBatchAssignRequest,
+    GroupAssignmentBatchResponse,
+    GroupAssignmentRelationListResponse,
+    GroupAssignmentTargetsResponse,
+)
 from core.api.deps.deps import get_current_user, get_current_tenant
 from core.api.deps.access import require_permission_codes
 from core.api.deps.reference_display_access import require_reference_display_access
@@ -34,7 +44,13 @@ from infra.schemas.auth import WebAuthnRegisterFinalizeRequest
 from infra.api.deps.deps import get_current_user as soil_get_current_user
 from infra.api.deps.services import get_biometric_service
 from infra.models.user import User
-from infra.exceptions.exceptions import NotFoundError, ValidationError, AuthorizationError
+from infra.exceptions.exceptions import (
+    AuthorizationError,
+    ConflictError,
+    NotFoundError,
+    ValidationError,
+)
+from infra.models.group_assignment import GroupAssignmentStatus
 
 
 def model_to_response(model_obj, response_class, **extra_fields):
@@ -909,6 +925,136 @@ async def import_users(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail=f"导入失败: {str(e)}"
         )
+
+
+def _raise_group_assignment_http_error(exc: Exception) -> None:
+    if isinstance(exc, AuthorizationError):
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=str(exc)) from exc
+    if isinstance(exc, NotFoundError):
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+    if isinstance(exc, ConflictError):
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc)) from exc
+    if isinstance(exc, ValidationError):
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)) from exc
+    raise exc
+
+
+@router.get("/group-assignments/targets", response_model=GroupAssignmentTargetsResponse)
+async def list_system_account_group_assignment_targets(
+    _auth: object = Depends(require_permission_codes("system:user:read")),
+    tenant_id: int = Depends(get_current_tenant),
+):
+    """查询当前管控集团可下发的直属子公司。"""
+    try:
+        items = await GroupAccountDistributionService().list_available_targets(
+            source_tenant_id=tenant_id
+        )
+        return GroupAssignmentTargetsResponse(items=items)
+    except Exception as exc:
+        _raise_group_assignment_http_error(exc)
+
+
+@router.post("/group-assignments/assign", response_model=GroupAssignmentBatchResponse)
+async def assign_system_accounts_to_group_targets(
+    request: GroupAccountBatchAssignRequest,
+    _auth: object = Depends(require_permission_codes("system:user:assign")),
+    current_user: User = Depends(soil_get_current_user),
+    tenant_id: int = Depends(get_current_tenant),
+):
+    """将集团系统账户批量下发到直属子公司。"""
+    try:
+        result = await GroupAccountDistributionService().assign_system_accounts(
+            source_tenant_id=tenant_id,
+            source_record_uuids=request.source_record_uuids,
+            target_tenant_ids=request.target_tenant_ids,
+            same_code_strategy=request.same_code_strategy,
+            current_user_id=current_user.id,
+        )
+        return GroupAssignmentBatchResponse(**result)
+    except Exception as exc:
+        _raise_group_assignment_http_error(exc)
+
+
+@router.post("/group-assignments/sync", response_model=GroupAssignmentBatchResponse)
+async def sync_system_accounts_to_group_targets(
+    request: GroupAccountActionRequest,
+    _auth: object = Depends(require_permission_codes("system:user:assign")),
+    current_user: User = Depends(soil_get_current_user),
+    tenant_id: int = Depends(get_current_tenant),
+):
+    """将来源系统账户的固定锁定字段同步到目标子公司。"""
+    try:
+        result = await GroupAccountDistributionService().sync_system_accounts(
+            source_tenant_id=tenant_id,
+            source_record_uuids=request.source_record_uuids,
+            target_tenant_ids=request.target_tenant_ids,
+            current_user_id=current_user.id,
+        )
+        return GroupAssignmentBatchResponse(**result)
+    except Exception as exc:
+        _raise_group_assignment_http_error(exc)
+
+
+@router.post("/group-assignments/release", response_model=GroupAssignmentBatchResponse)
+async def release_system_accounts_from_group_control(
+    request: GroupAccountActionRequest,
+    _auth: object = Depends(require_permission_codes("system:user:assign")),
+    current_user: User = Depends(soil_get_current_user),
+    tenant_id: int = Depends(get_current_tenant),
+):
+    """解除集团管控，保留子公司本地系统账户。"""
+    try:
+        result = await GroupAccountDistributionService().finish_system_accounts(
+            source_tenant_id=tenant_id,
+            source_record_uuids=request.source_record_uuids,
+            target_tenant_ids=request.target_tenant_ids,
+            finish_status=GroupAssignmentStatus.RELEASED,
+            current_user_id=current_user.id,
+        )
+        return GroupAssignmentBatchResponse(**result)
+    except Exception as exc:
+        _raise_group_assignment_http_error(exc)
+
+
+@router.post("/group-assignments/cancel", response_model=GroupAssignmentBatchResponse)
+async def cancel_system_accounts_group_assignment(
+    request: GroupAccountActionRequest,
+    _auth: object = Depends(require_permission_codes("system:user:assign")),
+    current_user: User = Depends(soil_get_current_user),
+    tenant_id: int = Depends(get_current_tenant),
+):
+    """取消分配关系，保留子公司本地系统账户。"""
+    try:
+        result = await GroupAccountDistributionService().finish_system_accounts(
+            source_tenant_id=tenant_id,
+            source_record_uuids=request.source_record_uuids,
+            target_tenant_ids=request.target_tenant_ids,
+            finish_status=GroupAssignmentStatus.CANCELLED,
+            current_user_id=current_user.id,
+        )
+        return GroupAssignmentBatchResponse(**result)
+    except Exception as exc:
+        _raise_group_assignment_http_error(exc)
+
+
+@router.get(
+    "/group-assignments/by-source/{user_uuid}",
+    response_model=GroupAssignmentRelationListResponse,
+)
+async def list_system_account_group_assignments(
+    user_uuid: str,
+    _auth: object = Depends(require_permission_codes("system:user:read")),
+    tenant_id: int = Depends(get_current_tenant),
+):
+    """查询一个来源系统账户的集团分配关系。"""
+    try:
+        items = await GroupAccountDistributionService().list_system_account_assignments(
+            source_tenant_id=tenant_id,
+            source_record_uuid=user_uuid,
+        )
+        return GroupAssignmentRelationListResponse(items=items)
+    except Exception as exc:
+        _raise_group_assignment_http_error(exc)
 
 
 @router.get("/{user_uuid}/biometric/register-options")

@@ -492,7 +492,10 @@ async def download_file(
     office_pdf: bool = Query(False, description="LibreOffice 高级预览：返回转换后的 PDF"),
 ):
     from loguru import logger
-    logger.info(f"🔍 download_file 请求: uuid={uuid}, token={token[:50] if token else 'None'}..., access_token={access_token[:50] if access_token else 'None'}..., x_tenant_id={x_tenant_id}")
+    logger.info(
+        f"🔍 download_file 请求: uuid={uuid}, token_present={bool(token)}, "
+        f"access_token_present={bool(access_token)}, x_tenant_id={x_tenant_id}"
+    )
     """
     下载文件
     
@@ -516,7 +519,10 @@ async def download_file(
         # ⚠️ 关键修复：如果提供了token，从token中提取tenant_id
         tenant_id = None
         from loguru import logger
-        logger.debug(f"🔍 download_file 调试: token={token[:50] if token else None}..., access_token={access_token[:50] if access_token else None}..., x_tenant_id={x_tenant_id}, uuid={uuid}")
+        logger.debug(
+            f"🔍 download_file 调试: token_present={bool(token)}, "
+            f"access_token_present={bool(access_token)}, x_tenant_id={x_tenant_id}, uuid={uuid}"
+        )
 
         # 1. 尝试验证标准 access_token（query 或 Authorization Bearer）
         bearer = access_token

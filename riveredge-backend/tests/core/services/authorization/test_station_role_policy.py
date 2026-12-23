@@ -555,6 +555,9 @@ async def test_update_user_rejects_station_plus_external(monkeypatch):
         user_service_module, "authorize_administrator_management", AsyncMock()
     )
     monkeypatch.setattr(
+        user_service_module, "assert_system_account_fields_editable", AsyncMock()
+    )
+    monkeypatch.setattr(
         user_service_module, "in_transaction", _fake_in_transaction
     )
     monkeypatch.setattr(

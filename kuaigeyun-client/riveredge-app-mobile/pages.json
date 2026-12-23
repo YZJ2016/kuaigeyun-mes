@@ -345,6 +345,18 @@
 			"style": {
 				"navigationBarTitleText": "费用支出详情"
 			}
+		},
+		{
+			"path": "features/approval/detail/index",
+			"style": {
+				"navigationBarTitleText": "审批详情"
+			}
+		},
+		{
+			"path": "features/approval/pdf-view/index",
+			"style": {
+				"navigationBarTitleText": "附件预览"
+			}
 		}
 	],
 	"globalStyle": {

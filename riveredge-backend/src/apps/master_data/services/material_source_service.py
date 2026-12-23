@@ -13,6 +13,10 @@ from loguru import logger
 
 from apps.common.audit_actor import apply_update_audit
 from apps.master_data.models.material import Material, BOM
+from apps.master_data.services.group_distribution_service import (
+    OBJECT_TYPE_MATERIAL,
+    assert_group_update_allowed,
+)
 from apps.master_data.models.process import ProcessRoute
 from apps.master_data.models.supplier import Supplier
 from apps.master_data.models.customer import Customer
@@ -276,6 +280,13 @@ class MaterialSourceChangeService:
                 f"无法变更物料来源类型，存在影响：{', '.join(impact_check['impact']['warnings'])}"
             )
         
+        await assert_group_update_allowed(
+            tenant_id=tenant_id,
+            object_type=OBJECT_TYPE_MATERIAL,
+            record=material,
+            proposed={"source_type": new_source_type},
+        )
+
         # 更新物料来源类型
         old_source_type = material.source_type
         material.source_type = new_source_type

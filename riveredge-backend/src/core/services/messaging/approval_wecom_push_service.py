@@ -46,15 +46,18 @@ async def resolve_active_wecom_push_config(tenant_id: int) -> MessageConfig | No
 
 
 def _mobile_approval_public_path(variables: dict[str, Any], *, tenant_id: int) -> str:
-    """企微卡片打开 riveredge-frontend 的响应式审批 H5，带 tenant_id 供登录自举。"""
+    """企微卡片打开 uni-app x `/mobile/` 审批详情，带 tenant_id 供登录自举。"""
     uuid = str(variables.get("approval_instance_uuid") or "").strip()
     if uuid:
         return (
-            f"/h5/approval/detail?uuid={quote(uuid, safe='')}"
+            f"/mobile/approval/detail?uuid={quote(uuid, safe='')}"
             f"&tenant_id={int(tenant_id)}"
         )
 
     mobile_path = str(variables.get("mobile_path") or variables.get("mobile_route") or "").strip()
+    if mobile_path.startswith("/mobile/approval/"):
+        sep = "&" if "?" in mobile_path else "?"
+        return f"{mobile_path}{sep}tenant_id={int(tenant_id)}"
     if mobile_path.startswith("/h5/approval/"):
         sep = "&" if "?" in mobile_path else "?"
         return f"{mobile_path}{sep}tenant_id={int(tenant_id)}"
@@ -66,7 +69,7 @@ async def ensure_approval_document_url(
     tenant_id: int,
     variables: dict[str, Any],
 ) -> None:
-    """为企微审批卡片生成响应式审批 H5 打开链接。"""
+    """为企微审批卡片生成 `/mobile/` 审批详情打开链接。"""
     if str(variables.get("document_url") or "").strip():
         return
 

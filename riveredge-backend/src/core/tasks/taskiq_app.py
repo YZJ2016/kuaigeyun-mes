@@ -6,6 +6,7 @@ API 进程与 worker 进程均需能 import 本模块以注册任务。
 
 import asyncio
 import os
+import re
 from urllib.parse import quote_plus
 
 from loguru import logger
@@ -17,6 +18,47 @@ from taskiq.state import TaskiqState
 from taskiq_pg.asyncpg import AsyncpgBroker, AsyncpgScheduleSource
 
 from infra.config.infra_config import infra_settings
+
+
+_TASKIQ_MESSAGES_TABLE = "riveredge_taskiq_messages"
+_TASKIQ_CHANNEL = "riveredge_taskiq"
+_TASKIQ_SCHEDULES_TABLE = "riveredge_taskiq_schedules"
+
+
+def taskiq_is_production_environment(
+    environment: str | None = None,
+    legacy_is_production: str | None = None,
+) -> bool:
+    """生产边界以 ENVIRONMENT 为准；TASKIQ/INNGEST=true 仅作兼容标记，false 不覆盖 production。"""
+    env = (environment if environment is not None else infra_settings.ENVIRONMENT) or ""
+    legacy = (
+        legacy_is_production
+        if legacy_is_production is not None
+        else os.getenv("TASKIQ_IS_PRODUCTION", os.getenv("INNGEST_IS_PRODUCTION", "false"))
+    )
+    return env.strip().lower() == "production" or str(legacy).strip().lower() == "true"
+
+
+def resolve_taskiq_queue_names(
+    environment: str | None = None,
+    legacy_is_production: str | None = None,
+) -> tuple[str, str, str]:
+    """返回本进程 Taskiq 消息表、NOTIFY channel、调度表；生产保留历史名称。"""
+    if taskiq_is_production_environment(environment, legacy_is_production):
+        return _TASKIQ_MESSAGES_TABLE, _TASKIQ_CHANNEL, _TASKIQ_SCHEDULES_TABLE
+
+    raw_env = (environment if environment is not None else infra_settings.ENVIRONMENT) or "development"
+    env = re.sub(r"[^a-z0-9_]", "_", raw_env.strip().lower())[:32].strip("_")
+    if not env or env == "production":
+        env = "development"
+    return (
+        f"{_TASKIQ_MESSAGES_TABLE}_{env}",
+        f"{_TASKIQ_CHANNEL}_{env}",
+        f"{_TASKIQ_SCHEDULES_TABLE}_{env}",
+    )
+
+
+TASKIQ_MESSAGES_TABLE, TASKIQ_CHANNEL, TASKIQ_SCHEDULES_TABLE = resolve_taskiq_queue_names()
 
 
 def _taskiq_pool_kwargs() -> dict:
@@ -64,8 +106,8 @@ def get_taskiq_postgres_dsn() -> str:
 
 broker = AsyncpgBroker(
     dsn=get_taskiq_postgres_dsn,
-    table_name="riveredge_taskiq_messages",
-    channel_name="riveredge_taskiq",
+    table_name=TASKIQ_MESSAGES_TABLE,
+    channel_name=TASKIQ_CHANNEL,
     write_kwargs=_TASKIQ_POOL,
     read_kwargs={
         "server_settings": {"application_name": "riveredge_taskiq_listen"},
@@ -75,7 +117,7 @@ broker = AsyncpgBroker(
 schedule_source = AsyncpgScheduleSource(
     broker=broker,
     dsn=get_taskiq_postgres_dsn,
-    table_name="riveredge_taskiq_schedules",
+    table_name=TASKIQ_SCHEDULES_TABLE,
     **_TASKIQ_POOL,
 )
 
@@ -138,8 +180,8 @@ async def _recover_stale_taskiq_messages() -> None:
     """回收卡住队列，避免备份等业务任务永久 pending。"""
     import asyncpg
 
-    table = "riveredge_taskiq_messages"
-    channel = "riveredge_taskiq"
+    table = TASKIQ_MESSAGES_TABLE
+    channel = TASKIQ_CHANNEL
     dsn = get_taskiq_postgres_dsn()
     conn = await asyncpg.connect(dsn)
     try:
@@ -201,10 +243,17 @@ async def _recover_stale_taskiq_messages() -> None:
         await conn.close()
 
 
-async def _notify_pending_backup_messages(conn=None, *, table: str = "riveredge_taskiq_messages", channel: str = "riveredge_taskiq") -> int:
+async def _notify_pending_backup_messages(
+    conn=None,
+    *,
+    table: str | None = None,
+    channel: str | None = None,
+) -> int:
     """只补发 pending 的备份/恢复消息，不回滚 processing。"""
     import asyncpg
 
+    table = table or TASKIQ_MESSAGES_TABLE
+    channel = channel or TASKIQ_CHANNEL
     own_conn = conn is None
     if own_conn:
         conn = await asyncpg.connect(get_taskiq_postgres_dsn())
@@ -293,10 +342,10 @@ async def reporting_kingdee_push_retry_tick() -> dict:
 
 @task(schedule=[{"cron": "*/2 * * * *"}])
 async def data_backup_reclaim_tick() -> dict:
-    """每 2 分钟回收堆积备份，并只补发 pending 备份消息（不回滚 processing）。"""
+    """每 2 分钟回收堆积备份；超时 pending 在 worker 内接管执行，并补发备份 NOTIFY。"""
     from core.services.system.data_backup_service import DataBackupService
 
-    result = await DataBackupService.reclaim_stalled_backups()
+    result = await DataBackupService.reclaim_stalled_backups(execute_timed_out=True)
     try:
         await _notify_pending_backup_messages()
     except Exception as e:  # pragma: no cover

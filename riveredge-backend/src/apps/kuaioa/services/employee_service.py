@@ -27,6 +27,9 @@ from apps.kuaioa.services.kuaioa_list_core import (
     touch_updated,
 )
 from core.schemas.user import UserCreate
+from core.services.organization.group_assignment_field_locks import (
+    assert_employee_fields_editable,
+)
 from core.services.user.user_service import UserService
 from core.utils.timezone_utils import resolve_business_datetime
 from infra.exceptions.exceptions import (
@@ -495,6 +498,7 @@ class EmployeeProfileService:
                 payload["hire_recipient_user_id"] = recipient.id
                 payload["hire_recipient_user_name"] = recipient_name
 
+        await assert_employee_fields_editable(employee=row, changed_fields=payload)
         for key, value in payload.items():
             setattr(row, key, value)
         await touch_updated(row, user_id)

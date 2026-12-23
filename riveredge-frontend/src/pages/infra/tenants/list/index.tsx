@@ -27,6 +27,8 @@ import {
   SharedUserQuota,
   TenantStatus,
   TenantPlan,
+  TenantOrganizationType,
+  GroupControlPolicy,
   CreateTenantData,
   UpdateTenantData,
   PackageConfig,
@@ -57,6 +59,18 @@ const statusTagMap: Record<TenantStatus, { color: string; textKey: string }> = {
   [TenantStatus.SUSPENDED]: { color: 'error', textKey: 'pages.infra.tenant.statusSuspended' },
 };
 
+const organizationTypeTagMap: Record<TenantOrganizationType, { color: string; textKey: string }> = {
+  [TenantOrganizationType.NORMAL]: { color: 'processing', textKey: 'pages.infra.tenant.organizationTypeNormal' },
+  [TenantOrganizationType.GROUP]: { color: 'geekblue', textKey: 'pages.infra.tenant.organizationTypeGroup' },
+  [TenantOrganizationType.SUBSIDIARY]: { color: 'purple', textKey: 'pages.infra.tenant.organizationTypeSubsidiary' },
+};
+
+const groupControlPolicyTagMap: Record<GroupControlPolicy, { color: string; textKey: string }> = {
+  [GroupControlPolicy.NONE]: { color: 'default', textKey: 'pages.infra.tenant.groupControlPolicyNone' },
+  [GroupControlPolicy.OPERATING]: { color: 'cyan', textKey: 'pages.infra.tenant.groupControlPolicyOperating' },
+  [GroupControlPolicy.CONTROLLING]: { color: 'orange', textKey: 'pages.infra.tenant.groupControlPolicyControlling' },
+};
+
 
 /**
  * 超级管理员组织列表页面组件
@@ -84,6 +98,9 @@ const SuperAdminTenantList: React.FC = () => {
   const [sharedQuotaLoading, setSharedQuotaLoading] = useState(false);
   const [syncLimitsLoading, setSyncLimitsLoading] = useState(false);
   const [editingIsSubtenant, setEditingIsSubtenant] = useState(false);
+  const [formOrganizationType, setFormOrganizationType] = useState<TenantOrganizationType>(
+    TenantOrganizationType.NORMAL,
+  );
   const [defaultTenantId, setDefaultTenantId] = useState<number | null>(null);
   const [defaultTenantLoadingId, setDefaultTenantLoadingId] = useState<number | null>(null);
   const [appCenterPermTenant, setAppCenterPermTenant] = useState<Tenant | null>(null);
@@ -164,6 +181,27 @@ const SuperAdminTenantList: React.FC = () => {
     );
   };
 
+  const isSubtenantForm = isEdit ? editingIsSubtenant : Boolean(createParentTenantId);
+
+  const handleOrganizationTypeChange = (value: TenantOrganizationType) => {
+    setFormOrganizationType(value);
+    if (value === TenantOrganizationType.GROUP) {
+      const currentPolicy = formRef.current?.getFieldValue('group_control_policy');
+      if (
+        currentPolicy !== GroupControlPolicy.OPERATING &&
+        currentPolicy !== GroupControlPolicy.CONTROLLING
+      ) {
+        formRef.current?.setFieldsValue({
+          group_control_policy: GroupControlPolicy.OPERATING,
+        });
+      }
+      return;
+    }
+    formRef.current?.setFieldsValue({
+      group_control_policy: GroupControlPolicy.NONE,
+    });
+  };
+
   const renderTenantSettings = (value: unknown) => {
     if (!value || (typeof value === 'object' && Object.keys(value as object).length === 0)) {
       return '-';
@@ -197,16 +235,23 @@ const SuperAdminTenantList: React.FC = () => {
       { title: t('pages.infra.tenant.name'), dataIndex: 'name' },
       { title: t('pages.infra.tenant.domain'), dataIndex: 'domain' },
       {
-        title: '组织类型',
-        dataIndex: 'is_subtenant',
-        render: (_, record) => (
-          <MarkerTag color={record.is_subtenant ? 'purple' : 'processing'}>
-            {record.is_subtenant ? '子组织' : '主组织'}
-          </MarkerTag>
-        ),
+        title: t('pages.infra.tenant.organizationType'),
+        dataIndex: 'organization_type',
+        render: (_, record) => {
+          const typeInfo = organizationTypeTagMap[record.organization_type];
+          return <MarkerTag color={typeInfo.color}>{t(typeInfo.textKey)}</MarkerTag>;
+        },
       },
       {
-        title: '父组织ID',
+        title: t('pages.infra.tenant.groupControlPolicy'),
+        dataIndex: 'group_control_policy',
+        render: (_, record) => {
+          const policyInfo = groupControlPolicyTagMap[record.group_control_policy];
+          return <MarkerTag color={policyInfo.color}>{t(policyInfo.textKey)}</MarkerTag>;
+        },
+      },
+      {
+        title: t('pages.infra.tenant.parentTenantId'),
         dataIndex: 'parent_tenant_id',
         render: (_, record) => record.parent_tenant_id ?? '-',
       },
@@ -816,6 +861,7 @@ const SuperAdminTenantList: React.FC = () => {
     setCurrentTenantId(null);
     setCreateParentTenantId(null);
     setSelectedPlan(defaultPlan);
+    setFormOrganizationType(TenantOrganizationType.NORMAL);
     setModalVisible(true);
     // 重置表单
     setTimeout(() => {
@@ -823,6 +869,8 @@ const SuperAdminTenantList: React.FC = () => {
         formRef.current?.setFieldsValue({
           status: TenantStatus.INACTIVE,
           plan: defaultPlan,
+          organization_type: TenantOrganizationType.NORMAL,
+          group_control_policy: GroupControlPolicy.NONE,
           sensitive_word_enabled: false,
           show_pro_badge: true,
           float_button_enabled: false,
@@ -839,12 +887,15 @@ const SuperAdminTenantList: React.FC = () => {
     setCurrentTenantId(null);
     setCreateParentTenantId(parentTenantId);
     setSelectedPlan(defaultPlan);
+    setFormOrganizationType(TenantOrganizationType.SUBSIDIARY);
     setModalVisible(true);
     setTimeout(() => {
       formRef.current?.resetFields();
         formRef.current?.setFieldsValue({
           status: TenantStatus.ACTIVE,
           plan: defaultPlan,
+          organization_type: TenantOrganizationType.SUBSIDIARY,
+          group_control_policy: GroupControlPolicy.NONE,
           sensitive_word_enabled: false,
           show_pro_badge: true,
           float_button_enabled: false,
@@ -867,12 +918,15 @@ const SuperAdminTenantList: React.FC = () => {
       });
       setSelectedPlan(data.plan);
       setEditingIsSubtenant(Boolean(data.is_subtenant));
+      setFormOrganizationType(data.organization_type);
       setTimeout(() => {
         formRef.current?.setFieldsValue({
           name: data.name,
           domain: data.domain,
           status: data.status,
           plan: data.plan,
+          organization_type: data.organization_type,
+          group_control_policy: data.group_control_policy,
           max_users: data.max_users,
           max_storage: data.max_storage,
           expires_at: data.expires_at,
@@ -935,6 +989,7 @@ const SuperAdminTenantList: React.FC = () => {
     setCreateParentTenantId(null);
     setFormLoading(false);
     setEditingIsSubtenant(false);
+    setFormOrganizationType(TenantOrganizationType.NORMAL);
     formRef.current?.resetFields();
   };
 
@@ -944,6 +999,35 @@ const SuperAdminTenantList: React.FC = () => {
   const handleSubmit = async (values: any) => {
     try {
       setFormLoading(true);
+
+      const submitOrganizationType = isSubtenantForm
+        ? TenantOrganizationType.SUBSIDIARY
+        : (values.organization_type as TenantOrganizationType | undefined) || TenantOrganizationType.NORMAL;
+      const submittedPolicy =
+        (values.group_control_policy as GroupControlPolicy | undefined) || GroupControlPolicy.NONE;
+      if (!isSubtenantForm && submitOrganizationType === TenantOrganizationType.SUBSIDIARY) {
+        message.error(t('pages.infra.tenant.subsidiaryCreationOnly'));
+        return;
+      }
+      if (
+        submitOrganizationType === TenantOrganizationType.GROUP &&
+        submittedPolicy !== GroupControlPolicy.OPERATING &&
+        submittedPolicy !== GroupControlPolicy.CONTROLLING
+      ) {
+        message.error(t('pages.infra.tenant.groupControlPolicyRequiredForGroup'));
+        return;
+      }
+      if (
+        submitOrganizationType !== TenantOrganizationType.GROUP &&
+        submittedPolicy !== GroupControlPolicy.NONE
+      ) {
+        message.error(t('pages.infra.tenant.groupControlPolicyOnlyForGroup'));
+        return;
+      }
+      const submitGroupControlPolicy =
+        submitOrganizationType === TenantOrganizationType.GROUP
+          ? submittedPolicy
+          : GroupControlPolicy.NONE;
       
       if (isEdit && currentTenantId) {
         // 更新组织
@@ -960,6 +1044,8 @@ const SuperAdminTenantList: React.FC = () => {
           expires_at: values.expires_at,
           sensitive_word_enabled: Boolean(values.sensitive_word_enabled),
           show_pro_badge: values.show_pro_badge !== false,
+          organization_type: submitOrganizationType,
+          group_control_policy: submitGroupControlPolicy,
         };
         // 使用平台超级管理员接口更新组织
         await apiRequest<Tenant>(`/infra/tenants/${currentTenantId}`, {
@@ -976,6 +1062,8 @@ const SuperAdminTenantList: React.FC = () => {
           plan: (values.plan || defaultPlan) as TenantPlan,
           settings: { float_button_enabled: Boolean(values.float_button_enabled) },
           parent_tenant_id: createParentTenantId || undefined,
+          organization_type: submitOrganizationType,
+          group_control_policy: submitGroupControlPolicy,
           max_users: values.max_users,
           max_storage: values.max_storage,
           expires_at: values.expires_at,
@@ -1077,19 +1165,32 @@ const SuperAdminTenantList: React.FC = () => {
       responsive: ['md'],
     },
     {
-      title: '组织类型',
-      dataIndex: 'is_subtenant',
-      key: 'is_subtenant',
+      title: t('pages.infra.tenant.organizationType'),
+      dataIndex: 'organization_type',
+      key: 'organization_type',
       hideInSearch: true,
       width: 110,
       minWidth: 110,
       uniTableKeepWidth: true,
       resizable: false,
-      render: (_, record) => (
-        <MarkerTag color={record.is_subtenant ? 'purple' : 'processing'}>
-          {record.is_subtenant ? '子组织' : '主组织'}
-        </MarkerTag>
-      ),
+      render: (_, record) => {
+        const typeInfo = organizationTypeTagMap[record.organization_type];
+        return <MarkerTag color={typeInfo.color}>{t(typeInfo.textKey)}</MarkerTag>;
+      },
+    },
+    {
+      title: t('pages.infra.tenant.groupControlPolicy'),
+      dataIndex: 'group_control_policy',
+      key: 'group_control_policy',
+      hideInSearch: true,
+      width: 110,
+      minWidth: 110,
+      uniTableKeepWidth: true,
+      resizable: false,
+      render: (_, record) => {
+        const policyInfo = groupControlPolicyTagMap[record.group_control_policy];
+        return <MarkerTag color={policyInfo.color}>{t(policyInfo.textKey)}</MarkerTag>;
+      },
     },
     {
       title: t('pages.infra.tenant.plan'),
@@ -1231,7 +1332,7 @@ const SuperAdminTenantList: React.FC = () => {
               {...rowActionLabelKeep()}
               onClick={() => handleCreateSubtenant(record.id)}
             >
-              新增子组织
+              {t('pages.infra.tenant.createSubtenant')}
             </Button>,
           );
         }
@@ -1552,7 +1653,7 @@ const SuperAdminTenantList: React.FC = () => {
 
     {/* 新建/编辑组织 Modal */}
     <FormModalTemplate
-      title={isEdit ? t('pages.infra.tenant.editTitle') : (createParentTenantId ? '新增子组织' : t('pages.infra.tenant.createTitle'))}
+      title={isEdit ? t('pages.infra.tenant.editTitle') : (createParentTenantId ? t('pages.infra.tenant.createSubtenant') : t('pages.infra.tenant.createTitle'))}
       open={modalVisible}
       onClose={handleCloseModal}
       onFinish={handleSubmit}
@@ -1575,6 +1676,8 @@ const SuperAdminTenantList: React.FC = () => {
       initialValues={{
         status: TenantStatus.ACTIVE,
         plan: defaultPlan || undefined,
+        organization_type: TenantOrganizationType.NORMAL,
+        group_control_policy: GroupControlPolicy.NONE,
         sensitive_word_enabled: false,
         show_pro_badge: true,
         float_button_enabled: false,
@@ -1583,7 +1686,7 @@ const SuperAdminTenantList: React.FC = () => {
         {!isEdit && createParentTenantId && (
           <ProFormText
             name="parent_tenant_id_hint"
-            label="父组织ID"
+            label={t('pages.infra.tenant.parentTenantId')}
             colProps={{ span: 24 }}
             disabled
             initialValue={String(createParentTenantId)}
@@ -1635,6 +1738,49 @@ const SuperAdminTenantList: React.FC = () => {
             { label: t('pages.infra.tenant.statusExpired'), value: TenantStatus.EXPIRED },
             { label: t('pages.infra.tenant.statusSuspended'), value: TenantStatus.SUSPENDED },
           ]}
+        />
+        <SafeProFormSelect
+          name="organization_type"
+          label={t('pages.infra.tenant.organizationType')}
+          colProps={{ span: 8 }}
+          disabled={isSubtenantForm}
+          options={[
+            { label: t('pages.infra.tenant.organizationTypeNormal'), value: TenantOrganizationType.NORMAL },
+            { label: t('pages.infra.tenant.organizationTypeGroup'), value: TenantOrganizationType.GROUP },
+            ...(isSubtenantForm
+              ? [{ label: t('pages.infra.tenant.organizationTypeSubsidiary'), value: TenantOrganizationType.SUBSIDIARY }]
+              : []),
+          ]}
+          rules={[{ required: true, message: t('pages.infra.tenant.formOrganizationTypeRequired') }]}
+          fieldProps={{
+            onChange: (value: TenantOrganizationType) => handleOrganizationTypeChange(value),
+          }}
+          extra={isSubtenantForm ? t('pages.infra.tenant.organizationTypeSubsidiaryDerived') : t('pages.infra.tenant.organizationTypeNormalHint')}
+        />
+        <SafeProFormSelect
+          name="group_control_policy"
+          label={t('pages.infra.tenant.groupControlPolicy')}
+          colProps={{ span: 8 }}
+          disabled={formOrganizationType !== TenantOrganizationType.GROUP}
+          options={[
+            { label: t('pages.infra.tenant.groupControlPolicyNone'), value: GroupControlPolicy.NONE },
+            { label: t('pages.infra.tenant.groupControlPolicyOperatingOption'), value: GroupControlPolicy.OPERATING },
+            { label: t('pages.infra.tenant.groupControlPolicyControllingOption'), value: GroupControlPolicy.CONTROLLING },
+          ]}
+          rules={[
+            {
+              validator: async (_, value) => {
+                if (
+                  formOrganizationType === TenantOrganizationType.GROUP &&
+                  value !== GroupControlPolicy.OPERATING &&
+                  value !== GroupControlPolicy.CONTROLLING
+                ) {
+                  throw new Error(t('pages.infra.tenant.groupControlPolicyRequiredForGroup'));
+                }
+              },
+            },
+          ]}
+          extra={t('pages.infra.tenant.groupControlPolicyControllingHint')}
         />
         <ProFormSwitch
           name="sensitive_word_enabled"

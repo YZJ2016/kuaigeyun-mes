@@ -1,0 +1,361 @@
+<template>
+	<view class="page-shell">
+		<home-link />
+		<scroll-view class="page approval-page" direction="vertical">
+			<load-feedback :active="loading" :mode="loadSettled ? 'refresh' : 'initial'" />
+			<text v-if="errorTextValue.length > 0" class="error">{{ errorTextValue }}</text>
+
+			<view v-if="instance != null" class="card">
+				<text class="title">{{ fieldText(instance, 'title') }}</text>
+				<text class="sub">{{ instanceMeta }}</text>
+				<text v-if="fieldText(instance, 'content') != ''" class="paragraph approval-content">{{ fieldText(instance, 'content') }}</text>
+			</view>
+
+			<view v-if="documentView != null">
+				<text class="section">单据信息</text>
+				<view class="card">
+					<text class="title">{{ documentTitle }}</text>
+					<text v-if="documentSub != ''" class="sub">{{ documentSub }}</text>
+					<view v-for="(field, index) in headerFields" :key="index" class="field-row">
+						<text class="field-label">{{ fieldText(field, 'label') }}</text>
+						<text class="field-value">{{ fieldText(field, 'value') == '' ? '—' : fieldText(field, 'value') }}</text>
+					</view>
+				</view>
+
+				<text class="section">单据明细</text>
+				<view v-for="(line, index) in documentLines" :key="index" class="card">
+					<text class="title">{{ fieldText(line, 'title') }}</text>
+					<text v-if="fieldText(line, 'meta') != ''" class="sub">{{ fieldText(line, 'meta') }}</text>
+					<text v-if="fieldText(line, 'qty_text') != ''" class="sub">{{ fieldText(line, 'qty_text') }}</text>
+					<view v-for="(field, fieldIndex) in childArray(line, 'fields')" :key="fieldIndex" class="field-row">
+						<text class="field-label">{{ fieldText(field, 'label') }}</text>
+						<text class="field-value">{{ fieldText(field, 'value') == '' ? '—' : fieldText(field, 'value') }}</text>
+					</view>
+				</view>
+				<empty-state v-if="documentLines.length == 0" compact title="暂无单据明细" />
+
+				<text class="section">附件</text>
+				<view v-if="attachments.length > 0" class="card attachment-card">
+					<button v-for="(item, index) in attachments" :key="index" class="attachment-row" hover-class="pressed" @click="openAttachment(index)">
+						<view class="attachment-main">
+							<text class="attachment-name">{{ attachmentDisplayName(item) }}</text>
+							<text class="sub">{{ attachmentTypeLabel(item) }}</text>
+						</view>
+						<text class="attachment-open">{{ openingIndex == index ? '打开中' : '打开' }}</text>
+					</button>
+				</view>
+				<empty-state v-else compact title="暂无附件" />
+			</view>
+			<text v-else-if="documentError != ''" class="error">{{ documentError }}</text>
+
+			<view v-if="nodes.length > 0">
+				<text class="section">审批流程</text>
+				<view v-for="(node, index) in nodes" :key="index" class="card">
+					<view class="node-title-row">
+						<text class="title">{{ fieldText(node, 'label') }}</text>
+						<text class="node-status">{{ nodeStatusText(fieldText(node, 'status')) }}</text>
+					</view>
+					<text v-if="pendingNames(node) != ''" class="sub">待审批人 {{ pendingNames(node) }}</text>
+					<view v-for="(execution, executionIndex) in childArray(node, 'executions')" :key="executionIndex" class="execution-row">
+						<text class="paragraph">{{ executionText(execution) }}</text>
+						<text v-if="fieldText(execution, 'action_at') != ''" class="sub">{{ fieldText(execution, 'action_at') }}</text>
+						<text v-if="fieldText(execution, 'comment') != ''" class="sub">意见 {{ fieldText(execution, 'comment') }}</text>
+					</view>
+				</view>
+			</view>
+
+			<empty-state v-if="!loading && instance == null && errorTextValue.length == 0" title="未打开审批详情" />
+		</scroll-view>
+	</view>
+</template>
+
+<script setup lang="uts">
+	import LoadFeedback from '../../../shared/ui/load-feedback.uvue'
+	import HomeLink from '../../../shared/ui/home-link.uvue'
+	import EmptyState from '../../../shared/ui/empty-state.uvue'
+	import { errorText, fieldText, firstText } from '../../../shared/api/fields.uts'
+	import { attachmentName, attachmentUid, attachmentUrl, attachmentExtension, getApprovalDetail, getFilePreview, isImageAttachment, isPdfAttachment, resolveFileUrl } from '../http.uts'
+
+	const instance = ref<any | null>(null)
+	const documentView = ref<any | null>(null)
+	const headerFields = ref<any[]>([])
+	const documentLines = ref<any[]>([])
+	const attachments = ref<any[]>([])
+	const nodes = ref<any[]>([])
+	const uuidValue = ref('')
+	const loading = ref(false)
+	const loadSettled = ref(false)
+	const openingIndex = ref(-1)
+	const errorTextValue = ref('')
+	const documentError = ref('')
+	let ticket = 0
+
+	const instanceMeta = computed((): string => {
+		if (instance.value == null) {
+			return ''
+		}
+		const parts : string[] = []
+		const status = statusText(fieldText(instance.value, 'status'))
+		if (status != '') { parts.push(status) }
+		const submitter = fieldText(instance.value, 'submitter_name')
+		if (submitter != '') { parts.push('提交人 ' + submitter) }
+		const submittedAt = fieldText(instance.value, 'submitted_at')
+		if (submittedAt != '') { parts.push('提交时间 ' + submittedAt) }
+		const node = firstText(instance.value, ['current_node_label', 'current_node'])
+		if (node != '') { parts.push('当前节点 ' + node) }
+		return parts.join('  ')
+	})
+
+	const documentTitle = computed((): string => {
+		if (documentView.value == null) {
+			return ''
+		}
+		const entity = fieldText(documentView.value, 'entity_name')
+		const code = fieldText(documentView.value, 'code')
+		if (entity != '' && code != '') {
+			return entity + ' ' + code
+		}
+		return entity != '' ? entity : code
+	})
+
+	const documentSub = computed((): string => {
+		if (documentView.value == null) {
+			return ''
+		}
+		return fieldText(documentView.value, 'status')
+	})
+
+	function childObject(row : any, key : string) : any | null {
+		if (row == null) {
+			return null
+		}
+		const value = (row as UTSJSONObject)[key]
+		if (value != null && typeof value == 'object' && !Array.isArray(value)) {
+			return value
+		}
+		return null
+	}
+
+	function childArray(row : any, key : string) : any[] {
+		const rows : any[] = []
+		if (row == null) {
+			return rows
+		}
+		const raw = (row as UTSJSONObject).getArray(key)
+		if (raw == null) {
+			return rows
+		}
+		const list = raw as Array<any>
+		for (let i = 0; i < list.length; i++) {
+			rows.push(list[i])
+		}
+		return rows
+	}
+
+	function statusText(status : string) : string {
+		if (status == 'approved') { return '已通过' }
+		if (status == 'rejected') { return '已驳回' }
+		if (status == 'cancelled') { return '已撤销' }
+		if (status == 'pending') { return '审批中' }
+		return status
+	}
+
+	function nodeStatusText(status : string) : string {
+		if (status == 'pending') { return '待审批' }
+		if (status == 'approved') { return '已通过' }
+		if (status == 'rejected') { return '已驳回' }
+		if (status == 'skipped') { return '已跳过' }
+		if (status == 'not_triggered') { return '未触发' }
+		return '等待中'
+	}
+
+	function attachmentDisplayName(item : any) : string {
+		const name = attachmentName(item)
+		return name != '' ? name : '未命名附件'
+	}
+
+	function attachmentTypeLabel(item : any) : string {
+		const ext = attachmentExtension(item)
+		if (ext == '') {
+			return '文件'
+		}
+		return ext.toUpperCase() + ' 文件'
+	}
+
+	function pendingNames(node : any) : string {
+		const rows = childArray(node, 'eligible_approvers')
+		const names : string[] = []
+		for (let i = 0; i < rows.length; i++) {
+			const name = fieldText(rows[i], 'name')
+			if (name != '') {
+				names.push(name)
+			}
+		}
+		return names.join('、')
+	}
+
+	function executionText(execution : any) : string {
+		const action = firstText(execution, ['action_label', 'action'])
+		const actor = fieldText(execution, 'action_by_name')
+		if (actor != '') {
+			return action + ' ' + actor
+		}
+		return action != '' ? action : '审批记录'
+	}
+
+	function readUuid(options : OnLoadOptions) : string {
+		const raw = options['uuid']
+		if (raw == null) {
+			return ''
+		}
+		return ('' + raw).trim()
+	}
+
+	async function load() {
+		if (uuidValue.value == '') {
+			errorTextValue.value = '缺少审批编号'
+			return
+		}
+		const mine = ticket + 1
+		ticket = mine
+		loading.value = true
+		errorTextValue.value = ''
+		try {
+			const body = await getApprovalDetail(uuidValue.value)
+			if (ticket != mine) {
+				return
+			}
+			if (body == null) {
+				throw new Error('审批详情为空')
+			}
+			const nextInstance = childObject(body, 'instance')
+			instance.value = nextInstance
+			documentError.value = fieldText(nextInstance, 'document_error')
+			const nextDocument = childObject(nextInstance, 'document')
+			documentView.value = nextDocument
+			headerFields.value = childArray(nextDocument, 'header')
+			documentLines.value = childArray(nextDocument, 'lines')
+			attachments.value = childArray(nextDocument, 'attachments')
+			nodes.value = childArray(body, 'nodes_overview')
+		} catch (err) {
+			if (ticket != mine) {
+				return
+			}
+			errorTextValue.value = errorText(err)
+			instance.value = null
+			documentView.value = null
+			headerFields.value = []
+			documentLines.value = []
+			attachments.value = []
+			nodes.value = []
+		}
+		if (ticket != mine) {
+			return
+		}
+		loading.value = false
+		loadSettled.value = true
+	}
+
+	function canUseEmbeddedPdf() : boolean {
+		let enabled = false
+		// #ifdef WEB || H5
+		enabled = true
+		// #endif
+		return enabled
+	}
+
+	function openExternal(url : string) : void {
+		let opened = false
+		// #ifdef WEB || H5
+		const popup = window.open(url, '_blank')
+		opened = popup != null
+		if (!opened) {
+			window.location.href = url
+			opened = true
+		}
+		// #endif
+		if (!opened) {
+			uni.showToast({ title: '当前端请使用浏览器打开', icon: 'none' })
+		}
+	}
+
+	async function openAttachment(index : number) {
+		if (openingIndex.value >= 0 || index < 0 || index >= attachments.value.length) {
+			return
+		}
+		const item = attachments.value[index]
+		openingIndex.value = index
+		try {
+			let url = ''
+			let previewExtension = ''
+			let previewType = ''
+			const uid = attachmentUid(item)
+			if (uid != '') {
+				const preview = await getFilePreview(uid)
+				url = resolveFileUrl(fieldText(preview, 'preview_url'))
+				previewExtension = fieldText(preview, 'file_extension').toLowerCase()
+				previewType = fieldText(preview, 'file_type').toLowerCase()
+			} else {
+				url = resolveFileUrl(attachmentUrl(item))
+			}
+			if (url == '') {
+				uni.showToast({ title: '附件地址为空', icon: 'none' })
+				return
+			}
+			const pdf = isPdfAttachment(item) || previewExtension == 'pdf' || previewType == 'application/pdf'
+			const image = isImageAttachment(item) || previewType.indexOf('image/') == 0
+			if (pdf) {
+				if (!canUseEmbeddedPdf() || uid == '') {
+					openExternal(url)
+					return
+				}
+				const target = '/features/approval/pdf-view/index?uuid=' + encodeURIComponent(uid) + '&name=' + encodeURIComponent(attachmentDisplayName(item))
+				uni.navigateTo({
+					url: target,
+					fail: () => {
+						uni.showToast({ title: '预览页未能打开', icon: 'none' })
+					}
+				})
+				return
+			}
+			if (image) {
+				uni.previewImage({
+					urls: [url],
+					fail: () => {
+						openExternal(url)
+					}
+				})
+				return
+			}
+			openExternal(url)
+		} catch (err) {
+			uni.showToast({ title: errorText(err), icon: 'none' })
+		} finally {
+			openingIndex.value = -1
+		}
+	}
+
+	onLoad((options : OnLoadOptions) => {
+		uuidValue.value = readUuid(options)
+	})
+
+	onShow(() => {
+		load()
+	})
+</script>
+
+<style>
+	.approval-page { padding-bottom: 32px; }
+	.approval-content { margin-top: 8px; }
+	.field-row { flex-direction: row; margin-top: 10px; }
+	.field-label { width: 96px; flex-shrink: 0; font-size: 13px; color: #64748B; }
+	.field-value { flex: 1; font-size: 14px; color: #28113C; }
+	.attachment-card { padding-top: 4px; padding-bottom: 4px; }
+	.attachment-row { width: 100%; height: auto; min-height: 48px; flex-direction: row; align-items: center; padding-top: 10px; padding-bottom: 10px; margin-top: 0px; margin-bottom: 0px; text-align: left; background-color: #FFFFFF; border-width: 0px; border-bottom-width: 1px; border-bottom-style: solid; border-bottom-color: #F1F5F9; border-radius: 0px; }
+	.attachment-main { flex: 1; flex-direction: column; min-width: 0; }
+	.attachment-name { font-size: 14px; color: #28113C; }
+	.attachment-open { margin-left: 12px; font-size: 14px; color: #9730E3; }
+	.node-title-row { flex-direction: row; align-items: center; justify-content: space-between; }
+	.node-status { font-size: 13px; color: #9730E3; }
+	.execution-row { flex-direction: column; margin-top: 8px; padding-top: 8px; border-top-width: 1px; border-top-style: solid; border-top-color: #F1F5F9; }
+</style>

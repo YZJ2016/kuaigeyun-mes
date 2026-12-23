@@ -140,6 +140,7 @@ class DynamicDatabaseConfigService:
             "infra.models.tenant",
             "infra.models.tenant_config",
             "infra.models.tenant_activity_log",
+            "infra.models.group_assignment",  # 集团分配关系底座
             "infra.models.user",
             "infra.models.infra_superadmin",
             "infra.models.package",

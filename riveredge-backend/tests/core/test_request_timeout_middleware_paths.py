@@ -40,6 +40,37 @@ def test_file_upload_is_long_request() -> None:
     assert _is_long_request_path("/api/v1/core/files/upload/multiple")
 
 
+def test_client_release_package_upload_is_long_request() -> None:
+    assert _is_long_request_path("/api/v1/infra/client-releases/upload-package")
+    assert _is_long_request_path("/api/v1/infra/client-releases/inspect-package")
+
+
+def test_file_download_is_long_request() -> None:
+    uuid = "550e8400-e29b-41d4-a716-446655440000"
+    assert _is_long_request_path(f"/api/v1/core/files/{uuid}/download")
+
+
+def test_file_download_match_is_precise() -> None:
+    uuid = "550e8400-e29b-41d4-a716-446655440000"
+    # 其他模块的 download 路径不得被放宽
+    assert not _is_long_request_path("/api/v1/apps/kuaizhizao/purchase-orders/1/download")
+    assert not _is_long_request_path(f"/api/v1/core/data-backups/{uuid}/download")
+    # files 下的非 download 子资源保持普通时限
+    assert not _is_long_request_path(f"/api/v1/core/files/{uuid}")
+    assert not _is_long_request_path(f"/api/v1/core/files/{uuid}/preview")
+    assert not _is_long_request_path("/api/v1/core/files/batch-delete")
+    # 多层路径段不属于文件下载动态路由
+    assert not _is_long_request_path(f"/api/v1/core/files/{uuid}/extra/download")
+    # 非 /api 版本前缀不匹配
+    assert not _is_long_request_path(f"/static/core/files/{uuid}/download")
+
+
+def test_client_release_non_transfer_paths_are_not_long_request() -> None:
+    assert not _is_long_request_path("/api/v1/infra/client-releases")
+    assert not _is_long_request_path("/api/v1/infra/client-releases/products")
+    assert not _is_long_request_path("/api/v1/infra/client-releases/1/activate")
+
+
 def test_unrelated_confirm_is_not_long_request() -> None:
     assert not _is_long_request_path("/api/v1/apps/kuaizhizao/purchase-orders/1/confirm")
 

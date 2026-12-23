@@ -19,7 +19,10 @@ import { QrcodeOutlined, CheckCircleOutlined, StopOutlined, ApartmentOutlined, I
 import { UniTable } from '../../../../components/uni-table';
 import { ListPageTemplate, MODAL_CONFIG } from '../../../../components/layout-templates';
 import { UniBatchMenuButton } from '../../../../components/uni-batch';
+import { GroupAssignDialog, runGroupAssignmentAction } from '../../../../components/group-assignment';
+import type { GroupAssignmentRecordLite } from '../../../../services/groupAssignment';
 import { getApiErrorMessage } from '../../../../utils/errorHandler';
+import { useResourcePermissions } from '../../../../hooks/useResourcePermissions';
 import { buildDetailDrawerEditExtra } from '../../../../apps/kuaizhizao/pages/equipment-management/shared/equipmentMasterDataDetail';
 import { SystemMasterDetailDrawer } from '../../shared/systemMasterDetailDrawer';
 import {
@@ -68,6 +71,7 @@ import {
 const UserListPage: React.FC = () => {
   const { t } = useTranslation();
   const { message: messageApi } = App.useApp();
+  const { canAction } = useResourcePermissions('system:user');
   const actionRef = useRef<ActionType>(null);
   const [selectedRowKeys, setSelectedRowKeys] = useState<React.Key[]>([]);
   const [searchParams, setSearchParams] = useSearchParams();
@@ -82,6 +86,9 @@ const UserListPage: React.FC = () => {
   const [batchFieldModal, setBatchFieldModal] = useState<'department' | 'position' | 'roles' | null>(null);
   const [batchFieldValue, setBatchFieldValue] = useState<string | string[] | undefined>(undefined);
   const [batchSubmitting, setBatchSubmitting] = useState(false);
+  // 集团分配：勾选行真源为 UniTable onTableDataChange 缓存，禁止在 request 内同步选中行
+  const [assignDialogOpen, setAssignDialogOpen] = useState(false);
+  const tableRowsRef = useRef<User[]>([]);
   
   // Drawer 相关状态（详情查看）
   const [drawerVisible, setDrawerVisible] = useState(false);
@@ -322,6 +329,36 @@ const UserListPage: React.FC = () => {
       }
     },
     [messageApi, reportBatchUpdateResult, t],
+  );
+
+  // 集团分配：勾选账户的 uuid 即 rowKey；记录展示信息从列表行缓存解析
+  const resolveAssignRecords = useCallback((): GroupAssignmentRecordLite[] => {
+    return selectedRowKeys.map((key) => {
+      const uuid = String(key);
+      const row = tableRowsRef.current.find((item) => item.uuid === uuid);
+      return {
+        uuid,
+        code: row?.username,
+        name: row?.full_name || row?.username,
+      };
+    });
+  }, [selectedRowKeys]);
+
+  const handleAccountAssignmentAction = useCallback(
+    async (action: 'release' | 'sync' | 'cancel', keys: React.Key[]) => {
+      if (!keys.length) return;
+      const result = await runGroupAssignmentAction(
+        action,
+        'system_account',
+        { sourceUuids: keys.map((key) => String(key)) },
+        t,
+      );
+      if (result) {
+        // 与既有批量更新一致：保留勾选并刷新
+        actionRef.current?.reload();
+      }
+    },
+    [t],
   );
 
   const openBatchFieldModal = useCallback((kind: 'department' | 'position' | 'roles') => {
@@ -933,6 +970,9 @@ const UserListPage: React.FC = () => {
         enableRowSelection
         selectedRowKeys={selectedRowKeys}
         onRowSelectionChange={setSelectedRowKeys}
+        onTableDataChange={(rows) => {
+          tableRowsRef.current = rows;
+        }}
         showDeleteButton
         deleteConfirmTitle={t('field.user.batchDeleteConfirmTitle')}
         deleteConfirmDescription={(c) => t('field.user.batchDeleteConfirmDescription', { count: c })}
@@ -1052,6 +1092,56 @@ const UserListPage: React.FC = () => {
                 label: t('field.user.batchQrcode'),
                 icon: <QrcodeOutlined />,
                 onClick: () => handleBatchGenerateQRCode(),
+              },
+            ]}
+          />,
+          <UniBatchMenuButton
+            key="user-group-assign-actions"
+            selectedRowKeys={selectedRowKeys}
+            buttonText={t('components.groupAssignment.actionAssign', { defaultValue: '分配' })}
+            disabled={!canAction?.('assign') ? true : undefined}
+            appendAuditDetail={false}
+            menuItems={[
+              {
+                key: 'group-assign-distribute',
+                label: t('components.groupAssignment.actionDistribute', { defaultValue: '分配到子公司' }),
+                onClick: () => setAssignDialogOpen(true),
+              },
+              {
+                key: 'group-assign-release',
+                label: t('components.groupAssignment.actionRelease', { defaultValue: '脱离集团管控' }),
+                requireConfirm: true,
+                confirmTitle: t('components.groupAssignment.confirmReleaseTitle', { defaultValue: '脱离集团管控' }),
+                confirmDescription: (c) =>
+                  t('components.groupAssignment.confirmReleaseDescription', {
+                    defaultValue: '选中的 {{count}} 条数据将脱离集团管控，子公司本地记录保留',
+                    count: c,
+                  }),
+                onClick: (keys) => handleAccountAssignmentAction('release', keys),
+              },
+              {
+                key: 'group-assign-sync',
+                label: t('components.groupAssignment.actionSync', { defaultValue: '同步变更' }),
+                requireConfirm: true,
+                confirmTitle: t('components.groupAssignment.confirmSyncTitle', { defaultValue: '同步变更' }),
+                confirmDescription: (c) =>
+                  t('components.groupAssignment.confirmSyncDescription', {
+                    defaultValue: '将选中的 {{count}} 条数据的锁定字段同步到已分配子公司',
+                    count: c,
+                  }),
+                onClick: (keys) => handleAccountAssignmentAction('sync', keys),
+              },
+              {
+                key: 'group-assign-cancel',
+                label: t('components.groupAssignment.actionCancel', { defaultValue: '取消分配' }),
+                requireConfirm: true,
+                confirmTitle: t('components.groupAssignment.confirmCancelTitle', { defaultValue: '取消分配' }),
+                confirmDescription: (c) =>
+                  t('components.groupAssignment.confirmCancelDescription', {
+                    defaultValue: '选中的 {{count}} 条数据将取消分配关系，子公司本地记录保留',
+                    count: c,
+                  }),
+                onClick: (keys) => handleAccountAssignmentAction('cancel', keys),
               },
             ]}
           />,
@@ -1180,6 +1270,17 @@ const UserListPage: React.FC = () => {
             />
           ) : undefined
         }
+      />
+
+      <GroupAssignDialog
+        open={assignDialogOpen}
+        objectType="system_account"
+        records={assignDialogOpen ? resolveAssignRecords() : []}
+        onCancel={() => setAssignDialogOpen(false)}
+        onSuccess={() => {
+          // 与既有批量更新一致：保留勾选并刷新
+          actionRef.current?.reload();
+        }}
       />
     </>
   );

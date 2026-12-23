@@ -1,0 +1,96 @@
+import { request } from '../../shared/api/index.uts'
+import { apiBase } from '../../shared/api/http.uts'
+import { asJsonObject, fieldText, firstText } from '../../shared/api/fields.uts'
+
+export const APPROVAL_H5_DETAIL = '/api/v1/core/approval-instances/h5-detail'
+export const FILE_PREVIEW = '/api/v1/core/files'
+
+export async function getApprovalDetail(uuid : string) : Promise<UTSJSONObject | null> {
+	const raw = await request({
+		method: 'GET',
+		path: APPROVAL_H5_DETAIL + '/' + encodeURIComponent(uuid),
+		query: null,
+		body: null,
+	})
+	return asJsonObject(raw)
+}
+
+export async function getFilePreview(fileUuid : string) : Promise<UTSJSONObject | null> {
+	const raw = await request({
+		method: 'GET',
+		path: FILE_PREVIEW + '/' + encodeURIComponent(fileUuid) + '/preview',
+		query: null,
+		body: null,
+	})
+	return asJsonObject(raw)
+}
+
+export async function getFilePreviewUrl(fileUuid : string) : Promise<string> {
+	const body = await getFilePreview(fileUuid)
+	return fieldText(body, 'preview_url')
+}
+
+export function attachmentUid(item : any) : string {
+	if (typeof item == 'string') {
+		return (item as string).trim()
+	}
+	return firstText(item, ['uid', 'uuid', 'file_uuid', 'fileUuid'])
+}
+
+export function attachmentName(item : any) : string {
+	if (typeof item == 'string') {
+		return ''
+	}
+	return firstText(item, ['name', 'original_name', 'originalName', 'filename', 'file_name'])
+}
+
+export function attachmentUrl(item : any) : string {
+	if (typeof item == 'string') {
+		return ''
+	}
+	return firstText(item, ['url', 'preview_url', 'previewUrl'])
+}
+
+export function attachmentExtension(item : any) : string {
+	let name = attachmentName(item)
+	if (name.length == 0) {
+		name = attachmentUrl(item)
+	}
+	const q = name.indexOf('?')
+	if (q >= 0) {
+		name = name.substring(0, q)
+	}
+	const dot = name.lastIndexOf('.')
+	if (dot < 0 || dot + 1 >= name.length) {
+		return ''
+	}
+	return name.substring(dot + 1).toLowerCase()
+}
+
+export function isPdfAttachment(item : any) : boolean {
+	return attachmentExtension(item) == 'pdf'
+}
+
+export function isImageAttachment(item : any) : boolean {
+	const ext = attachmentExtension(item)
+	return ext == 'png' || ext == 'jpg' || ext == 'jpeg' || ext == 'gif' || ext == 'webp' || ext == 'bmp'
+}
+
+/** 文件接口返回相对路径；独立 API 源时补成接口源 absolute URL，避免误打到 /mobile/ 静态站。 */
+export function resolveFileUrl(raw : string) : string {
+	const url = raw.trim()
+	if (url.length == 0) {
+		return ''
+	}
+	if (url.indexOf('http://') == 0 || url.indexOf('https://') == 0 || url.indexOf('blob:') == 0) {
+		return url
+	}
+	const base = apiBase()
+	const marker = '/api/v1'
+	const at = base.indexOf(marker)
+	if ((base.indexOf('http://') == 0 || base.indexOf('https://') == 0) && at > 0) {
+		const origin = base.substring(0, at)
+		return origin + (url.charAt(0) == '/' ? url : '/' + url)
+	}
+	return url
+}

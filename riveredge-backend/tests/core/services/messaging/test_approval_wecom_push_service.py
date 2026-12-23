@@ -14,7 +14,7 @@ async def test_ensure_approval_document_url_prefers_connector_base_url():
     variables: dict = {
         "detail_path": "/personal/tasks?highlight=9",
         "approval_instance_uuid": "a1b2c3d4-e5f6-7890-abcd-ef1234567890",
-        "mobile_path": "/(tabs)/approval/detail?uuid=a1b2c3d4-e5f6-7890-abcd-ef1234567890",
+        "mobile_path": "/mobile/approval/detail?uuid=a1b2c3d4-e5f6-7890-abcd-ef1234567890",
     }
 
     with patch(
@@ -25,7 +25,7 @@ async def test_ensure_approval_document_url_prefers_connector_base_url():
 
     assert (
         variables["document_url"]
-        == "https://erp.example.com:16666/h5/approval/detail"
+        == "https://erp.example.com:16666/mobile/approval/detail"
         "?uuid=a1b2c3d4-e5f6-7890-abcd-ef1234567890&tenant_id=1"
     )
 

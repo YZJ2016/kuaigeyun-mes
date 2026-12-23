@@ -45,6 +45,14 @@ function resolveDefaultRequestTimeoutMs(): number | undefined {
 }
 
 /**
+ * 文件传输（上传/下载类大负载请求）前端超时。
+ * 与后端 RIVEREDGE_API_LONG_REQUEST_TIMEOUT_SECONDS 默认 280s、网关 300s 对齐：
+ * 慢速上传安装包/文件不得被普通业务接口的 30 秒时限掐断。
+ * 仅上传/下载传输路径使用，普通业务接口不得引用。
+ */
+export const FILE_TRANSFER_TIMEOUT_MS = 280_000;
+
+/**
  * API 基础 URL
  */
 export const API_BASE_URL = '/api/v1';

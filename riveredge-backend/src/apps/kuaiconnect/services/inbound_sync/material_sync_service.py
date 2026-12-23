@@ -16,6 +16,11 @@ from apps.master_data.constants.material_inventory_category import (
 )
 from apps.master_data.constants.material_source_type import require_canonical_material_source_type
 from apps.master_data.models.material import Material
+from apps.master_data.services.group_distribution_service import (
+    OBJECT_TYPE_MATERIAL,
+    assert_group_update_allowed,
+    assert_group_bulk_update_allowed,
+)
 from apps.master_data.models.master_data_sync_binding import MaterialSyncBinding
 from apps.master_data.schemas.master_data_sync import (
     MasterDataSyncBindingOut,
@@ -172,13 +177,21 @@ async def apply_kingdee_inactive_status_to_materials(
     """仅将金蝶已停用/无效的同步物料标为停用；不写其它字段、不动无 external_sync_at 的手工料。"""
     if not codes:
         return 0
-    return await Material.filter(
+    queryset = Material.filter(
         tenant_id=tenant_id,
         deleted_at__isnull=True,
         is_active=True,
         external_sync_at__isnull=False,
         main_code__in=list(codes),
-    ).update(is_active=False)
+    )
+    await assert_group_bulk_update_allowed(
+        tenant_id=tenant_id,
+        object_type=OBJECT_TYPE_MATERIAL,
+        queryset=queryset,
+        proposed_factory=lambda _row: {"is_active": False},
+        action_label="通过外部同步停用",
+    )
+    return await queryset.update(is_active=False)
 
 
 # 写入物料 defaults.defaultTaxRate（整型百分比），非 Material 标量列
@@ -1012,6 +1025,12 @@ class MaterialSyncService:
                     ):
                         skipped += 1
                         continue
+                    await assert_group_update_allowed(
+                        tenant_id=tenant_id,
+                        object_type=OBJECT_TYPE_MATERIAL,
+                        record=existing,
+                        proposed=proposed,
+                    )
                     existing.name = name
                     existing.specification = specification
                     existing.base_unit = resolved_unit

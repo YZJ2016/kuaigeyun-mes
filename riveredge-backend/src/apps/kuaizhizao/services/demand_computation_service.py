@@ -2017,6 +2017,10 @@ class DemandComputationService(AppBaseService):
     ) -> Dict[str, Any]:
         """将用户确认的缺失值回写到物料主数据（source_config / defaults）。"""
         from apps.master_data.models.material import Material
+        from apps.master_data.services.group_distribution_service import (
+            OBJECT_TYPE_MATERIAL,
+            assert_group_update_allowed,
+        )
         from infra.models.user import User
 
         if not items:
@@ -2058,6 +2062,12 @@ class DemandComputationService(AppBaseService):
                     if field == "source_type":
                         if value is None or value == "":
                             raise ValidationError(f"物料 {material.main_code} 的来源类型不能为空")
+                        await assert_group_update_allowed(
+                            tenant_id=tenant_id,
+                            object_type=OBJECT_TYPE_MATERIAL,
+                            record=material,
+                            proposed={"source_type": str(value)},
+                        )
                         material.source_type = str(value)
                         source_type_changed = True
                         continue

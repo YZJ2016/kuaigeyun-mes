@@ -50,6 +50,7 @@ class PermissionRegistryService:
         "system:user:display",
         "system:user:import",
         "system:user:export",
+        "system:user:assign",
         "system:department:read",
         "system:department:create",
         "system:department:delete",

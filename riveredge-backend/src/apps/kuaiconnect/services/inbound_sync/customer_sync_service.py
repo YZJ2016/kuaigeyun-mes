@@ -9,6 +9,11 @@ from apps.common.audit_actor import apply_create_audit, apply_update_audit
 from infra.models.user import User
 
 from apps.master_data.models.customer import Customer
+from apps.master_data.services.group_distribution_service import (
+    OBJECT_TYPE_CUSTOMER,
+    assert_group_update_allowed,
+    assert_group_bulk_update_allowed,
+)
 from apps.master_data.models.master_data_sync_binding import CustomerSyncBinding
 from apps.master_data.schemas.master_data_sync import (
     MasterDataSyncBindingOut,
@@ -292,22 +297,38 @@ class CustomerSyncService:
                 synced_codes.discard("")
                 if synced_codes:
                     if req.active_only:
-                        deactivated = await Customer.filter(
+                        deactivate_queryset = Customer.filter(
                             tenant_id=tenant_id,
                             deleted_at__isnull=True,
                             is_active=True,
                             external_sync_at__isnull=False,
-                        ).exclude(code__in=list(synced_codes)).update(is_active=False)
+                        ).exclude(code__in=list(synced_codes))
+                        await assert_group_bulk_update_allowed(
+                            tenant_id=tenant_id,
+                            object_type=OBJECT_TYPE_CUSTOMER,
+                            queryset=deactivate_queryset,
+                            proposed_factory=lambda _row: {"is_active": False},
+                            action_label="通过外部同步停用",
+                        )
+                        deactivated = await deactivate_queryset.update(is_active=False)
                         if deactivated:
                             await emit_sync_progress(
                                 f"已将 {deactivated} 条不在本次同步范围内的历史同步客户标为停用"
                             )
                     else:
-                        pruned = await Customer.filter(
+                        prune_queryset = Customer.filter(
                             tenant_id=tenant_id,
                             deleted_at__isnull=True,
                             external_sync_at__isnull=False,
-                        ).exclude(code__in=list(synced_codes)).update(
+                        ).exclude(code__in=list(synced_codes))
+                        await assert_group_bulk_update_allowed(
+                            tenant_id=tenant_id,
+                            object_type=OBJECT_TYPE_CUSTOMER,
+                            queryset=prune_queryset,
+                            proposed_factory=lambda _row: {"is_active": False},
+                            action_label="通过外部同步停用或清理",
+                        )
+                        pruned = await prune_queryset.update(
                             deleted_at=resolve_business_datetime(),
                             is_active=False,
                         )
@@ -434,6 +455,12 @@ class CustomerSyncService:
                         skipped += 1
                         continue
 
+                    await assert_group_update_allowed(
+                        tenant_id=tenant_id,
+                        object_type=OBJECT_TYPE_CUSTOMER,
+                        record=existing,
+                        proposed=proposed,
+                    )
                     update_fields = ["external_sync_at", "updated_at"]
                     touched = apply_proposed_fields_to_record(existing, proposed)
                     for field_name in touched:

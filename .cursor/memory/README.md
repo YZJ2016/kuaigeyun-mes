@@ -175,6 +175,7 @@ Grep 建议：在 `.cursor/memory/` 搜任务里的组件名、权限码、`sour
 | 终审撤销回到上一级、终审人无审核按钮、撤销应留终审人待办可再审 | `features/audit-revoke-reopen-final-node.md` |
 | 审批流撤回反审、viewer_can_revoke、allowSubmitterWithdraw、recall_own | `features/approval-flow-withdraw-revoke-policy.md` |
 | 手机待我审批、UniAudit 门控、executeUniAuditAction | `features/mobile-approval-uni-audit-parity.md` |
+| /mobile/approval/detail、移动审批附件 PDF、pdf.js 中文缺字/重影 | `features/mobile-approval-pdf-preview.md` |
 | 驳回上一级、驳回到制单人、reject_target、reject_options | `features/audit-reject-targets.md` |
 | 采购订单采购员空白、不含税金额不能改、金额单价互算 | `features/purchase-order-buyer-amount-edit.md` |
 | 采购变更已入库阻断、变更价税列、订单履约页签、保存草稿不送审、申请下推不填单价 | `features/purchase-order-progress-change-and-draft.md` |
@@ -187,6 +188,8 @@ Grep 建议：在 `.cursor/memory/` 搜任务里的组件名、权限码、`sour
 | 多级审核第二级要点两次、列表分不清已审未审、待我审核、您已审核 | `features/audit-multilevel-second-click.md` |
 | 其他费用收支类别接口不存在、finance-misc-categories | `features/finance-other-misc-vouchers.md` |
 | 原路反审、下推下游、销售已出库仍能删报工、出库撤回送货单 | `features/downstream-revoke-delete-original-path.md` |
+| 集团分配物料/客户/供应商、同码认领、受控字段、脱离管控、取消分配 | `features/group-master-data-distribution.md` |
+| 集团下发账户/员工、临时密码强制改密、受控员工显式绑定账户、锁定字段 | `features/group-account-distribution.md` |
 | 不要做两套、复用、标准入口 | `principles/reuse-existing-patterns.md` |
 | 迁移、菜单同步、manifest、权限码 | `principles/feature-delivery.md` |
 | API 写防护、渠道头、幂等 | `principles/api-write-protection.md` |
@@ -345,6 +348,7 @@ Grep 建议：在 `.cursor/memory/` 搜任务里的组件名、权限码、`sour
 | `features/audit-revoke-reopen-final-node.md` | 撤销审核重开终审节点待再审 | approval | 已交付 |
 | `features/approval-flow-withdraw-revoke-policy.md` | 审批流撤回/反审设计器与身份门控 | approval | 已交付 |
 | `features/mobile-approval-uni-audit-parity.md` | 手机审批中心与 PC getApprovalStatus/uni-audit | mobile, approval | 已交付 |
+| `features/mobile-approval-pdf-preview.md` | uni-app x 移动审批附件 PDF 预览 | mobile, approval | 已交付 |
 | `features/approval-completion-notification-outbox.md` | 审批完成通知 outbox 与分钟补投 | approval | 已交付 |
 | `features/unitable-list-return-state.md` | UniTable 中央列表返回状态 | pc-unitable | 已交付 |
 | `features/unitable-setting-custom-section.md` | UniTable 列设置自定义区 | pc-unitable | 已交付 |
@@ -374,5 +378,7 @@ Grep 建议：在 `.cursor/memory/` 搜任务里的组件名、权限码、`sour
 | `features/purchase-inquiry-demand-party.md` | 采购询价需方与商务条款 | kuaizhizao-purchase | 已交付 |
 | `features/purchase-inquiry-vendor-system-pdf.md` | 采购询价发布按供应商生成系统 PDF | kuaizhizao-purchase | 已交付 |
 | `features/picking-department-from-person.md` | 领用人换人时写入所属部门 | kuaizhizao | 已交付 |
+| `features/group-master-data-distribution.md` | 集团主数据分配、同码认领与受控字段 | master-data | 已交付 |
+| `features/group-account-distribution.md` | 集团账户/员工档案分配与固定锁定字段 | organization | 已交付 |
 
 Obsidian 镜像可用 wikilink，Agent 检索请用上表路径，不要只依赖 `[[...]]`。

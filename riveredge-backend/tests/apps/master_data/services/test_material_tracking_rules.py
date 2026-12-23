@@ -30,6 +30,10 @@ async def test_tracking_rules(monkeypatch, bulk, selection, expected):
             monkeypatch.setattr(
                 service, method, AsyncMock(return_value=SimpleNamespace(id=offset + index))
             )
+    monkeypatch.setattr(
+        "apps.master_data.services.material_service.filter_records_with_locked_changes",
+        AsyncMock(return_value=[]),
+    )
     flags = {"batch_managed": True, "serial_managed": True}
     if bulk:
         query = MagicMock()

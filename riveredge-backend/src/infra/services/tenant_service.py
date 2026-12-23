@@ -14,7 +14,13 @@ from tortoise.exceptions import DoesNotExist, IntegrityError
 from tortoise.functions import Max, Count
 from tortoise.backends.base.client import BaseDBAsyncClient
 
-from infra.models.tenant import Tenant, TenantStatus, TenantPlan
+from infra.models.tenant import (
+    GroupControlPolicy,
+    Tenant,
+    TenantOrganizationType,
+    TenantStatus,
+    TenantPlan,
+)
 from infra.models.user import User
 from core.models.login_log import LoginLog
 from infra.models.tenant_config import TenantConfig
@@ -28,6 +34,50 @@ from infra.services.package_service import PackageService
 from core.security.ttl_lru_cache import TtlLruCache
 from core.utils.process_cache import register_process_cache
 from infra.exceptions.exceptions import tenant_name_already_exists, TenantError, ValidationError
+
+
+def validate_tenant_group_policy_combination(
+    organization_type: TenantOrganizationType,
+    group_control_policy: GroupControlPolicy,
+) -> None:
+    """校验组织类型与集团策略的唯一有效组合。"""
+    if organization_type == TenantOrganizationType.GROUP:
+        if group_control_policy not in (
+            GroupControlPolicy.OPERATING,
+            GroupControlPolicy.CONTROLLING,
+        ):
+            raise ValidationError("集团公司必须选择经营型或管控型集团策略")
+        return
+    if group_control_policy != GroupControlPolicy.NONE:
+        raise ValidationError("仅集团公司可设置经营型或管控型集团策略")
+
+
+def resolve_tenant_group_policy_for_create(
+    *,
+    is_subtenant: bool,
+    requested_type: Optional[TenantOrganizationType],
+    requested_policy: Optional[GroupControlPolicy],
+) -> tuple[TenantOrganizationType, GroupControlPolicy]:
+    """解析创建时的组织类型与集团策略。
+
+    子公司身份只由 parent_tenant_id 推导。旧调用方不传新字段时仍按普通主组织或
+    子公司默认值创建；一旦显式传值，必须与推导结果及组合规则一致。
+    """
+    if is_subtenant:
+        if requested_type not in (None, TenantOrganizationType.SUBSIDIARY):
+            raise ValidationError("传入父组织时组织类型只能为子公司")
+        if requested_policy not in (None, GroupControlPolicy.NONE):
+            raise ValidationError("子公司不能设置集团经营或管控策略")
+        return TenantOrganizationType.SUBSIDIARY, GroupControlPolicy.NONE
+
+    organization_type = requested_type or TenantOrganizationType.NORMAL
+    if requested_type == TenantOrganizationType.SUBSIDIARY:
+        raise ValidationError("未传入父组织时不能创建子公司")
+    if organization_type == TenantOrganizationType.GROUP and requested_policy is None:
+        raise ValidationError("集团公司必须明确选择经营型或管控型集团策略")
+    group_control_policy = requested_policy or GroupControlPolicy.NONE
+    validate_tenant_group_policy_combination(organization_type, group_control_policy)
+    return organization_type, group_control_policy
 
 
 # 组织配置的进程内缓存（配置类 L1）。缓存里保留加载时的实例，对外永远给脱离缓存的副本，
@@ -110,6 +160,12 @@ class TenantService:
             if parent_tenant.is_subtenant:
                 raise ValidationError("子组织不允许再创建下级组织")
 
+        organization_type, group_control_policy = resolve_tenant_group_policy_for_create(
+            is_subtenant=is_subtenant,
+            requested_type=data.organization_type,
+            requested_policy=data.group_control_policy,
+        )
+
         try:
             # 如果未指定 max_users 或 max_storage，根据套餐配置自动设置
             max_users = data.max_users
@@ -136,6 +192,8 @@ class TenantService:
                 settings=new_settings,
                 parent_tenant_id=parent_tenant_id,
                 is_subtenant=is_subtenant,
+                organization_type=organization_type,
+                group_control_policy=group_control_policy,
                 max_users=max_users,
                 max_storage=max_storage,
                 sensitive_word_enabled=bool(data.sensitive_word_enabled),
@@ -738,6 +796,36 @@ class TenantService:
 
             update_data["domain"] = normalize_tenant_domain(str(update_data["domain"] or "").strip())
 
+        if "organization_type" in update_data and update_data["organization_type"] is None:
+            raise ValidationError("组织类型不能为空")
+        if "group_control_policy" in update_data and update_data["group_control_policy"] is None:
+            raise ValidationError("集团管控策略不能为空")
+
+        requested_type = update_data.get("organization_type", tenant.organization_type)
+        requested_policy = update_data.get("group_control_policy", tenant.group_control_policy)
+        if tenant.is_subtenant:
+            if requested_type != TenantOrganizationType.SUBSIDIARY:
+                raise ValidationError("子公司组织类型由父组织关系推导，不能改为普通公司或集团公司")
+            if requested_policy != GroupControlPolicy.NONE:
+                raise ValidationError("子公司不能设置集团经营或管控策略")
+        else:
+            if requested_type == TenantOrganizationType.SUBSIDIARY:
+                raise ValidationError("主组织不能直接改为子公司，子公司只能由父组织关系推导")
+            validate_tenant_group_policy_combination(requested_type, requested_policy)
+
+        if (
+            tenant.group_control_policy == GroupControlPolicy.CONTROLLING
+            and requested_policy != GroupControlPolicy.CONTROLLING
+        ):
+            from infra.models.group_assignment import GroupAssignmentRelation, GroupAssignmentStatus
+
+            has_active_assignment = await GroupAssignmentRelation.filter(
+                source_tenant_id=tenant.id,
+                status=GroupAssignmentStatus.ACTIVE,
+            ).exists()
+            if has_active_assignment:
+                raise ValidationError("存在生效中的集团分配关系，请先解除管控或取消分配后再调整集团策略")
+
         # 记录变更信息（用于日志）
         changes = []
         old_plan = tenant.plan
@@ -774,6 +862,8 @@ class TenantService:
                 "max_storage",
                 "sensitive_word_enabled",
                 "show_pro_badge",
+                "organization_type",
+                "group_control_policy",
             ]:
                 changes.append(f"{field} 变更：{old_value} → {value}")
         

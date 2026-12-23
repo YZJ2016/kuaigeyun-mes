@@ -2,6 +2,12 @@ import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { App, List, Select, Typography } from 'antd';
 import { useTranslation } from 'react-i18next';
 import KuaioaCrudListPage from '../../../components/KuaioaCrudListPage';
+import { UniBatchMenuButton } from '../../../../../components/uni-batch';
+import {
+  GroupAssignDialog,
+  runGroupAssignmentAction,
+} from '../../../../../components/group-assignment';
+import type { GroupAssignmentRecordLite } from '../../../../../services/groupAssignment';
 import { runKuaioaListExport } from '../../../utils/kuaioaListExport';
 import {
   buildOaEmployeeStatusEnum,
@@ -26,6 +32,7 @@ import {
 import { importInChunks } from '../../../../../utils/chunkedBulkImport';
 import { getAntdModal } from '../../../../../utils/antdAppApis';
 import { normalizeImportSpreadsheetDate } from '../../../../../utils/importSpreadsheetDate';
+import { useResourcePermissions } from '../../../../../hooks/useResourcePermissions';
 
 type OptionItem = { label: string; value: string };
 
@@ -49,6 +56,7 @@ function parseOptionalNumber(raw: string): number | undefined {
 const EmployeesPage: React.FC = () => {
   const { t, i18n } = useTranslation();
   const { message: messageApi } = App.useApp();
+  const { canAction } = useResourcePermissions('kuaioa:employee');
   const [workshopOptions, setWorkshopOptions] = useState<OptionItem[]>([]);
   const [lineOptions, setLineOptions] = useState<OptionItem[]>([]);
   const [departmentOptions, setDepartmentOptions] = useState<OptionItem[]>([]);
@@ -56,6 +64,22 @@ const EmployeesPage: React.FC = () => {
   const [qfDepartment, setQfDepartment] = useState<string | undefined>();
   const [qfEmployment, setQfEmployment] = useState<string | undefined>();
   const [quickFilterSignal, setQuickFilterSignal] = useState(0);
+  // 集团分配：仅针对员工档案记录（数值 id），与绑定账户无关
+  const [assignDialogOpen, setAssignDialogOpen] = useState(false);
+  const [assignRecords, setAssignRecords] = useState<GroupAssignmentRecordLite[]>([]);
+
+  const handleEmployeeAssignmentAction = useCallback(
+    async (action: 'release' | 'sync' | 'cancel', keys: React.Key[]) => {
+      const sourceIds = keys.map((key) => Number(key)).filter((v) => Number.isFinite(v) && v > 0);
+      if (!sourceIds.length) return;
+      const result = await runGroupAssignmentAction(action, 'employee', { sourceIds }, t);
+      if (result) {
+        // 复用 quickFilterSignal 的 reload 通道触发表格刷新
+        setQuickFilterSignal((n) => n + 1);
+      }
+    },
+    [t],
+  );
 
   const employmentOptions = useMemo(() => buildOaEmploymentTypeOptions(t), [t]);
 
@@ -761,6 +785,7 @@ const EmployeesPage: React.FC = () => {
   };
 
   return (
+    <>
     <KuaioaCrudListPage
       createButtonKey="app.kuaioa.employee.createButton"
       resource="kuaioa:employee"
@@ -788,6 +813,69 @@ const EmployeesPage: React.FC = () => {
         [qfDepartment, qfEmployment, qfWorkshop],
       )}
       reloadSignal={quickFilterSignal}
+      renderToolBarActionsAfterDelete={(keys, rows) => [
+        <UniBatchMenuButton
+          key="employee-group-assign-actions"
+          selectedRowKeys={keys}
+          buttonText={t('components.groupAssignment.actionAssign', { defaultValue: '分配' })}
+          disabled={!canAction?.('assign') ? true : undefined}
+          appendAuditDetail={false}
+          menuItems={[
+            {
+              key: 'group-assign-distribute',
+              label: t('components.groupAssignment.actionDistribute', { defaultValue: '分配到子公司' }),
+              onClick: () => {
+                setAssignRecords(
+                  rows
+                    .map((row) => ({
+                      id: Number(row.id),
+                      code: row.employee_code != null ? String(row.employee_code) : undefined,
+                      name: row.full_name != null ? String(row.full_name) : undefined,
+                    }))
+                    .filter((item) => Number.isFinite(item.id) && item.id > 0),
+                );
+                setAssignDialogOpen(true);
+              },
+            },
+            {
+              key: 'group-assign-release',
+              label: t('components.groupAssignment.actionRelease', { defaultValue: '脱离集团管控' }),
+              requireConfirm: true,
+              confirmTitle: t('components.groupAssignment.confirmReleaseTitle', { defaultValue: '脱离集团管控' }),
+              confirmDescription: (c) =>
+                t('components.groupAssignment.confirmReleaseDescription', {
+                  defaultValue: '选中的 {{count}} 条数据将脱离集团管控，子公司本地记录保留',
+                  count: c,
+                }),
+              onClick: (selected) => handleEmployeeAssignmentAction('release', selected),
+            },
+            {
+              key: 'group-assign-sync',
+              label: t('components.groupAssignment.actionSync', { defaultValue: '同步变更' }),
+              requireConfirm: true,
+              confirmTitle: t('components.groupAssignment.confirmSyncTitle', { defaultValue: '同步变更' }),
+              confirmDescription: (c) =>
+                t('components.groupAssignment.confirmSyncDescription', {
+                  defaultValue: '将选中的 {{count}} 条数据的锁定字段同步到已分配子公司',
+                  count: c,
+                }),
+              onClick: (selected) => handleEmployeeAssignmentAction('sync', selected),
+            },
+            {
+              key: 'group-assign-cancel',
+              label: t('components.groupAssignment.actionCancel', { defaultValue: '取消分配' }),
+              requireConfirm: true,
+              confirmTitle: t('components.groupAssignment.confirmCancelTitle', { defaultValue: '取消分配' }),
+              confirmDescription: (c) =>
+                t('components.groupAssignment.confirmCancelDescription', {
+                  defaultValue: '选中的 {{count}} 条数据将取消分配关系，子公司本地记录保留',
+                  count: c,
+                }),
+              onClick: (selected) => handleEmployeeAssignmentAction('cancel', selected),
+            },
+          ]}
+        />,
+      ]}
       toolBarActionsBeforeCreate={[
         <Select
           key="qf-workshop"
@@ -868,6 +956,17 @@ const EmployeesPage: React.FC = () => {
         });
       }}
     />
+
+    <GroupAssignDialog
+      open={assignDialogOpen}
+      objectType="employee"
+      records={assignDialogOpen ? assignRecords : []}
+      onCancel={() => setAssignDialogOpen(false)}
+      onSuccess={() => {
+        setQuickFilterSignal((n) => n + 1);
+      }}
+    />
+    </>
   );
 };
 

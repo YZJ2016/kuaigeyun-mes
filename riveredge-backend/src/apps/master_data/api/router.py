@@ -22,6 +22,7 @@ from apps.master_data.api.drawing_loans import clearance_router as drawing_clear
 from apps.master_data.api.drawing_loans import loan_router as drawing_loans_router
 from apps.master_data.api.drawings import router as drawings_router
 from apps.master_data.api.supply_chain import router as supply_chain_router
+from apps.master_data.api.group_distribution import router as group_distribution_router
 from apps.master_data.api.partner_price_book import router as partner_price_book_router
 from apps.master_data.api.performance import router as performance_router
 from apps.master_data.api.sync_run_history import router as sync_run_history_router
@@ -53,6 +54,7 @@ router.include_router(drawing_loans_router)
 router.include_router(drawing_folders_router)
 router.include_router(drawings_router)
 router.include_router(supply_chain_router)
+router.include_router(group_distribution_router)
 router.include_router(partner_price_book_router)
 router.include_router(performance_router)
 router.include_router(sync_run_history_router)

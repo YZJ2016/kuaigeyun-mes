@@ -15,6 +15,7 @@ from __future__ import annotations
 import asyncio
 import json
 import os
+import re
 from typing import Any, Callable, Iterable
 
 from loguru import logger
@@ -53,6 +54,8 @@ _LONG_REQUEST_PATH_SUFFIXES: tuple[str, ...] = (
     "/storage-migrate",
     "/files/upload",
     "/files/upload/multiple",
+    "/client-releases/upload-package",
+    "/client-releases/inspect-package",
     "/applications/scan",
     "/applications/sync-all-manifests-and-menus",
     "/menus/sync-all",
@@ -106,6 +109,18 @@ def _is_application_menu_sync_path(path: str) -> bool:
     return "/applications/sync-manifest/" in path
 
 
+# 文件下载动态路径：/api/v1/core/files/{uuid}/download。
+# 大文件流式下载墙钟含整个响应体，慢速网络会超 30s 被掐断；
+# 精确限定 core/files 单段 uuid，禁止放宽其他模块的 download/export 路径。
+_FILE_DOWNLOAD_PATH_RE = re.compile(
+    r"^/api/v\d+/core/files/[^/]+/download$"
+)
+
+
+def _is_file_download_path(path: str) -> bool:
+    return bool(_FILE_DOWNLOAD_PATH_RE.match(path))
+
+
 def _is_long_request_path(path: str) -> bool:
     for suffix in _LONG_REQUEST_PATH_SUFFIXES:
         if path == suffix or path.endswith(suffix):
@@ -113,6 +128,8 @@ def _is_long_request_path(path: str) -> bool:
     if _is_connector_test_path(path):
         return True
     if _is_application_menu_sync_path(path):
+        return True
+    if _is_file_download_path(path):
         return True
     return False
 

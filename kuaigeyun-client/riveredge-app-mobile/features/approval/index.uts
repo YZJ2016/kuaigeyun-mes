@@ -1,0 +1,36 @@
+export type ApprovalEntry = {
+	key : string
+	label : string
+	route : string
+	page_path : string
+	platforms : string[]
+	in_workbench : boolean
+}
+
+export type ApprovalPackage = {
+	scope : string
+	entries : ApprovalEntry[]
+	badge : null
+}
+
+const platforms : string[] = ['h5']
+
+function entry(key : string, label : string, route : string, pagePath : string, inWorkbench : boolean) : ApprovalEntry {
+	return {
+		key: key,
+		label: label,
+		route: route,
+		page_path: pagePath,
+		platforms: platforms,
+		in_workbench: inWorkbench,
+	}
+}
+
+export const featurePackage : ApprovalPackage = {
+	scope: 'approval',
+	entries: [
+		entry('approval-detail', '审批详情', '/approval/detail', 'features/approval/detail/index', false),
+		entry('approval-pdf-view', '附件预览', '/approval/pdf-view', 'features/approval/pdf-view/index', false),
+	],
+	badge: null,
+}

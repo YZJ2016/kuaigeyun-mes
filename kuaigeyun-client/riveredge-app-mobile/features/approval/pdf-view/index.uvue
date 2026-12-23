@@ -1,0 +1,86 @@
+<template>
+	<view class="pdf-view-page">
+		<home-link />
+		<web-view v-if="viewerUrl.length > 0" class="pdf-webview" :src="viewerUrl" @error="onWebViewError"></web-view>
+		<view v-else class="pdf-missing">
+			<text v-if="errorTextValue.length > 0" class="error">{{ errorTextValue }}</text>
+			<text v-else class="sub">正在打开附件</text>
+		</view>
+	</view>
+</template>
+
+<script setup lang="uts">
+	import HomeLink from '../../../shared/ui/home-link.uvue'
+	import { errorText, fieldText } from '../../../shared/api/fields.uts'
+	import { getFilePreview, resolveFileUrl } from '../http.uts'
+
+	const viewerUrl = ref('')
+	const errorTextValue = ref('')
+
+	function decodeSafe(value : string) : string {
+		try {
+			const decoded = decodeURIComponent(value)
+			return decoded == null ? value : decoded
+		} catch (_err) {
+			return value
+		}
+	}
+
+	function viewerBase() : string {
+		let base = '/static/pdfjs/viewer.html'
+		// #ifdef WEB || H5
+		const path = window.location.pathname
+		if (path == '/mobile' || path.indexOf('/mobile/') == 0) {
+			base = '/mobile/static/pdfjs/viewer.html'
+		}
+		// #endif
+		return base
+	}
+
+	async function openPdf(fileUuid : string, name : string) {
+		try {
+			const preview = await getFilePreview(fileUuid)
+			const file = resolveFileUrl(fieldText(preview, 'preview_url'))
+			if (file.length == 0) {
+				errorTextValue.value = '附件地址为空'
+				return
+			}
+			let hash = 'file=' + encodeURIComponent(file)
+			if (name.length > 0) {
+				hash += '&title=' + encodeURIComponent(name)
+			}
+			viewerUrl.value = viewerBase() + '#' + hash
+		} catch (err) {
+			errorTextValue.value = errorText(err)
+		}
+	}
+
+	onLoad((options : OnLoadOptions) => {
+		if (options == null || options['uuid'] == null) {
+			errorTextValue.value = '缺少附件编号'
+			return
+		}
+		const fileUuid = ('' + options['uuid']).trim()
+		if (fileUuid.length == 0) {
+			errorTextValue.value = '缺少附件编号'
+			return
+		}
+		let name = ''
+		if (options['name'] != null) {
+			name = decodeSafe(('' + options['name']).trim())
+		}
+		openPdf(fileUuid, name)
+	})
+
+	function onWebViewError(event : any) {
+		const detail = event.detail
+		const message = detail != null && detail.errMsg != null ? detail.errMsg : '附件预览页加载失败'
+		uni.showToast({ title: message, icon: 'none' })
+	}
+</script>
+
+<style>
+	.pdf-view-page { flex: 1; flex-direction: column; background-color: #F8FAFC; }
+	.pdf-webview { flex: 1; width: 100%; }
+	.pdf-missing { flex: 1; align-items: center; justify-content: center; background-color: #F8FAFC; }
+</style>

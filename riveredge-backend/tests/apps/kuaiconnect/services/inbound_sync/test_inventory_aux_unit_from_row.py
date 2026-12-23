@@ -2,6 +2,7 @@
 
 from decimal import Decimal
 from types import SimpleNamespace
+from unittest.mock import AsyncMock
 
 import pytest
 
@@ -12,6 +13,14 @@ from apps.kuaiconnect.services.inbound_sync.inventory_sync_service import (
 )
 from apps.kuaizhizao.utils.ledger_dual_quantity_utils import resolve_ledger_auxiliary_unit
 from infra.exceptions.exceptions import ValidationError
+
+
+@pytest.fixture(autouse=True)
+def _bypass_group_lock_for_aux_unit_tests(monkeypatch):
+    monkeypatch.setattr(
+        "apps.kuaiconnect.services.inbound_sync.inventory_sync_service.assert_group_update_allowed",
+        AsyncMock(),
+    )
 
 
 def test_aux_base_ratio_from_kingdee_kg_jian():
@@ -69,7 +78,7 @@ async def test_ensure_fixed_aux_writes_units_when_missing(monkeypatch):
             saved["units"] = self.units
             saved["update_fields"] = update_fields
 
-    material = FakeMaterial(base_unit="kg", units=None, id=1)
+    material = FakeMaterial(base_unit="kg", units=None, id=1, tenant_id=1, uuid="m")
     changed = await ensure_material_fixed_aux_from_inventory_row(
         material,
         aux_unit="件",
@@ -102,6 +111,8 @@ async def test_ensure_fixed_aux_upgrades_floating_row():
             "scenarios": {},
         },
         id=1,
+        tenant_id=1,
+        uuid="m",
     )
     changed = await ensure_material_fixed_aux_from_inventory_row(
         material,

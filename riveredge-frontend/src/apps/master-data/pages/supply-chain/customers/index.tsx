@@ -27,6 +27,8 @@ import {
 } from '../../../../../components/layout-templates';
 import { getApiErrorMessage } from '../../../../../utils/errorHandler';
 import { PartnerDetailPageShell, PartnerRelationsTabs } from '../shared/PartnerDetailPage';
+import { GroupAssignmentBatchMenuButton } from '../../../components/GroupAssignmentBatchMenuButton';
+import { GroupAssignmentRelationPanel } from '../../../components/GroupAssignmentRelationPanel';
 import { useLeaveFormTab } from '../../../../../components/uni-tabs/navigateClosingTab';
 import {
   alignDescriptionColumns,
@@ -122,7 +124,7 @@ const CustomersPage: React.FC = () => {
   const navigate = useNavigate();
   const location = useLocation();
   const pagePermissionResource = usePagePermissionResource(location.pathname);
-  const { canCreate } = useResourcePermissions(pagePermissionResource);
+  const { canCreate, canRead, canAction } = useResourcePermissions(pagePermissionResource);
   const [searchParams, setSearchParams] = useSearchParams();
   // 子路由：/new、/:uuid/edit 为表单独立页签，/:uuid 为详情独立页签（spec 390）
   const trimmedPath = location.pathname.replace(/\/$/, '');
@@ -138,6 +140,7 @@ const CustomersPage: React.FC = () => {
   const actionRef = useRef<ActionType>(null);
   const lastListParamsRef = useRef<Record<string, string | number | boolean | undefined>>({});
   const [selectedRowKeys, setSelectedRowKeys] = useState<React.Key[]>([]);
+  const [tableRows, setTableRows] = useState<Customer[]>([]);
 
   const customerActiveValueEnum = useMemo(
     () => buildMasterCrudActiveValueEnum(t, 'common.enabled', 'common.disabled'),
@@ -1222,7 +1225,23 @@ const CustomersPage: React.FC = () => {
           }
           relations={
             customerDetail ? (
-              <PartnerRelationsTabs party="customer" partyUuid={detailRouteUuid} />
+              <PartnerRelationsTabs
+                party="customer"
+                partyUuid={detailRouteUuid}
+                extraItems={
+                  canRead
+                    ? [
+                        {
+                          key: 'assignment',
+                          label: t('app.master-data.groupAssignment.detailTab'),
+                          children: (
+                            <GroupAssignmentRelationPanel objectType="customer" objectUuid={customerDetail.uuid} />
+                          ),
+                        },
+                      ]
+                    : []
+                }
+              />
             ) : null
           }
         >
@@ -1330,6 +1349,7 @@ const CustomersPage: React.FC = () => {
           }
         }}
         rowKey="uuid"
+        onTableDataChange={(rows) => setTableRows(rows || [])}
         showAdvancedSearch
         skipFuzzyPinyinClientFilter
         pinnedTabsField={MASTER_CRUD_PINNED_ACTIVE_FIELD}
@@ -1346,9 +1366,21 @@ const CustomersPage: React.FC = () => {
         deleteConfirmDescription={(count) => t('common.confirmBatchDeleteContent', { count })}
         toolBarActionsAfterDelete={[
           <MasterDataBatchActiveMenuButton
+            key="batch-active"
             menuKey="customers-batch-active"
             selectedRowKeys={selectedRowKeys}
             menuItems={batchActiveMenuItems}
+          />,
+          <GroupAssignmentBatchMenuButton
+            key="group-assignment"
+            objectType="customer"
+            rows={tableRows}
+            selectedRowKeys={selectedRowKeys}
+            disabled={!canAction?.('assign')}
+            onCompleted={() => {
+              setSelectedRowKeys([]);
+              actionRef.current?.reload();
+            }}
           />,
         ]}
         enableRowSelection

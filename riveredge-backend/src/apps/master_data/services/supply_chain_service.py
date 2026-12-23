@@ -30,6 +30,11 @@ from core.services.authorization.user_permission_service import UserPermissionSe
 from infra.exceptions.exceptions import NotFoundError, ValidationError
 from infra.models.user import User
 
+from apps.master_data.services.group_distribution_service import (
+    OBJECT_TYPE_CUSTOMER,
+    OBJECT_TYPE_SUPPLIER,
+    assert_group_update_allowed,
+)
 from apps.master_data.services.master_data_list_core import (
     apply_master_crud_created_date_range,
     apply_master_crud_updated_date_range,
@@ -918,6 +923,12 @@ class SupplyChainService:
         _apply_partner_contacts_payload(update_data)
         _apply_partner_settlement_accounts_payload(update_data)
         _apply_partner_addresses_payload(update_data)
+        await assert_group_update_allowed(
+            tenant_id=tenant_id,
+            object_type=OBJECT_TYPE_CUSTOMER,
+            record=customer,
+            proposed=update_data,
+        )
         contact_keys = ("phone", "email", "contacts", "contact_person", "contact_title")
         if require_contact_channel and any(k in update_data for k in contact_keys):
             merged_contact = {
@@ -1301,6 +1312,12 @@ class SupplyChainService:
         _apply_partner_contacts_payload(update_data)
         _apply_partner_settlement_accounts_payload(update_data)
         _apply_partner_addresses_payload(update_data)
+        await assert_group_update_allowed(
+            tenant_id=tenant_id,
+            object_type=OBJECT_TYPE_SUPPLIER,
+            record=supplier,
+            proposed=update_data,
+        )
 
         for key, value in update_data.items():
             setattr(supplier, key, value)

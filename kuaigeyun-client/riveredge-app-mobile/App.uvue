@@ -2,14 +2,32 @@
 	// #ifdef WEB || H5
 	import { openMobileTenantEntry } from './shared/channel/h5/index.uts'
 	// #endif
+	import { readBrowserPath } from './shared/channel/index.uts'
+	import { setPendingEntry } from './shared/api/session.uts'
+	import { findEntryByRoute } from './shell/registry/index.uts'
 	// #ifdef APP-ANDROID || APP-HARMONY
 	let firstBackTime = 0
 	// #endif
 
+	/** 外部公开路径不是 pages.json 的真实页面。冷启动先交给既有登录流程，登录后由工作台恢复深链。 */
+	function openRegisteredDeepLinkEntry() : boolean {
+		const raw = readBrowserPath()
+		if (findEntryByRoute(raw) == null) {
+			return false
+		}
+		setPendingEntry(raw)
+		const at = raw.indexOf('?')
+		const query = at >= 0 ? raw.substring(at) : ''
+		uni.reLaunch({ url: '/shell/login/index' + query })
+		return true
+	}
+
 	onLaunch(() => {
 		console.log('App Launch')
 		// #ifdef WEB || H5
-		openMobileTenantEntry()
+		if (!openRegisteredDeepLinkEntry()) {
+			openMobileTenantEntry()
+		}
 		// #endif
 	})
 

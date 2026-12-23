@@ -8,6 +8,7 @@
 
 import React, { useMemo } from 'react';
 import { Button, Result, Space, Spin, Tabs, Typography } from 'antd';
+import type { TabsProps } from 'antd';
 import { ArrowLeftOutlined } from '@ant-design/icons';
 import { useTranslation } from 'react-i18next';
 import { DocumentFormPageLayout } from '../../../../../components/layout-templates';
@@ -99,11 +100,13 @@ export const PartnerDetailPageShell: React.FC<PartnerDetailPageShellProps> = ({
 export const PartnerRelationsTabs: React.FC<{
   party: PartnerKind;
   partyUuid: string | null | undefined;
-}> = ({ party, partyUuid }) => {
+  /** 追加在往来页签后的只读扩展页签 */
+  extraItems?: TabsProps['items'];
+}> = ({ party, partyUuid, extraItems }) => {
   const { t } = useTranslation();
   const { data, loading, error, reload } = usePartnerRelations(party, partyUuid);
 
-  const items = useMemo(
+  const relationItems = useMemo<NonNullable<TabsProps['items']>>(
     () =>
       (data?.tabs ?? []).map((tab) => ({
         key: tab.key,
@@ -112,10 +115,19 @@ export const PartnerRelationsTabs: React.FC<{
       })),
     [data, t],
   );
+  const items = useMemo<NonNullable<TabsProps['items']>>(
+    () => [...relationItems, ...(extraItems ?? [])],
+    [extraItems, relationItems],
+  );
 
   if (!partyUuid) return null;
   if (loading || error) {
-    return <PartnerRelationsStatus loading={loading} error={error} onRetry={reload} />;
+    return (
+      <>
+        <PartnerRelationsStatus loading={loading} error={error} onRetry={reload} />
+        {extraItems?.length ? <Tabs items={extraItems} destroyOnHidden={false} /> : null}
+      </>
+    );
   }
   if (!items.length) return null;
   return <Tabs items={items} destroyOnHidden={false} />;

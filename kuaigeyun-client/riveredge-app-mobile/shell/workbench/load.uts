@@ -5,6 +5,7 @@ import {
 	entryInWorkbench,
 	entryPagePath,
 	entrySupportsPlatform,
+	packageEntries,
 	findEntryByKey,
 	installedPackages,
 	packageBadge,
@@ -209,6 +210,16 @@ export function readWorkbenchCache() : Array<WorkScope> | null {
 	return cachedBlocks
 }
 
+function packageHasWorkbenchEntry(pkg : any) : boolean {
+	const entries = packageEntries(pkg)
+	for (let i = 0; i < entries.length; i++) {
+		if (entrySupportsPlatform(entries[i]) && entryInWorkbench(entries[i])) {
+			return true
+		}
+	}
+	return false
+}
+
 export async function loadWorkbench() : Promise<WorkScope[]> {
 	if (getToken().length == 0) { return [] }
 	const packages = installedPackages()
@@ -216,7 +227,7 @@ export async function loadWorkbench() : Promise<WorkScope[]> {
 	const requests : Array<Promise<WorkScope | null>> = []
 	for (let i = 0; i < packages.length; i++) {
 		const scope = packageScope(packages[i])
-		if (scope.length == 0 || seen.indexOf(scope) >= 0) { continue }
+		if (scope.length == 0 || seen.indexOf(scope) >= 0 || !packageHasWorkbenchEntry(packages[i])) { continue }
 		seen.push(scope)
 		requests.push(loadScope(packages[i]))
 	}

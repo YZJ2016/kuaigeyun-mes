@@ -30,6 +30,11 @@ from apps.master_data.models.process import ProcessRoute, Operation
 from apps.master_data.models.employee_performance import EmployeePerformanceConfig
 from apps.master_data.models.material_code_alias import MaterialCodeAlias
 from apps.master_data.services.material_code_service import MaterialCodeService
+from apps.master_data.services.group_distribution_service import (
+    OBJECT_TYPE_MATERIAL,
+    assert_group_update_allowed,
+    filter_records_with_locked_changes,
+)
 from apps.master_data.schemas.material_schemas import (
     MaterialGroupCreate, MaterialGroupUpdate, MaterialGroupResponse,
     MaterialCreate, MaterialUpdate, MaterialResponse, MaterialListResponse,
@@ -86,6 +91,16 @@ _BOM_HEAD_UPDATE_KEYS = frozenset({
 _ACTIVE_WORK_ORDER_STATUSES = frozenset(
     {"draft", "released", "dispatched", "confirmed", "in_progress", "草稿", "已下达", "已确认", "执行中"}
 )
+
+
+def _raise_if_group_locked_bulk(blocked: List[tuple[Any, List[str]]], action_label: str) -> None:
+    if not blocked:
+        return
+    preview = ", ".join(
+        f"{getattr(row, 'code', None) or getattr(row, 'main_code', '')}({','.join(fields[:3])})"
+        for row, fields in blocked[:5]
+    )
+    raise ValidationError(f"集团分配管控的物料不能{action_label}: {preview}")
 
 # source_type -> 编码回退用 type_code 映射（Buy/客供/赠品->RAW, Make/Outsource->SEMI, Phantom->SEMI, Service->SVC）
 _SOURCE_TYPE_TO_TYPE_CODE = {
@@ -3034,8 +3049,16 @@ class MaterialService:
                 not_found_uuids=not_found,
             )
 
+        blocked = await filter_records_with_locked_changes(
+            tenant_id=tenant_id,
+            object_type=OBJECT_TYPE_MATERIAL,
+            records=materials,
+            proposed_factory=lambda _row: update_fields,
+        )
+        _raise_if_group_locked_bulk(blocked, "批量修改批号或序列号管理")
+
         ids = [m.id for m in materials]
-        await Material.filter(id__in=ids).update(**update_fields)
+        await Material.filter(tenant_id=tenant_id, id__in=ids).update(**update_fields)
 
         return MaterialBulkTrackingResponse(
             updated_count=len(ids),
@@ -3081,6 +3104,14 @@ class MaterialService:
             "variant_managed": data.variant_managed,
             "variant_attributes": None,
         }
+
+        blocked = await filter_records_with_locked_changes(
+            tenant_id=tenant_id,
+            object_type=OBJECT_TYPE_MATERIAL,
+            records=materials,
+            proposed_factory=lambda _row: update_fields,
+        )
+        _raise_if_group_locked_bulk(blocked, "批量修改属性管理")
 
         await Material.filter(tenant_id=tenant_id, id__in=ids).update(**update_fields)
 
@@ -3305,6 +3336,16 @@ class MaterialService:
             except ValueError as exc:
                 raise ValidationError(str(exc)) from exc
         
+        lock_check_data = dict(update_data)
+        if pending_main_code:
+            lock_check_data["main_code"] = pending_main_code
+        await assert_group_update_allowed(
+            tenant_id=tenant_id,
+            object_type=OBJECT_TYPE_MATERIAL,
+            record=material,
+            proposed=lock_check_data,
+        )
+
         for key, value in update_data.items():
             setattr(material, key, value)
         
@@ -3729,6 +3770,14 @@ class MaterialService:
                 not_found_uuids=not_found,
             )
 
+        blocked = await filter_records_with_locked_changes(
+            tenant_id=tenant_id,
+            object_type=OBJECT_TYPE_MATERIAL,
+            records=materials,
+            proposed_factory=lambda _row: {"source_type": source_type},
+        )
+        _raise_if_group_locked_bulk(blocked, "批量修改来源类型")
+
         ids = [m.id for m in materials]
         now = timezone.now()
         await Material.filter(tenant_id=tenant_id, id__in=ids).update(
@@ -3774,6 +3823,14 @@ class MaterialService:
             raise ValidationError(
                 f"以下物料不存在或已删除，本次批量修改未执行: {', '.join(not_found[:10])}"
             )
+
+        blocked = await filter_records_with_locked_changes(
+            tenant_id=tenant_id,
+            object_type=OBJECT_TYPE_MATERIAL,
+            records=materials,
+            proposed_factory=lambda _row: {"inventory_category": category},
+        )
+        _raise_if_group_locked_bulk(blocked, "批量修改存货类别")
 
         ids = [m.id for m in materials]
         now = timezone.now()
@@ -4377,6 +4434,22 @@ class MaterialService:
                 group_id__in=all_group_ids,
                 deleted_at__isnull=True,
             ).all()
+
+        family_main_codes = list({str(m.main_code or "") for m in materials if m.main_code})
+        family_materials = list(materials)
+        if family_main_codes:
+            family_materials = await Material.filter(
+                tenant_id=tenant_id,
+                main_code__in=family_main_codes,
+                deleted_at__isnull=True,
+            ).all()
+        blocked = await filter_records_with_locked_changes(
+            tenant_id=tenant_id,
+            object_type=OBJECT_TYPE_MATERIAL,
+            records=family_materials,
+            proposed_factory=lambda _row: {"main_code": "__rewrite_probe__"},
+        )
+        _raise_if_group_locked_bulk(blocked, "批量重写主编码")
 
         requested_count = len(materials)
         if requested_count > MaterialService._REWRITE_MAIN_CODES_MAX:

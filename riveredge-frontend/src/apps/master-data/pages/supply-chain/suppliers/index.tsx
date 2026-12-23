@@ -23,6 +23,8 @@ import {
 import { getApiErrorMessage } from '../../../../../utils/errorHandler';
 import { buildDetailDrawerEditExtra } from '../../../../kuaizhizao/pages/equipment-management/shared/equipmentMasterDataDetail';
 import { PartnerDetailPageShell, PartnerRelationsTabs } from '../shared/PartnerDetailPage';
+import { GroupAssignmentBatchMenuButton } from '../../../components/GroupAssignmentBatchMenuButton';
+import { GroupAssignmentRelationPanel } from '../../../components/GroupAssignmentRelationPanel';
 import { useLeaveFormTab } from '../../../../../components/uni-tabs/navigateClosingTab';
 import {
   alignDescriptionColumns,
@@ -119,7 +121,7 @@ const SuppliersPage: React.FC = () => {
   const location = useLocation();
   const navigate = useNavigate();
   const pagePermissionResource = usePagePermissionResource(location.pathname);
-  const { canCreate } = useResourcePermissions(pagePermissionResource);
+  const { canCreate, canRead, canAction } = useResourcePermissions(pagePermissionResource);
   // 子路由：/new、/:uuid/edit 为表单独立页签，/:uuid 为详情独立页签（spec 390）
   const trimmedPath = location.pathname.replace(/\/$/, '');
   const isCreatePage = trimmedPath.endsWith('/new');
@@ -134,6 +136,7 @@ const SuppliersPage: React.FC = () => {
   const actionRef = useRef<ActionType>(null);
   const lastListParamsRef = useRef<Record<string, string | number | boolean | undefined>>({});
   const [selectedRowKeys, setSelectedRowKeys] = useState<React.Key[]>([]);
+  const [tableRows, setTableRows] = useState<Supplier[]>([]);
 
   const supplierActiveValueEnum = useMemo(
     () => buildMasterCrudActiveValueEnum(t, 'common.enabled', 'common.disabled'),
@@ -1162,7 +1165,23 @@ const SuppliersPage: React.FC = () => {
         }
         relations={
           supplierDetail ? (
-            <PartnerRelationsTabs party="supplier" partyUuid={detailRouteUuid} />
+            <PartnerRelationsTabs
+              party="supplier"
+              partyUuid={detailRouteUuid}
+              extraItems={
+                canRead
+                  ? [
+                      {
+                        key: 'assignment',
+                        label: t('app.master-data.groupAssignment.detailTab'),
+                        children: (
+                          <GroupAssignmentRelationPanel objectType="supplier" objectUuid={supplierDetail.uuid} />
+                        ),
+                      },
+                    ]
+                  : []
+              }
+            />
           ) : null
         }
       >
@@ -1301,6 +1320,7 @@ const SuppliersPage: React.FC = () => {
           }
         }}
         rowKey="uuid"
+        onTableDataChange={(rows) => setTableRows(rows || [])}
         showAdvancedSearch
         skipFuzzyPinyinClientFilter
         pinnedTabsField={MASTER_CRUD_PINNED_ACTIVE_FIELD}
@@ -1317,9 +1337,21 @@ const SuppliersPage: React.FC = () => {
         deleteConfirmDescription={(count) => t('common.confirmBatchDeleteContent', { count })}
         toolBarActionsAfterDelete={[
           <MasterDataBatchActiveMenuButton
+            key="batch-active"
             menuKey="suppliers-batch-active"
             selectedRowKeys={selectedRowKeys}
             menuItems={batchActiveMenuItems}
+          />,
+          <GroupAssignmentBatchMenuButton
+            key="group-assignment"
+            objectType="supplier"
+            rows={tableRows}
+            selectedRowKeys={selectedRowKeys}
+            disabled={!canAction?.('assign')}
+            onCompleted={() => {
+              setSelectedRowKeys([]);
+              actionRef.current?.reload();
+            }}
           />,
         ]}
         enableRowSelection

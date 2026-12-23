@@ -368,17 +368,17 @@ class DataBackupService:
         return backup
 
     @staticmethod
-    async def _queue_has_backup_message(backup_uuid: str) -> bool:
-        """队列里是否已有该备份的 pending/processing 消息（避免重复 kiq）。"""
+    async def _backup_message_queue_state(backup_uuid: str) -> Optional[bool]:
+        """当前环境队列中是否存在该备份消息；查询失败时返回 None。"""
         try:
             import asyncpg
-            from core.tasks.taskiq_app import get_taskiq_postgres_dsn
+            from core.tasks.taskiq_app import TASKIQ_MESSAGES_TABLE, get_taskiq_postgres_dsn
 
             conn = await asyncpg.connect(get_taskiq_postgres_dsn())
             try:
                 n = await conn.fetchval(
-                    """
-                    SELECT COUNT(*) FROM riveredge_taskiq_messages
+                    f"""
+                    SELECT COUNT(*) FROM {TASKIQ_MESSAGES_TABLE}
                     WHERE status IN ('pending', 'processing')
                       AND message::text LIKE $1
                     """,
@@ -389,7 +389,13 @@ class DataBackupService:
                 await conn.close()
         except Exception as exc:
             logger.debug("检查备份队列消息失败 uuid={}: {}", backup_uuid, exc)
-            return True
+            return None
+
+    @staticmethod
+    async def _queue_has_backup_message(backup_uuid: str) -> bool:
+        """队列里是否已有该备份的 pending/processing 消息（避免重复 kiq）。"""
+        state = await DataBackupService._backup_message_queue_state(backup_uuid)
+        return state is not False
 
     @staticmethod
     async def _dispatch_backup_record(backup: DataBackup) -> bool:
@@ -415,18 +421,46 @@ class DataBackupService:
         return True
 
     @staticmethod
-    async def reclaim_stalled_backups(*, tenant_id: Optional[int] = None) -> dict:
-        """
-        回收堆积：无 advisory lock 的 running 标失败；pending 且队列无消息则重新投递。
-        """
-        if tenant_id is not None and get_current_tenant_id() != int(tenant_id):
-            async with with_tenant(int(tenant_id), reason="备份堆积回收按指定组织执行"):
-                return await DataBackupService.reclaim_stalled_backups(tenant_id=tenant_id)
-        if tenant_id is None and get_current_tenant_id() is None:
-            # spec 143：taskiq tick 无组织上下文，全量回收需显式 unscoped
-            async with unscoped(reason="备份堆积回收（全平台范围）", resource="DataBackup"):
-                return await DataBackupService.reclaim_stalled_backups(tenant_id=None)
+    async def _take_over_stalled_backup(backup: DataBackup, *, pending_stale_before: datetime) -> str:
+        """在 worker 回收路径内接管一个仍为 pending 的超时备份。"""
+        fresh = await DataBackup.get_or_none(
+            uuid=str(backup.uuid),
+            status="pending",
+            updated_at__lt=pending_stale_before,
+        )
+        if fresh is None:
+            return "state_changed"
 
+        if await DataBackupService._backup_message_queue_state(str(fresh.uuid)) is not True:
+            return "queue_message_missing"
+
+        from core.services.system.data_backup_jobs import is_backup_advisory_lock_held
+
+        if await is_backup_advisory_lock_held() is not False:
+            return "lock_held"
+
+        run_id = f"backup-reclaim-{fresh.uuid}"
+        await execute_event_handlers(
+            event_name="database/backup.requested",
+            data={
+                "backup_uuid": str(fresh.uuid),
+                "tenant_id": fresh.tenant_id,
+                "backup_type": fresh.backup_type,
+                "backup_scope": fresh.backup_scope,
+                "include_files": fresh.include_files,
+                "backup_tables": fresh.backup_tables,
+            },
+            event_id=str(fresh.uuid),
+            run_id=run_id,
+        )
+        return "taken_over"
+
+    @staticmethod
+    async def _reclaim_stalled_backups_scoped(
+        *,
+        tenant_id: Optional[int],
+        execute_timed_out: bool,
+    ) -> dict:
         from core.services.system.data_backup_jobs import is_backup_advisory_lock_held
 
         now = resolve_business_datetime()
@@ -450,7 +484,24 @@ class DataBackupService:
 
         redispatched = 0
         skipped_queued = 0
+        taken_over = 0
+        takeover_skipped = 0
         for backup in await pending_q.order_by("created_at").limit(20):
+            if execute_timed_out:
+                try:
+                    outcome = await DataBackupService._take_over_stalled_backup(
+                        backup,
+                        pending_stale_before=pending_stale_before,
+                    )
+                except Exception as exc:
+                    logger.warning("接管超时备份失败 uuid={}: {}", backup.uuid, exc)
+                    outcome = "error"
+                if outcome == "taken_over":
+                    taken_over += 1
+                else:
+                    takeover_skipped += 1
+                continue
+
             if await DataBackupService._queue_has_backup_message(str(backup.uuid)):
                 skipped_queued += 1
                 continue
@@ -464,7 +515,37 @@ class DataBackupService:
             "failed_running": failed_running,
             "redispatched": redispatched,
             "already_queued": skipped_queued,
+            "taken_over": taken_over,
+            "takeover_skipped": takeover_skipped,
         }
+
+    @staticmethod
+    async def reclaim_stalled_backups(
+        *,
+        tenant_id: Optional[int] = None,
+        execute_timed_out: bool = False,
+    ) -> dict:
+        """
+        回收堆积：无 advisory lock 的 running 标失败；worker 回收路径直接接管超时 pending，
+        普通请求路径保持原重投语义，避免在 API 进程代跑备份。
+        """
+        if tenant_id is not None and get_current_tenant_id() != int(tenant_id):
+            async with with_tenant(int(tenant_id), reason="备份堆积回收按指定组织执行"):
+                return await DataBackupService._reclaim_stalled_backups_scoped(
+                    tenant_id=tenant_id,
+                    execute_timed_out=execute_timed_out,
+                )
+        if tenant_id is None and get_current_tenant_id() is None:
+            # spec 143：taskiq tick 无组织上下文，全量回收需显式 unscoped
+            async with unscoped(reason="备份堆积回收（全平台范围）", resource="DataBackup"):
+                return await DataBackupService._reclaim_stalled_backups_scoped(
+                    tenant_id=None,
+                    execute_timed_out=execute_timed_out,
+                )
+        return await DataBackupService._reclaim_stalled_backups_scoped(
+            tenant_id=tenant_id,
+            execute_timed_out=execute_timed_out,
+        )
 
     @staticmethod
     async def upload_backup_file(tenant_id: int, file, backup_name: str, *, allow_global_backup: bool = False) -> DataBackup:

@@ -1,4 +1,4 @@
-import { apiRequest } from './api';
+import { apiRequest, FILE_TRANSFER_TIMEOUT_MS } from './api';
 import { getInstalledApplicationList } from './application';
 
 export type ClientProduct = {
@@ -240,6 +240,7 @@ export async function inspectClientPackage(
     params: { platform },
     body: formData,
     headers: {},
+    timeoutMs: FILE_TRANSFER_TIMEOUT_MS,
   });
 }
 
@@ -263,6 +264,7 @@ export async function uploadClientReleasePackage(
     params: { release_id: releaseId },
     body: formData,
     headers: {},
+    timeoutMs: FILE_TRANSFER_TIMEOUT_MS,
   });
 }
 

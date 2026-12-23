@@ -10,7 +10,7 @@ function runPage(file, extra = {}) {
   const script = file.endsWith('.uts') ? source : source.match(/<script setup lang="uts">([\s\S]*?)<\/script>/)[1];
   const globals = { exports: {}, ref: v => ({value:v}), computed: fn => ({get value(){return fn();}}),
     UTSJSONObject: class {set(k,v){this[k]=v;} getString(k){return this[k]??null;} getNumber(k){return this[k]??null;}},
-    onLoad(){}, onShow(){}, onMounted(){}, onBackPress(){}, onBeforeUnmount(){}, defineOptions(){}, defineProps: () => ({}), watch(){}, defineEmits:()=>()=>{},
+    onLoad(){}, onShow(){}, onMounted(){}, onBackPress(){}, onBeforeUnmount(){}, onLaunch(){}, onAppShow(){}, onAppHide(){}, onLastPageBackPress(){}, onExit(){}, defineOptions(){}, defineProps: () => ({}), watch(){}, defineEmits:()=>()=>{},
     fieldText: (row,k) => row?.[k] == null ? '' : String(row[k]), fieldNumber: (row,k) => Number(row?.[k]??0),
     fieldId: row => Number(row?.id??0), readRows: p => Array.isArray(p)?p:p?.data??p?.items??[],
     errorText: e=>e.message, firstText: (r,ks)=>ks.map(k=>r[k]).find(Boolean)??'',
@@ -385,7 +385,8 @@ test('app shell refresh ends after failure and does not apply an older scope lis
 test('home starts scopes concurrently and retains individual failures',async()=>{
   const pending=[];
   const run=runPage('shell/workbench/load.uts',{
-    getToken:()=> 'token',getTenantId:()=> 't1',installedPackages:()=>['a','b'],packageScope:p=>p,
+    getToken:()=> 'token',getTenantId:()=> 't1',installedPackages:()=>['a','b','c'],packageScope:p=>p,
+    packageEntries:p=>[{in_workbench:p!='c'}],entrySupportsPlatform:()=>true,entryInWorkbench:e=>e.in_workbench!=false,
     packageBadge:()=>null,apiGet:(url,q)=>new Promise((resolve,reject)=>pending.push({resolve,reject})),
   });
   const result=run('loadWorkbench()');
@@ -393,4 +394,51 @@ test('home starts scopes concurrently and retains individual failures',async()=>
   pending[0].reject(new Error('offline'));pending[1].resolve([]);
   const blocks=await result;
   assert.equal(blocks.length,1);assert.equal(blocks[0].scope,'a');
+});
+
+test('approval public deep link cold start stores the route and enters the existing login flow',()=>{
+  let pending='';const launches=[];
+  const run=runPage('App.uvue',{
+    console:{log(){},error(){}},
+    readBrowserPath:()=>'/mobile/approval/detail?uuid=u-1&tenant_id=7',
+    findEntryByRoute:route=>route.includes('/approval/detail')?{key:'approval-detail'}:null,
+    setPendingEntry:value=>{pending=value;},
+    uni:{reLaunch:o=>launches.push(o.url),exit(){}},
+  });
+  assert.equal(run('openRegisteredDeepLinkEntry()'),true);
+  assert.equal(pending,'/mobile/approval/detail?uuid=u-1&tenant_id=7');
+  assert.deepEqual(launches,['/shell/login/index?uuid=u-1&tenant_id=7']);
+
+  const launches2=[];let pending2='';
+  const plain=runPage('App.uvue',{
+    console:{log(){},error(){}},
+    readBrowserPath:()=>'/mobile/',
+    findEntryByRoute:()=>null,
+    setPendingEntry:value=>{pending2=value;},
+    uni:{reLaunch:o=>launches2.push(o.url),exit(){}},
+  });
+  assert.equal(plain('openRegisteredDeepLinkEntry()'),false);
+  assert.equal(pending2,'');
+  assert.deepEqual(launches2,[]);
+});
+
+test('approval pdf handoff carries the file uuid rather than the credentialed download url',()=>{
+  const detail=fs.readFileSync(path.join(root,'features/approval/detail/index.uvue'),'utf8');
+  const pdfView=fs.readFileSync(path.join(root,'features/approval/pdf-view/index.uvue'),'utf8');
+  assert.match(detail,/pdf-view\/index\?uuid=/);
+  assert.doesNotMatch(detail,/pdf-view\/index\?src=/);
+  assert.match(pdfView,/getFilePreview\(fileUuid\)/);
+  assert.doesNotMatch(pdfView,/options\['src'\]/);
+});
+
+test('local pdf viewer uses canvas device pixels and bundled Chinese font assets without a text layer',()=>{
+  const viewer=fs.readFileSync(path.join(root,'static/pdfjs/viewer.js'),'utf8');
+  assert.match(viewer,/devicePixelRatio/);
+  assert.match(viewer,/cMapUrl/);
+  assert.match(viewer,/standardFontDataUrl/);
+  assert.match(viewer,/page\.render/);
+  assert.doesNotMatch(viewer,/TextLayer|textLayer/);
+  for (const file of ['pdf.min.mjs','pdf.worker.min.mjs','cmaps/Adobe-GB1-UCS2.bcmap','standard_fonts/FoxitFixed.pfb']) {
+    assert.ok(fs.existsSync(path.join(root,'static/pdfjs',file)),file);
+  }
 });

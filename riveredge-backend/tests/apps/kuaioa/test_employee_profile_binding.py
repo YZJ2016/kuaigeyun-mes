@@ -105,6 +105,7 @@ async def test_update_profile_unbind_user_id(monkeypatch):
         AsyncMock(return_value=row),
     )
     monkeypatch.setattr(svc_mod, "touch_updated", AsyncMock())
+    monkeypatch.setattr(svc_mod, "assert_employee_fields_editable", AsyncMock())
     monkeypatch.setattr(svc_mod, "model_to_dict", lambda r: {"user_id": r.user_id})
     result = await svc.update_profile(
         1, 21, EmployeeProfileUpdate(user_id=None), 1

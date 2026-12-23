@@ -36,6 +36,22 @@ class TenantPlan(str, Enum):
     ENTERPRISE = "enterprise"          # 旗舰套餐（存库码仍为 enterprise）
 
 
+class TenantOrganizationType(str, Enum):
+    """组织类型。子公司由父子关系推导，不由子组织数量反推。"""
+
+    NORMAL = "normal"
+    GROUP = "group"
+    SUBSIDIARY = "subsidiary"
+
+
+class GroupControlPolicy(str, Enum):
+    """集团管控策略。仅集团公司可采用经营型或管控型。"""
+
+    NONE = "none"
+    OPERATING = "operating"
+    CONTROLLING = "controlling"
+
+
 # 套餐档位展示序真源（列表 / 下拉 / 排序共用；与 TenantPlan 声明序一致）
 TENANT_PLAN_SORT_ORDER: tuple[TenantPlan, ...] = tuple(TenantPlan)
 
@@ -90,6 +106,16 @@ class Tenant(BaseModel):
     settings = fields.JSONField(default=dict, description="组织配置（JSONB 存储）")
     parent_tenant_id = fields.IntField(null=True, description="父组织 ID（仅子组织有值）")
     is_subtenant = fields.BooleanField(default=False, description="是否子组织")
+    organization_type = fields.CharEnumField(
+        enum_type=TenantOrganizationType,
+        default=TenantOrganizationType.NORMAL,
+        description="组织类型（normal/group/subsidiary）",
+    )
+    group_control_policy = fields.CharEnumField(
+        enum_type=GroupControlPolicy,
+        default=GroupControlPolicy.NONE,
+        description="集团管控策略（none/operating/controlling）",
+    )
     max_users = fields.IntField(default=10, description="最大用户数限制")
     max_storage = fields.IntField(default=1024, description="最大存储空间限制（MB）")
     sensitive_word_enabled = fields.BooleanField(
@@ -115,6 +141,8 @@ class Tenant(BaseModel):
             ("plan",),    # 套餐索引
             ("parent_tenant_id",),  # 父组织索引
             ("is_subtenant",),  # 子组织索引
+            ("organization_type",),  # 组织类型索引
+            ("group_control_policy",),  # 集团管控策略索引
         ]
     
     def __str__(self) -> str:

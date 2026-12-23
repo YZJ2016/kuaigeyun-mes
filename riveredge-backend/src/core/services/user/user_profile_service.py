@@ -12,6 +12,9 @@ from infra.models.user import User
 from infra.models.infra_superadmin import InfraSuperAdmin
 from core.schemas.user_profile import UserProfileUpdate, UserProfileResponse
 from core.services.file.file_service import FileService
+from core.services.organization.group_assignment_field_locks import (
+    assert_system_account_fields_editable,
+)
 from infra.exceptions.exceptions import NotFoundError, ValidationError, ValidationError
 
 
@@ -243,7 +246,9 @@ class UserProfileService:
             new_avatar = update_data.get('avatar')
             if old_avatar_uuid and (new_avatar is None or new_avatar == ''):
                 avatar_deleted = True
-        
+
+        await assert_system_account_fields_editable(user=user, changed_fields=update_data)
+
         # 处理字段更新：将空字符串转换为 None，确保数据库字段能正确更新
         for key, value in update_data.items():
             if key == "contact_info" and isinstance(value, dict):

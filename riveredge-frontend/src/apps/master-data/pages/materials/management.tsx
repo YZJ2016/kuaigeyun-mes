@@ -177,6 +177,7 @@ import MaterialGroupSyncFromSourceModal from '../../components/MaterialGroupSync
 import MaterialDocumentPushPanel from '../../components/MaterialDocumentPushPanel'
 import MaterialMultiUnitSyncFromSourceModal from '../../components/MaterialMultiUnitSyncFromSourceModal'
 import MaterialBatchManageSyncFromSourceModal from '../../components/MaterialBatchManageSyncFromSourceModal'
+import { GroupAssignmentBatchMenuButton } from '../../components/GroupAssignmentBatchMenuButton'
 import { SyncFreshnessBadge } from '../../../../components/sync-from-source-modal/SyncFreshnessBadge'
 import { SyncPushHubButton } from '../../../../components/sync-push-hub'
 import { useToolbarSyncPushFlags } from '../../../../hooks/useToolbarSyncPushFlags'
@@ -768,7 +769,7 @@ const MaterialsManagementPage: React.FC = () => {
   })
   const [formPageError, setFormPageError] = useState<string | null>(null)
   const pagePermissionResource = usePagePermissionResource(location.pathname)
-  const { canImport, canCreate, canUpdate } = useResourcePermissions(pagePermissionResource)
+  const { canImport, canCreate, canUpdate, canRead, canAction } = useResourcePermissions(pagePermissionResource)
   const toolbarSyncPush = useToolbarSyncPushFlags('master-data:material')
   const drawingPerms = useResourcePermissions('master-data:process:drawing')
   const processRoutePerms = useResourcePermissions('master-data:process:route')
@@ -5020,6 +5021,7 @@ const MaterialsManagementPage: React.FC = () => {
         customFieldValues={customFieldValues}
         linkedDrawings={linkedDrawings}
         linkedDrawingsLoading={linkedDrawingsLoading}
+        canRead={canRead}
         canReadDrawings={drawingPerms.canRead}
         onSkuRefresh={() => actionRef.current?.reload()}
       />
@@ -5229,6 +5231,16 @@ const MaterialsManagementPage: React.FC = () => {
                           onClick: () => handleOpenBatchVariantModal(),
                         },
                       ]}
+                    />
+                    <GroupAssignmentBatchMenuButton
+                      objectType="material"
+                      rows={pageMaterialsRef.current}
+                      selectedRowKeys={selectedRowKeys}
+                      disabled={!canAction?.('assign')}
+                      onCompleted={() => {
+                        setSelectedRowKeys([])
+                        actionRef.current?.reload()
+                      }}
                     />
                     <MaterialDedupConfigTrigger customFields={customFields} />
                     <MaterialHealthAssistantTrigger

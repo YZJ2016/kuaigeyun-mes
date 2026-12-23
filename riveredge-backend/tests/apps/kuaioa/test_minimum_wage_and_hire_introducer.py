@@ -76,6 +76,7 @@ async def test_employee_create_and_update_hire_introducer(monkeypatch):
         emp_mod.KuaioaEmployeeProfile, "get_or_none", AsyncMock(return_value=row)
     )
     monkeypatch.setattr(emp_mod, "touch_updated", AsyncMock())
+    monkeypatch.setattr(emp_mod, "assert_employee_fields_editable", AsyncMock())
 
     updated = await svc.update_profile(
         1, 1, EmployeeProfileUpdate(hire_introducer="   "), user_id=10
