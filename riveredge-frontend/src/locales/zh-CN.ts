@@ -16,6 +16,12 @@ import helpPagesRichZhReportCommon from './help-pages/rich/zh-CN/report-common';
 import helpPagesRichZhModuleCenters from './help-pages/rich/zh-CN/module-centers';
 
 export default {
+  "pages.dashboard.updateLog.entries.purchase-payable-existing-invoice-link.title": "后补采购应付自动关联已收发票",
+  "pages.dashboard.updateLog.entries.purchase-payable-existing-invoice-link.description": "采购入库先收到发票、后补立应付时，系统按入库、订单和发票已保存的关系补齐关联，并按精确分摊金额显示已收票；重复补立不会生成重复关系，也不会重复占用入库行的已收票数量。需重启后端。",
+  "pages.dashboard.updateLog.entries.sales-delivery-hide-recipient-columns.title": "销售出库不再显示领用人和领用部门",
+  "pages.dashboard.updateLog.entries.sales-delivery-hide-recipient-columns.description": "固定销售出库的列表和导出移除不适用的领用人、领用部门；生产领料和其他出库仍按单据已保存值显示。需更新 Web 端。",
+  "pages.dashboard.updateLog.entries.mobile-expense-reference-department.title": "手机其他费用部门按可引用范围点选",
+  "pages.dashboard.updateLog.entries.mobile-expense-reference-department.description": "手机端新建其他费用时，部门从可引用部门中选择，任职部门仍作为默认值；保存后的详情按已选部门显示，长部门名称在选择面板中完整换行。需重启后端并发布移动端 H5。",
   "pages.dashboard.updateLog.entries.partner-statement-export-print.title": "对账单导出精简列并可打印 PDF",
   "pages.dashboard.updateLog.entries.partner-statement-export-print.description": "客户、供应商、委外对账单的 PDF 和 Excel 统一为精简列：日期、单号、物料名称、规格、数量、含税单价、未税单价、不含税金额、税额、价税合计，末列客户为客户订单号、供应商和委外为摘要。表尾合计数量与价税合计，不再打印金额口径和期初、期末余额。详情页打印按钮改为直接打印对账单 PDF。需重启后端并更新 Web 端。",
   "pages.dashboard.updateLog.entries.partner-statement-dual-unit-price.title": "对账明细与销售出库分列含税、未税单价",

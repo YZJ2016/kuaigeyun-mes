@@ -44,6 +44,27 @@ export const PLATFORM_UPDATE_TYPE_ORDER: PlatformUpdateType[] = [
  */
 export const PLATFORM_UPDATE_LOG_GENERAL: PlatformUpdateLogEntry[] = [
   {
+    id: 'purchase-payable-existing-invoice-link',
+    date: '2026-12-23',
+    type: 'fix',
+    titleKey: 'pages.dashboard.updateLog.entries.purchase-payable-existing-invoice-link.title',
+    descriptionKey: 'pages.dashboard.updateLog.entries.purchase-payable-existing-invoice-link.description',
+  },
+  {
+    id: 'sales-delivery-hide-recipient-columns',
+    date: '2026-12-23',
+    type: 'fix',
+    titleKey: 'pages.dashboard.updateLog.entries.sales-delivery-hide-recipient-columns.title',
+    descriptionKey: 'pages.dashboard.updateLog.entries.sales-delivery-hide-recipient-columns.description',
+  },
+  {
+    id: 'mobile-expense-reference-department',
+    date: '2026-12-23',
+    type: 'improvement',
+    titleKey: 'pages.dashboard.updateLog.entries.mobile-expense-reference-department.title',
+    descriptionKey: 'pages.dashboard.updateLog.entries.mobile-expense-reference-department.description',
+  },
+  {
     id: 'partner-statement-export-print',
     date: '2026-12-23',
     type: 'improvement',
