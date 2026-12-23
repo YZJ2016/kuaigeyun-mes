@@ -146,7 +146,13 @@ async def test_open_fault_blocks_and_repaired_fault_does_not(db):
     await EquipmentStatusMonitor.filter(data_source="sensor").update(
         created_at=resolve_business_datetime() - timedelta(seconds=30)
     )
-    opened = await IngestService.ingest(device.device_token, IngestBody(tags={"temp": "2", "run": "运行中"}))
+    opened = await IngestService.ingest(
+        device.device_token,
+        IngestBody(
+            tags={"temp": "2", "run": "运行中"},
+            timestamp=(resolve_business_datetime() + timedelta(seconds=1)).isoformat(),
+        ),
+    )
     assert opened["monitor_written"] is True
     written = await EquipmentStatusMonitor.filter(data_source="sensor").order_by("-id").first()
     assert written is not None
