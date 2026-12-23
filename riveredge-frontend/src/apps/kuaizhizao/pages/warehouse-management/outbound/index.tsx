@@ -433,6 +433,8 @@ const OutboundPage: React.FC<OutboundHubPageProps> = ({
 
   /** 委外发料没有审核流程，列表不显示审核状态列 */
   const showOutboundAuditColumn = fixedOutboundType !== 'outsource_issue';
+  /** 固定销售出库页没有领用人与领用部门；综合出库仍保留两列并对不适用类型留空 */
+  const showRecipientColumns = fixedOutboundType !== 'sales_delivery';
   const outboundAuditColumn = useMemo(
     () => createListAuditPhaseColumn<OutboundOrder>({ t }),
     [t],
@@ -2320,40 +2322,44 @@ const OutboundPage: React.FC<OutboundHubPageProps> = ({
       sorter: true,
       render: (_, record) => resolveOutboundHubOperator(record) || '-',
     },
-    {
-      title: t('app.kuaizhizao.otherOutbound.field.picker'),
-      dataIndex: 'picker_name',
-      width: 100,
-      minWidth: 100,
-      uniTableKeepWidth: true,
-      resizable: false,
-      ellipsis: true,
-      hideInSearch: true,
-      render: (_, record) => {
-        if (record.outbound_type !== 'production_picking' && record.outbound_type !== 'other_outbound') {
-          return '';
-        }
-        const name = String(record.picker_name ?? '').trim();
-        return name || '';
-      },
-    },
-    {
-      title: t('app.kuaizhizao.otherOutbound.field.pickDepartment'),
-      dataIndex: 'pick_department_name',
-      width: 140,
-      minWidth: 140,
-      uniTableKeepWidth: true,
-      resizable: false,
-      ellipsis: true,
-      hideInSearch: true,
-      render: (_, record) => {
-        if (record.outbound_type !== 'production_picking' && record.outbound_type !== 'other_outbound') {
-          return '';
-        }
-        const name = String(record.pick_department_name ?? '').trim();
-        return name || '';
-      },
-    },
+    ...(showRecipientColumns
+      ? [
+          {
+            title: t('app.kuaizhizao.otherOutbound.field.picker'),
+            dataIndex: 'picker_name',
+            width: 100,
+            minWidth: 100,
+            uniTableKeepWidth: true,
+            resizable: false,
+            ellipsis: true,
+            hideInSearch: true,
+            render: (_: unknown, record: OutboundOrder) => {
+              if (record.outbound_type !== 'production_picking' && record.outbound_type !== 'other_outbound') {
+                return '';
+              }
+              const name = String(record.picker_name ?? '').trim();
+              return name || '';
+            },
+          },
+          {
+            title: t('app.kuaizhizao.otherOutbound.field.pickDepartment'),
+            dataIndex: 'pick_department_name',
+            width: 140,
+            minWidth: 140,
+            uniTableKeepWidth: true,
+            resizable: false,
+            ellipsis: true,
+            hideInSearch: true,
+            render: (_: unknown, record: OutboundOrder) => {
+              if (record.outbound_type !== 'production_picking' && record.outbound_type !== 'other_outbound') {
+                return '';
+              }
+              const name = String(record.pick_department_name ?? '').trim();
+              return name || '';
+            },
+          },
+        ]
+      : []),
     ...buildDocumentAuditColumns<Record<string, unknown>>(t),
     ...(showOutboundAuditColumn ? [outboundAuditColumn] : []),
     withColumnHeaderFilters(
@@ -2536,6 +2542,7 @@ const OutboundPage: React.FC<OutboundHubPageProps> = ({
       outboundHubCustomFieldColumns,
       outboundAuditColumn,
       showOutboundAuditColumn,
+      showRecipientColumns,
       showProductionPickingAuditActions,
       salesDeliveryAuditEnabled,
       handleProductionPickingAuditSuccess,
@@ -2816,7 +2823,7 @@ const OutboundPage: React.FC<OutboundHubPageProps> = ({
                 t,
                 sheetName: t('app.kuaizhizao.warehouseOutbound.title'),
                 includeDocTypeColumn: true,
-                includeRecipientColumns: true,
+                includeRecipientColumns: showRecipientColumns,
                 direction: 'outbound',
               },
             );
