@@ -63,6 +63,8 @@ export interface UniAuditActionsProps {
   confirmMessages?: Partial<Record<UniAuditAction, string>>;
   resourcePrefix?: string;
   unifiedAudit?: boolean;
+  /** 工具栏主题下提交按钮视觉类型；默认保持普通按钮，只有页面明确要求主题色时传入 primary */
+  submitButtonType?: 'default' | 'primary';
   /** 返回错误文案则中断；用于业务单据提交前同口径预检 */
   beforeAction?: (
     action: UniAuditAction,
@@ -217,6 +219,7 @@ export const UniAuditActions: React.FC<UniAuditActionsProps> = ({
   confirmMessages = {},
   resourcePrefix,
   unifiedAudit = false,
+  submitButtonType = 'default',
   beforeAction,
 }) => {
   const { message } = App.useApp();
@@ -862,7 +865,7 @@ export const UniAuditActions: React.FC<UniAuditActionsProps> = ({
         key={config.key}
         {...rowActionKind(kind)}
         size={btnSize}
-        type="default"
+        type={kind === 'submit' ? submitButtonType : 'default'}
         danger={config.danger}
         icon={iconByKind[kind]}
         loading={config.loading}

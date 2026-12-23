@@ -21,6 +21,7 @@ import {
   appendWarehouseLineAmountColumns,
   KUAIZHIZAO_INBOUND_FIELD_RESOURCE,
   KUAIZHIZAO_OUTBOUND_FIELD_RESOURCE,
+  renderWarehouseAmountDisplay,
 } from './warehouseAmountDisplay';
 import { filterWarehouseTrackingColumns, type WarehouseTrackingFlags } from './warehouseTrackingFlags';
 import type { InboundReceiptType } from '../inbound/inboundHubTypes';
@@ -500,6 +501,8 @@ export type BuildOutboundHubDetailLineColumnsOptions = {
   showAmount: boolean;
   /** 字段权限资源键；默认 kuaizhizao:outbound */
   fieldResource?: string;
+  /** 销售出库表头价格类型；行已存单价的含税/未税口径由它决定 */
+  priceType?: string | null;
 };
 
 function outboundTrackingTailCols(t: TFunction): ColumnsType<Record<string, unknown>> {
@@ -536,6 +539,62 @@ function outboundTrackingTailCols(t: TFunction): ColumnsType<Record<string, unkn
   ];
 }
 
+function finiteStoredNumber(value: unknown): number | null {
+  if (value == null || value === '') return null;
+  const n = Number(value);
+  return Number.isFinite(n) ? n : null;
+}
+
+/**
+ * 销售出库行只存一个单价，口径随表头 price_type。另一列只按同一行已存税率拆算；
+ * 税率缺失时留空，不把缺失当作零税率。
+ */
+function resolveSalesDeliveryDetailUnitPrices(
+  row: Record<string, unknown>,
+  priceType?: string | null,
+): { incl: number | null; excl: number | null } {
+  const stored = finiteStoredNumber(row.unit_price);
+  const taxRate = finiteStoredNumber(row.tax_rate);
+  if (stored == null) return { incl: null, excl: null };
+  if (priceType === 'tax_exclusive') {
+    return {
+      excl: stored,
+      incl: taxRate == null ? null : stored * (1 + taxRate / 100),
+    };
+  }
+  return {
+    incl: stored,
+    excl: taxRate == null ? null : stored / (1 + taxRate / 100),
+  };
+}
+
+function buildSalesDeliveryDualUnitPriceColumns(
+  t: TFunction,
+  fieldResource: string,
+  priceType?: string | null,
+): ColumnsType<Record<string, unknown>> {
+  const renderPrice = (side: 'incl' | 'excl') => (_: unknown, row: Record<string, unknown>) => {
+    const value = resolveSalesDeliveryDetailUnitPrices(row, priceType)[side];
+    return renderWarehouseAmountDisplay(value, 'price', fieldResource, 'unit_price');
+  };
+  return [
+    {
+      title: t('app.kuaizhizao.warehouseCommon.colUnitPriceInclTax'),
+      key: 'sales_delivery_unit_price_incl',
+      width: 104,
+      align: 'right' as const,
+      render: renderPrice('incl'),
+    },
+    {
+      title: t('app.kuaizhizao.warehouseCommon.colUnitPriceExclTax'),
+      key: 'sales_delivery_unit_price_excl',
+      width: 104,
+      align: 'right' as const,
+      render: renderPrice('excl'),
+    },
+  ];
+}
+
 export function buildOutboundHubDetailLineColumns(
   options: BuildOutboundHubDetailLineColumnsOptions,
 ): ColumnsType<Record<string, unknown>> {
@@ -545,6 +604,7 @@ export function buildOutboundHubDetailLineColumns(
     trackingFlags,
     showAmount,
     fieldResource = KUAIZHIZAO_OUTBOUND_FIELD_RESOURCE,
+    priceType,
   } = options;
   const tail = filterWarehouseTrackingColumns(outboundTrackingTailCols(t), trackingFlags);
 
@@ -690,10 +750,12 @@ export function buildOutboundHubDetailLineColumns(
         width: 80,
         align: 'right' as const,
       };
+      const dualPriceCols = buildSalesDeliveryDualUnitPriceColumns(t, fieldResource, priceType);
       if (priceIdx >= 0) {
+        withAmount.splice(priceIdx, 1, ...dualPriceCols);
         withAmount.splice(priceIdx, 0, taxCol);
       } else {
-        withAmount.push(taxCol);
+        withAmount.push(taxCol, ...dualPriceCols);
       }
     }
     return withAmount;

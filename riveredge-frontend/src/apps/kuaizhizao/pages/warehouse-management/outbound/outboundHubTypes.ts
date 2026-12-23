@@ -59,6 +59,8 @@ export interface OutboundHubOrder {
   total_quantity?: number;
   quantity_unit?: string | null;
   total_amount?: number;
+  /** 销售出库：表头价格类型，决定行已存 unit_price 的含税/未税口径 */
+  price_type?: string | null;
   /** 销售出库：未税金额 / 税额（出库行金额按行税率拆分汇总，后端派生） */
   untaxed_amount?: number | null;
   tax_amount?: number | null;

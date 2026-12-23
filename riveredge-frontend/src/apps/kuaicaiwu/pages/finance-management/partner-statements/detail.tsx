@@ -1,7 +1,7 @@
 /**
  * 往来对账单详情页（快制造财务管理；启用轻财务后由 kuaicaiwu 托管菜单）
  */
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
   Alert,
   App,
@@ -13,7 +13,9 @@ import {
   Table,
   Typography,
 } from 'antd';
+import type { TableProps } from 'antd';
 import { ProForm } from '@ant-design/pro-components';
+import { ArrowLeftOutlined } from '@ant-design/icons';
 import { useLocation, useNavigate, useParams } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import {
@@ -57,7 +59,6 @@ import {
 } from '../../../utils/partnerStatementAccess';
 import { useDetailDrawerFeatures } from '../../../../../hooks/useDetailDrawerFeatures';
 import { isDetailTimeFieldHidden } from '../../../../kuaizhizao/constants/detailDrawerTimeFields';
-import { useKuaizhizaoPrintModal } from '../../../../kuaizhizao/hooks/useKuaizhizaoPrintModal';
 import {
   buildLineAmountPayload,
   patchLineReconciliationComplete,
@@ -97,6 +98,83 @@ const PARTNER_STATEMENT_ENTITY = 'partner_statement';
 
 const money = (v: number | string | undefined) =>
   formatCurrencyAmount(v ?? 0);
+
+/**
+ * 明细横向滚动阴影挂在不随表体滚动的外层。左右状态只表示当前视口两侧是否还有内容。
+ */
+function PartnerStatementLinesTable(props: TableProps<PartnerStatementLine>) {
+  const anchorRef = useRef<HTMLDivElement>(null);
+  const [xFit, setXFit] = useState(false);
+  const [xEdges, setXEdges] = useState({ left: false, right: false });
+
+  useLayoutEffect(() => {
+    const root = anchorRef.current;
+    if (!root) return undefined;
+    let port: HTMLElement | null = null;
+    let frame = 0;
+
+    const measure = () => {
+      if (!port) return;
+      const overflow = port.scrollWidth - port.clientWidth;
+      const fits = overflow <= 1;
+      const maxLeft = Math.max(0, overflow);
+      const next = {
+        left: !fits && port.scrollLeft > 1,
+        right: !fits && port.scrollLeft < maxLeft - 1,
+      };
+      setXFit((prev) => (prev === fits ? prev : fits));
+      setXEdges((prev) => (
+        prev.left === next.left && prev.right === next.right ? prev : next
+      ));
+    };
+
+    const attach = () => {
+      const nextPort =
+        root.querySelector<HTMLElement>('.ant-table-content')
+        ?? root.querySelector<HTMLElement>('.ant-table-body');
+      if (!nextPort) return;
+      if (port !== nextPort) {
+        port?.removeEventListener('scroll', measure);
+        port = nextPort;
+        port.addEventListener('scroll', measure, { passive: true });
+      }
+      measure();
+    };
+
+    attach();
+    frame = window.requestAnimationFrame(attach);
+    const observer = new ResizeObserver(measure);
+    observer.observe(root);
+    if (port) observer.observe(port);
+    window.addEventListener('resize', measure);
+    return () => {
+      window.cancelAnimationFrame(frame);
+      window.removeEventListener('resize', measure);
+      port?.removeEventListener('scroll', measure);
+      observer.disconnect();
+    };
+  });
+
+  const className = [
+    'partner-statement-detail-lines document-detail-line-scroll',
+    xFit ? 'document-detail-line-x-fit' : '',
+    xEdges.left ? 'partner-statement-detail-lines-x-left' : '',
+    xEdges.right ? 'partner-statement-detail-lines-x-right' : '',
+  ].filter(Boolean).join(' ');
+
+  return (
+    <div className={className} ref={anchorRef}>
+      <Table<PartnerStatementLine>
+        {...props}
+        size="small"
+        bordered
+        pagination={false}
+        scroll={{ x: 'max-content' }}
+        className="document-detail-line-table"
+      />
+    </div>
+  );
+}
 
 function resolveStatementAmountBasis(
   data: PartnerStatement | null,
@@ -147,7 +225,6 @@ const PartnerStatementDetailPage: React.FC = () => {
   const customerStatementPerms = useResourcePermissions(PARTNER_STATEMENT_KIND_RESOURCE.Customer);
   const supplierStatementPerms = useResourcePermissions(PARTNER_STATEMENT_KIND_RESOURCE.Supplier);
   const outsourceStatementPerms = useResourcePermissions(PARTNER_STATEMENT_KIND_RESOURCE.Outsource);
-  const { openPrint, PrintModal } = useKuaizhizaoPrintModal();
   const { basicUpdatedAtEnabled, timeFieldHidden } = useDetailDrawerFeatures();
   const hideStatementTimeField = (fieldKey: string) =>
     isDetailTimeFieldHidden(fieldKey, 'partner_statement', timeFieldHidden, basicUpdatedAtEnabled);
@@ -186,6 +263,7 @@ const PartnerStatementDetailPage: React.FC = () => {
   linesDirtyRef.current = linesDirty;
   const [savingLines, setSavingLines] = useState(false);
   const [exporting, setExporting] = useState<'xlsx' | 'pdf' | null>(null);
+  const [printingPdf, setPrintingPdf] = useState(false);
   const [headerBusy, setHeaderBusy] = useState(false);
   const [realigningLines, setRealigningLines] = useState(false);
   const [attachmentForm] = ProForm.useForm();
@@ -379,12 +457,6 @@ const PartnerStatementDetailPage: React.FC = () => {
   );
 
   const lines = localLines;
-  const summary = localSummary || {
-    opening_balance: data?.opening_balance,
-    debit_total: data?.debit_total,
-    credit_total: data?.credit_total,
-    closing_balance: data?.closing_balance,
-  };
   const periodStatementTotal = useMemo(
     () => sumPartnerStatementPeriodAmount(lines),
     [lines],
@@ -565,6 +637,54 @@ const PartnerStatementDetailPage: React.FC = () => {
     }
   };
 
+  const handlePrintPdf = useCallback(async () => {
+    if (!data || printingPdf) return;
+    setPrintingPdf(true);
+    let objectUrl = '';
+    let frame: HTMLIFrameElement | null = null;
+    let settled = false;
+    const cleanup = () => {
+      window.setTimeout(() => {
+        frame?.remove();
+        if (objectUrl) URL.revokeObjectURL(objectUrl);
+      }, 60_000);
+    };
+    try {
+      const blob = await partnerStatementService.printPdf(data.id);
+      objectUrl = URL.createObjectURL(blob);
+      frame = document.createElement('iframe');
+      frame.title = t(`${PS}.detail.printTitle`, {
+        company: data.company_name || t(`${PS}.detail.ourCompany`),
+      });
+      frame.style.position = 'fixed';
+      frame.style.right = '0';
+      frame.style.bottom = '0';
+      frame.style.width = '0';
+      frame.style.height = '0';
+      frame.style.border = '0';
+      frame.style.visibility = 'hidden';
+      frame.onload = () => {
+        if (settled) return;
+        settled = true;
+        try {
+          frame?.contentWindow?.focus();
+          frame?.contentWindow?.print();
+        } finally {
+          setPrintingPdf(false);
+          cleanup();
+        }
+      };
+      frame.src = objectUrl;
+      document.body.appendChild(frame);
+    } catch (e: any) {
+      settled = true;
+      frame?.remove();
+      if (objectUrl) URL.revokeObjectURL(objectUrl);
+      setPrintingPdf(false);
+      message.error(e?.message || t('common.operationFailed'));
+    }
+  }, [data, message, printingPdf, t]);
+
   if (!id) return null;
 
   const statusMeta = data ? statusEnum[data.status as keyof typeof statusEnum] : null;
@@ -595,7 +715,6 @@ const PartnerStatementDetailPage: React.FC = () => {
 
   const pageActions = data ? (
     <>
-      <Button onClick={() => navigate(statementBackPath)}>{t('common.back')}</Button>
       {businessAmountEditable ? (
         <Button loading={savingLines} disabled={!linesDirty} onClick={() => void handleSaveLines()}>
           {t(`${PS}.detail.saveLines`)}
@@ -624,6 +743,7 @@ const PartnerStatementDetailPage: React.FC = () => {
         rejectedStatuses={['已驳回', '驳回']}
         theme="default"
         size="medium"
+        submitButtonType="primary"
         beforeAction={async (action) => {
           if (
             (action === 'submit' || action === 'submit_review') &&
@@ -653,7 +773,7 @@ const PartnerStatementDetailPage: React.FC = () => {
         </>
       ) : null}
       {statementPerms.canPrint ? (
-        <Button onClick={() => openPrint({ documentType: 'partner_statement', documentId: data.id })}>
+        <Button loading={printingPdf} onClick={() => void handlePrintPdf()}>
           {t('common.print')}
         </Button>
       ) : null}
@@ -665,6 +785,12 @@ const PartnerStatementDetailPage: React.FC = () => {
       style={{ ...DOCUMENT_DETAIL_PAGE_HEADER_STYLE, marginBottom: 0 }}
     >
       <Space size={12} align="center" wrap>
+        <Button
+          type="text"
+          aria-label={t('common.back')}
+          icon={<ArrowLeftOutlined />}
+          onClick={() => navigate(statementBackPath)}
+        />
         <Typography.Title level={4} style={{ ...DOCUMENT_DETAIL_PAGE_TITLE_STYLE, margin: 0 }}>
           {t(`${PS}.pageTitle`)}
         </Typography.Title>
@@ -691,11 +817,10 @@ const PartnerStatementDetailPage: React.FC = () => {
   );
 
   const renderPage = (body: React.ReactNode) => (
-    <div className="partner-statement-detail">
+    <div className="partner-statement-detail document-detail-page-layout">
       <DocumentFormPageLayout header={pageHeader} bodyClassName="scrollbar-like-modal">
         {body}
       </DocumentFormPageLayout>
-      {PrintModal}
     </div>
   );
 
@@ -823,34 +948,40 @@ const PartnerStatementDetailPage: React.FC = () => {
           />
         ) : null}
 
-        <Descriptions
-          bordered
-          size="small"
-          column={3}
-          style={{ marginBottom: 12 }}
-        >
-          <Descriptions.Item label={t(`${PS}.col.openingBalance`)}>
-            {money(summary?.opening_balance)}
-          </Descriptions.Item>
-          <Descriptions.Item label={t(`${PS}.col.periodStatementTotal`)}>
-            {money(periodStatementTotal)}
-          </Descriptions.Item>
-          <Descriptions.Item label={t(`${PS}.col.closingBalance`)}>
-            {money(summary?.closing_balance)}
-          </Descriptions.Item>
-        </Descriptions>
-
-        <div className="partner-statement-detail-lines">
-          <Table
-            size="small"
-            rowKey={previewLineKey}
-            pagination={false}
-            dataSource={lines}
-            scroll={{ x: materialDetailMode ? 2120 : 1520 }}
-            columns={lineColumns}
-            expandable={partnerStatementExpandableProps(lineDetailCache, loadLineDetail)}
-          />
-        </div>
+        <PartnerStatementLinesTable
+          rowKey={previewLineKey}
+          dataSource={lines}
+          columns={lineColumns}
+          summary={() => {
+            const baseAmountIndex = lineColumns.findIndex(
+              (column) => (column as { dataIndex?: unknown }).dataIndex === 'statement_amount',
+            );
+            if (baseAmountIndex < 0) return null;
+            // expandable 会在第 0 列前插入展开图标列，Summary 的 index 按渲染列计算。
+            const amountIndex = baseAmountIndex + 1;
+            const trailingCount = lineColumns.length - baseAmountIndex - 1;
+            return (
+              <Table.Summary>
+                <Table.Summary.Row>
+                  <Table.Summary.Cell index={0} colSpan={amountIndex} align="left">
+                    <span style={{ fontWeight: 600 }}>
+                      {t(`${PS}.col.periodStatementTotalRow`)}
+                    </span>
+                  </Table.Summary.Cell>
+                  <Table.Summary.Cell index={amountIndex} align="right">
+                    <span style={{ fontWeight: 600, whiteSpace: 'nowrap' }}>
+                      {money(periodStatementTotal)}
+                    </span>
+                  </Table.Summary.Cell>
+                  {trailingCount > 0 ? (
+                    <Table.Summary.Cell index={amountIndex + 1} colSpan={trailingCount} />
+                  ) : null}
+                </Table.Summary.Row>
+              </Table.Summary>
+            );
+          }}
+          expandable={partnerStatementExpandableProps(lineDetailCache, loadLineDetail)}
+        />
 
         <Typography.Paragraph type="secondary" style={{ marginTop: 16, marginBottom: 0, fontSize: 12 }}>
           {t(`${PS}.detail.footer`)}

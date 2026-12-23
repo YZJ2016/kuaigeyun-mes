@@ -392,6 +392,7 @@ export const OutboundDetailDrawer: React.FC<OutboundDetailDrawerProps> = ({
       outboundType: effective.outbound_type,
       trackingFlags,
       showAmount,
+      priceType: effective.price_type,
     });
     if (!showLineWorkOrder) return base;
     return [
@@ -403,7 +404,7 @@ export const OutboundDetailDrawer: React.FC<OutboundDetailDrawerProps> = ({
       },
       ...base,
     ];
-  }, [effective.outbound_type, showAmount, showLineWorkOrder, t, trackingFlags]);
+  }, [effective.outbound_type, effective.price_type, showAmount, showLineWorkOrder, t, trackingFlags]);
 
   const defaultLines = (
     <>

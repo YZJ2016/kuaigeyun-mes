@@ -756,18 +756,38 @@ async def _fill_sales_delivery_line_tax(
         deliveries = await SalesDelivery.filter(
             tenant_id=tenant_id, id__in=list(delivery_ids), deleted_at__isnull=True
         )
-    live_delivery_ids = {int(row.id) for row in deliveries}
+    delivery_by_id = {int(row.id): row for row in deliveries}
+    live_delivery_ids = set(delivery_by_id)
     by_pair = {
         (int(item.delivery_id), int(item.id)): item
         for item in items
         if int(item.delivery_id) in live_delivery_ids
     }
+    from apps.kuaizhizao.utils.sales_header_amount_split import split_stored_line_amount
+    from infra.services.business_config_service import BusinessConfigService
+
+    amount_places = await BusinessConfigService().get_amount_decimal_places(tenant_id)
     for doc_id, line_id in pairs:
         item = by_pair.get((doc_id, line_id))
         if item is None:
             continue
+        delivery = delivery_by_id.get(doc_id)
+        price_type = getattr(delivery, "price_type", None) if delivery else None
+        if item.tax_rate is None:
+            excl = Decimal(str(item.total_amount or 0)) if price_type == "tax_exclusive" else None
+            tax = None
+        else:
+            excl, tax, _incl = split_stored_line_amount(
+                item.total_amount,
+                item.tax_rate,
+                price_type,
+                amount_places,
+                stored="by_price_type",
+            )
         result[("sales_delivery", doc_id, line_id)] = line_tax_from_stored_columns(
             tax_rate=item.tax_rate,
+            untaxed_amount=excl,
+            tax_amount=tax,
         )
 
 

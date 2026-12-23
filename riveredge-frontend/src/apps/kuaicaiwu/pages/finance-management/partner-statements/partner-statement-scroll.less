@@ -3,3 +3,37 @@
 .partner-statement-detail-lines .ant-table-content {
   overflow-y: clip !important;
 }
+
+/* 超宽提示阴影挂在明细外层，不进入横向滚动内容，因此滚动时始终贴在可视区两侧。 */
+.partner-statement-detail-lines {
+  position: relative;
+}
+
+.partner-statement-detail-lines::before,
+.partner-statement-detail-lines::after {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  z-index: 30;
+  width: 14px;
+  pointer-events: none;
+  content: '';
+  opacity: 0;
+  transition: opacity 0.2s ease;
+}
+
+.partner-statement-detail-lines::before {
+  left: 0;
+  background: linear-gradient(to right, rgb(0 0 0 / 14%), rgb(0 0 0 / 0%));
+}
+
+.partner-statement-detail-lines::after {
+  right: 0;
+  background: linear-gradient(to left, rgb(0 0 0 / 14%), rgb(0 0 0 / 0%));
+}
+
+.partner-statement-detail-lines.partner-statement-detail-lines-x-left::before,
+.partner-statement-detail-lines.partner-statement-detail-lines-x-right::after {
+  opacity: 1;
+}
+

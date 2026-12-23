@@ -12,6 +12,14 @@ export interface PartnerStatementLine {
   material_spec?: string | null;
   unit?: string;
   quantity?: number;
+  /** 来源行快照：入库/出库/委外行已保存或由其已存价拆出的双单价 */
+  unit_price?: number | null;
+  display_unit_price?: number | null;
+  unit_price_incl?: number | null;
+  unit_price_excl?: number | null;
+  price_type?: string | null;
+  customer_order_no?: string | null;
+  order_code?: string | null;
   tax_rate?: number | null;
   untaxed_amount?: number | null;
   doc_date?: string;
@@ -301,6 +309,13 @@ export const partnerStatementService = {
     apiRequest<Blob>(`${API}/${id}/export`, {
       method: 'GET',
       params: { format },
+      responseType: 'blob',
+    }),
+
+  printPdf: (id: number) =>
+    apiRequest<Blob>(`${API}/${id}/print`, {
+      method: 'GET',
+      params: { output_format: 'pdf', response_format: 'pdf' },
       responseType: 'blob',
     }),
 

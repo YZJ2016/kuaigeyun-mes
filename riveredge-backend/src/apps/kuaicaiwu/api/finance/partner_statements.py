@@ -287,11 +287,23 @@ async def print_partner_statement(
     tenant_id: int = Depends(get_current_tenant),
 ):
     """打印往来对账单（统一打印模板渲染）"""
-    await _load_statement_for_action(tenant_id, id, current_user, "print")
+    obj = await _load_statement_for_action(tenant_id, id, current_user, "print")
     import base64
 
     from apps.kuaizhizao.services.print_service import DocumentPrintService
     from fastapi.responses import HTMLResponse, JSONResponse, Response
+
+    # 详情页打印按钮只打印对账 PDF，版式与导出 PDF 同一真源；不占用导出权限。
+    if (
+        (output_format or "html").lower() == "pdf"
+        and (response_format or "json").lower() in {"pdf", "binary", "raw"}
+    ):
+        content, media_type = await service.export_pdf(obj)
+        return Response(
+            content=content,
+            media_type=media_type,
+            headers={"Content-Disposition": f'inline; filename="partner-statement-{id}.pdf"'},
+        )
 
     try:
         result = await DocumentPrintService().print_document(

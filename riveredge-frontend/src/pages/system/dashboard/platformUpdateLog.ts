@@ -44,6 +44,27 @@ export const PLATFORM_UPDATE_TYPE_ORDER: PlatformUpdateType[] = [
  */
 export const PLATFORM_UPDATE_LOG_GENERAL: PlatformUpdateLogEntry[] = [
   {
+    id: 'partner-statement-export-print',
+    date: '2026-12-23',
+    type: 'improvement',
+    titleKey: 'pages.dashboard.updateLog.entries.partner-statement-export-print.title',
+    descriptionKey: 'pages.dashboard.updateLog.entries.partner-statement-export-print.description',
+  },
+  {
+    id: 'partner-statement-dual-unit-price',
+    date: '2026-12-23',
+    type: 'feature',
+    titleKey: 'pages.dashboard.updateLog.entries.partner-statement-dual-unit-price.title',
+    descriptionKey: 'pages.dashboard.updateLog.entries.partner-statement-dual-unit-price.description',
+  },
+  {
+    id: 'partner-statement-detail-layout',
+    date: '2026-12-23',
+    type: 'improvement',
+    titleKey: 'pages.dashboard.updateLog.entries.partner-statement-detail-layout.title',
+    descriptionKey: 'pages.dashboard.updateLog.entries.partner-statement-detail-layout.description',
+  },
+  {
     id: 'backup-stream-upload-transfer',
     date: '2026-12-23',
     type: 'fix',

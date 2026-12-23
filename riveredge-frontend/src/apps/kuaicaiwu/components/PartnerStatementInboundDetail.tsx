@@ -5,7 +5,7 @@ import React, { useCallback, useMemo, useRef, useState } from 'react';
 import { Spin, Table } from 'antd';
 import type { ColumnsType } from 'antd/es/table';
 import { useTranslation } from 'react-i18next';
-import { formatDateTime, formatCurrencyAmount } from '../../../utils/format';
+import { formatDateTime, formatCurrencyAmount, formatCurrencyPrice } from '../../../utils/format';
 import {
   partnerStatementService,
   type PartnerStatementLine,
@@ -17,6 +17,37 @@ const PS = 'app.kuaicaiwu.partnerStatement';
 
 const money = (v: number | string | undefined) =>
   formatCurrencyAmount(v ?? 0);
+
+function finiteDetailNumber(value: unknown): number | null {
+  if (value == null || value === '') return null;
+  const n = Number(value);
+  return Number.isFinite(n) ? n : null;
+}
+
+/** 展开行只读对账快照；销售旧快照只有一个出库单价，缺税率时另一口径保持空。 */
+function resolveSalesDetailUnitPrices(row: Record<string, unknown>): {
+  incl: number | null;
+  excl: number | null;
+} {
+  let incl = finiteDetailNumber(row.unit_price_incl);
+  let excl = finiteDetailNumber(row.unit_price_excl);
+  const stored = finiteDetailNumber(row.unit_price);
+  const taxRate = finiteDetailNumber(row.tax_rate);
+  const priceType = String(row.price_type || '');
+  if (incl == null && priceType === 'tax_inclusive') incl = stored;
+  if (excl == null && priceType === 'tax_exclusive') excl = stored;
+  if (incl == null && excl == null) incl = stored;
+  if (excl == null && incl != null && taxRate != null && taxRate !== -100) {
+    excl = incl / (1 + taxRate / 100);
+  }
+  if (incl == null && excl != null && taxRate != null) {
+    incl = excl * (1 + taxRate / 100);
+  }
+  return { incl, excl };
+}
+
+const renderDetailPrice = (value: number | null) =>
+  value == null ? '—' : formatCurrencyPrice(value);
 
 export function partnerStatementLineDetailKey(line: PartnerStatementLine): string {
   return line.inbound_detail_doc_type && line.inbound_detail_doc_id
@@ -92,7 +123,9 @@ export function usePartnerStatementInboundDetailColumns(
   const { t } = useTranslation();
   const isOutsource =
     inboundDocType === 'outsource_material_receipt' ||
+    inboundDocType === 'outsource_order_receipt' ||
     inboundDocType === '委外收货' ||
+    inboundDocType === '工序委外收货' ||
     inboundDocType === 'outsource_receipt';
   const isSalesDelivery =
     inboundDocType === 'sales_delivery' || inboundDocType === '销售出库';
@@ -116,11 +149,20 @@ export function usePartnerStatementInboundDetailColumns(
           align: 'right' as const,
         },
         {
-          title: t(`${PS}.lineDetail.salesDeliveryUnitPrice`),
-          dataIndex: 'unit_price',
-          width: 100,
+          title: t(`${PS}.lineDetail.salesDeliveryUnitPriceIncl`),
+          key: 'unit_price_incl',
+          width: 110,
           align: 'right' as const,
-          render: (v: number) => money(v),
+          render: (_: unknown, row: Record<string, unknown>) =>
+            renderDetailPrice(resolveSalesDetailUnitPrices(row).incl),
+        },
+        {
+          title: t(`${PS}.lineDetail.salesDeliveryUnitPriceExcl`),
+          key: 'unit_price_excl',
+          width: 110,
+          align: 'right' as const,
+          render: (_: unknown, row: Record<string, unknown>) =>
+            renderDetailPrice(resolveSalesDetailUnitPrices(row).excl),
         },
         {
           title: t(`${PS}.lineDetail.salesDeliveryAmount`),

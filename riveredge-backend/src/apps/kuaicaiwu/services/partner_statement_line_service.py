@@ -36,17 +36,22 @@ def _stored_money(line: Dict[str, Any], key: str) -> Optional[Decimal]:
 def _material_line_basis_amount(
     item: Dict[str, Any],
     amount_basis: str,
-) -> tuple[Optional[Decimal], Dict[str, float]]:
-    """物料行金额与单据头同一口径：有未税和价税就取已保存字段，否则用该行唯一金额。"""
+) -> tuple[Optional[Decimal], Dict[str, Optional[float]]]:
+    """物料行金额与单据头同一口径；税价字段缺哪侧就保留哪侧为空，不把缺失当零。"""
+    parts: Dict[str, Optional[float]] = {}
+    if item.get("amount_excluding_tax") is not None:
+        parts["amount_excluding_tax"] = float(_q_money(item.get("amount_excluding_tax")))
+    if item.get("tax_amount") is not None:
+        parts["tax_amount"] = float(_q_money(item.get("tax_amount")))
+    if item.get("amount_including_tax") is not None:
+        parts["amount_including_tax"] = float(_q_money(item.get("amount_including_tax")))
     if item.get("amount_excluding_tax") is None or item.get("amount_including_tax") is None:
         amount = item.get("amount")
         if amount is None:
-            return None, {}
-        return _q_money(amount), {}
+            return None, parts
+        return _q_money(amount), parts
     excl = _q_money(item.get("amount_excluding_tax"))
     incl = _q_money(item.get("amount_including_tax"))
-    tax_raw = item.get("tax_amount")
-    tax = None if tax_raw is None else _q_money(tax_raw)
     active = active_stored_amount(
         excl,
         incl,
@@ -54,11 +59,8 @@ def _material_line_basis_amount(
     )
     if incl <= 0:
         incl = excl
-    return active, {
-        "amount_excluding_tax": float(excl),
-        "tax_amount": None if tax is None else float(tax),
-        "amount_including_tax": float(incl),
-    }
+        parts["amount_including_tax"] = float(incl)
+    return active, parts
 
 
 def _normalize_source_doc_type(doc_type: Any) -> str:
@@ -188,6 +190,9 @@ class PartnerStatementLineService:
                     "quantity": it.get("quantity"),
                     "unit_price": it.get("unit_price"),
                     "display_unit_price": it.get("display_unit_price"),
+                    "unit_price_incl": it.get("unit_price_incl"),
+                    "unit_price_excl": it.get("unit_price_excl"),
+                    "price_type": it.get("price_type"),
                     "purchase_order_code": it.get("purchase_order_code") or detail.get("purchase_order_code"),
                     "customer_order_no": it.get("customer_order_no") or detail.get("customer_order_no"),
                     "order_code": it.get("order_code") or detail.get("order_code"),

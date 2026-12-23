@@ -2102,12 +2102,13 @@ const OutboundPage: React.FC<OutboundHubPageProps> = ({
   };
 
   const resolveOutboundDetailLineColumns = useCallback(
-    (outboundType: OutboundOrder['outbound_type']) =>
+    (order: OutboundOrder) =>
       buildOutboundHubDetailLineColumns({
         t,
-        outboundType,
+        outboundType: order.outbound_type,
         trackingFlags,
         showAmount,
+        priceType: order.price_type,
       }),
     [showAmount, t, trackingFlags],
   );
@@ -3296,7 +3297,7 @@ const OutboundPage: React.FC<OutboundHubPageProps> = ({
                     return r.id != null ? String(r.id) : `row-${idx ?? 0}`;
                   }}
                   pagination={false}
-                  columns={resolveOutboundDetailLineColumns(currentOrder.outbound_type)}
+                  columns={resolveOutboundDetailLineColumns(currentOrder)}
                   dataSource={currentOrder.items}
                 />
               </>

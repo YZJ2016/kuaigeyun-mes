@@ -8,7 +8,8 @@ from loguru import logger
 from calendar import monthrange
 from collections import defaultdict
 from datetime import date, datetime
-from decimal import Decimal
+from decimal import Decimal, ROUND_HALF_UP
+from html import escape as html_escape
 from io import BytesIO
 from typing import Any, Dict, List, Optional, Set, Tuple
 
@@ -3204,6 +3205,10 @@ class PartnerStatementService(AppBaseService[PartnerStatement]):
                 "quantity": self._stored_number(item.receipt_quantity),
                 "unit_price": self._stored_number(item.unit_price),
                 "display_unit_price": self._stored_number(item.display_unit_price),
+                # 采购入库两个价格都是行上已存列：unit_price 未税，display_unit_price 录入含税价。
+                "unit_price_excl": self._stored_number(item.unit_price),
+                "unit_price_incl": self._stored_number(item.display_unit_price),
+                "tax_rate": self._stored_number(item.tax_rate),
                 "amount": self._stored_number(item.total_amount),
                 "amount_excluding_tax": self._stored_number(item.total_amount),
                 "tax_amount": self._stored_number(item.tax_amount),
@@ -3237,8 +3242,58 @@ class PartnerStatementService(AppBaseService[PartnerStatement]):
         ).order_by("id").all()
         header_order = delivery.customer_order_no
         detail_items: List[Dict[str, Any]] = []
+
+        from apps.kuaizhizao.utils.sales_header_amount_split import split_stored_line_amount
+        from infra.services.business_config_service import BusinessConfigService
+
+        cfg = BusinessConfigService()
+        amount_places = await cfg.get_amount_decimal_places(tenant_id)
+        price_places = await cfg.get_price_decimal_places(tenant_id)
+        price_quantum = Decimal("1").scaleb(-price_places)
+        price_type = str(getattr(delivery, "price_type", None) or "tax_inclusive")
+
+        def _derived_price_unit(stored_unit: Any, tax_percent: Any) -> tuple[Optional[float], Optional[float]]:
+            """销售出库只存一个录入口径单价；另一口径由该已存单价和行税率换算，税率缺失保持空。"""
+            if stored_unit is None:
+                return None, None
+            unit = Decimal(str(stored_unit)).quantize(price_quantum, rounding=ROUND_HALF_UP)
+            if price_type == "tax_exclusive":
+                excl: Optional[Decimal] = unit
+                incl: Optional[Decimal] = None
+            else:
+                incl = unit
+                excl = None
+            if tax_percent is not None:
+                rate = Decimal(str(tax_percent)) / Decimal("100")
+                if price_type == "tax_exclusive":
+                    incl = unit * (Decimal("1") + rate)
+                elif rate != Decimal("-1"):
+                    excl = unit / (Decimal("1") + rate)
+            return (
+                float(incl.quantize(price_quantum, rounding=ROUND_HALF_UP)) if incl is not None else None,
+                float(excl.quantize(price_quantum, rounding=ROUND_HALF_UP)) if excl is not None else None,
+            )
+
         for item in items:
             line_order = item.customer_order_no or header_order
+            excl_amount: Optional[Decimal] = None
+            tax_amount: Optional[Decimal] = None
+            incl_amount: Optional[Decimal] = None
+            if item.tax_rate is None:
+                stored_total = Decimal(str(item.total_amount or 0))
+                if price_type == "tax_exclusive":
+                    excl_amount = stored_total
+                else:
+                    incl_amount = stored_total
+            else:
+                excl_amount, tax_amount, incl_amount = split_stored_line_amount(
+                    item.total_amount,
+                    item.tax_rate,
+                    price_type,
+                    amount_places,
+                    stored="by_price_type",
+                )
+            unit_incl, unit_excl = _derived_price_unit(item.unit_price, item.tax_rate)
             detail_items.append({
                 "id": item.id,
                 "source_line_id": item.id,
@@ -3249,8 +3304,14 @@ class PartnerStatementService(AppBaseService[PartnerStatement]):
                 "unit": item.material_unit,
                 "quantity": self._stored_number(item.delivery_quantity),
                 "unit_price": self._stored_number(item.unit_price),
+                "unit_price_incl": unit_incl,
+                "unit_price_excl": unit_excl,
+                "price_type": price_type,
+                "tax_rate": self._stored_number(item.tax_rate),
                 "amount": self._stored_number(item.total_amount),
-                "amount_excluding_tax": self._stored_number(item.total_amount),
+                "amount_excluding_tax": float(excl_amount) if excl_amount is not None else None,
+                "tax_amount": float(tax_amount) if tax_amount is not None else None,
+                "amount_including_tax": float(incl_amount) if incl_amount is not None else None,
                 "customer_order_no": line_order,
                 "order_code": line_order,
             })
@@ -3302,7 +3363,12 @@ class PartnerStatementService(AppBaseService[PartnerStatement]):
                 "unit": receipt.unit,
                 "quantity": self._stored_number(receipt.quantity),
                 "unit_price": self._stored_number(receipt.unit_price),
+                # 委外收货行没有税额拆分列；唯一已存单价在无税额结构下同时是两个单价口径。
+                "unit_price_incl": self._stored_number(receipt.unit_price),
+                "unit_price_excl": self._stored_number(receipt.unit_price),
                 "amount": self._stored_number(receipt.total_amount),
+                "amount_excluding_tax": self._stored_number(receipt.total_amount),
+                "amount_including_tax": self._stored_number(receipt.total_amount),
                 "purchase_order_code": order_code,
                 "order_code": order_code,
             }],
@@ -3325,6 +3391,60 @@ class PartnerStatementService(AppBaseService[PartnerStatement]):
             deleted_at__isnull=True,
         )
         order_code = receipt.outsource_order_code
+        stored_unit = self._stored_number(order.unit_price) if order else None
+        price_type = str(getattr(order, "price_type", None) or "tax_inclusive") if order else "tax_inclusive"
+        tax_rate = self._stored_number(order.tax_rate) if order else None
+
+        from apps.kuaizhizao.utils.document_amount_write import line_total_qty_unit_price
+        from apps.kuaizhizao.utils.sales_header_amount_split import split_stored_line_amount
+        from infra.services.business_config_service import BusinessConfigService
+
+        cfg = BusinessConfigService()
+        amount_places = await cfg.get_amount_decimal_places(tenant_id)
+        price_places = await cfg.get_price_decimal_places(tenant_id)
+        price_quantum = Decimal("1").scaleb(-price_places)
+
+        def _price(value: Optional[float]) -> Optional[float]:
+            if value is None:
+                return None
+            return float(
+                Decimal(str(value)).quantize(price_quantum, rounding=ROUND_HALF_UP)
+            )
+
+        unit_incl: Optional[float] = None
+        unit_excl: Optional[float] = None
+        if stored_unit is not None:
+            if price_type == "tax_exclusive":
+                unit_excl = _price(stored_unit)
+                if tax_rate is not None:
+                    unit_incl = _price(stored_unit * (1 + tax_rate / 100))
+            else:
+                unit_incl = _price(stored_unit)
+                if tax_rate is not None:
+                    unit_excl = _price(stored_unit / (1 + tax_rate / 100))
+
+        quantity = self._stored_number(receipt.qualified_quantity)
+        batch_amount: Optional[Decimal] = None
+        amount_excl: Optional[float] = None
+        amount_tax: Optional[float] = None
+        amount_incl: Optional[float] = None
+        if quantity is not None and stored_unit is not None:
+            batch_amount = line_total_qty_unit_price(
+                Decimal(str(quantity)),
+                Decimal(str(stored_unit)),
+                amount_places=amount_places,
+            )
+            if tax_rate is not None:
+                excl_part, tax_part, incl_part = split_stored_line_amount(
+                    batch_amount,
+                    tax_rate,
+                    price_type,
+                    amount_places,
+                    stored="by_price_type",
+                )
+                amount_excl = float(excl_part)
+                amount_tax = float(tax_part)
+                amount_incl = float(incl_part)
         return {
             "doc_type": "outsource_order_receipt",
             "doc_id": receipt.id,
@@ -3336,12 +3456,19 @@ class PartnerStatementService(AppBaseService[PartnerStatement]):
                 "id": receipt.id,
                 "source_line_id": receipt.id,
                 "material_code": order.product_code if order else None,
-                "material_name": None,
-                "material_spec": None,
-                "unit": None,
-                "quantity": self._stored_number(receipt.qualified_quantity),
-                "unit_price": self._stored_number(order.unit_price) if order else None,
-                "amount": None,
+                "material_name": order.product_name if order else None,
+                "material_spec": order.product_spec if order else None,
+                "unit": order.product_unit if order else None,
+                "quantity": quantity,
+                "unit_price": stored_unit,
+                "unit_price_incl": unit_incl,
+                "unit_price_excl": unit_excl,
+                "price_type": price_type,
+                "tax_rate": tax_rate,
+                "amount": float(batch_amount) if batch_amount is not None else None,
+                "amount_excluding_tax": amount_excl,
+                "tax_amount": amount_tax,
+                "amount_including_tax": amount_incl,
                 "purchase_order_code": order_code,
                 "order_code": order_code,
             }],
@@ -3384,6 +3511,10 @@ class PartnerStatementService(AppBaseService[PartnerStatement]):
 
         snapshot_keys = (
             "unit_price",
+            "unit_price_incl",
+            "unit_price_excl",
+            "price_type",
+            "customer_order_no",
             "amount_including_tax",
             "inspection_quantity",
             "qualified_quantity",
@@ -3499,177 +3630,322 @@ class PartnerStatementService(AppBaseService[PartnerStatement]):
         }
 
     @staticmethod
-    def _export_stored_amount(ln: Dict[str, Any], key: str):
-        if ln.get(key) is None:
-            return "—"
-        return float(_q_money(ln[key]))
+    def _export_number(value: Any) -> Optional[float]:
+        if value is None or value == "":
+            return None
+        try:
+            number = float(value)
+        except (TypeError, ValueError):
+            return None
+        return number if number == number else None
+
+    @classmethod
+    def _export_price_pair(cls, ln: Dict[str, Any]) -> tuple[Any, Any]:
+        """打印双单价只认对账行快照；旧快照没有另一口径时保持空，不读当前主数据。"""
+        incl = cls._export_number(
+            ln.get("unit_price_incl")
+            if ln.get("unit_price_incl") is not None
+            else ln.get("tax_inclusive_unit_price")
+        )
+        excl = cls._export_number(
+            ln.get("unit_price_excl")
+            if ln.get("unit_price_excl") is not None
+            else ln.get("untaxed_unit_price")
+        )
+        source_type = str(ln.get("source_doc_type") or "")
+        stored = cls._export_number(ln.get("unit_price"))
+        price_type = str(ln.get("price_type") or "")
+        if incl is None and cls._export_number(ln.get("display_unit_price")) is not None:
+            incl = cls._export_number(ln.get("display_unit_price"))
+        if excl is None and source_type == "purchase_receipt":
+            excl = stored
+        if price_type == "tax_exclusive" and excl is None:
+            excl = stored
+        if price_type == "tax_inclusive" and incl is None:
+            incl = stored
+        if source_type == "outsource_material_receipt":
+            # 物料委外收货没有税额结构，唯一已存单价同时是两个展示口径。
+            if incl is None:
+                incl = stored
+            if excl is None:
+                excl = stored
+        elif source_type.startswith("outsource"):
+            # 工序委外单价随 price_type；历史快照缺 price_type 时按单据默认含税口径只填含税侧。
+            if price_type == "tax_exclusive":
+                if excl is None:
+                    excl = stored
+            elif incl is None:
+                incl = stored
+        # 销售出库旧快照只有 unit_price。该列在旧打印中作为出库单价展示，按含税价沿用；
+        # 有行税率时可拆出未税价。没有税率时另一列留空，不把缺失写成 0。
+        # 未税口径下 unit_price 是未税价，不能再回填进含税列。
+        if incl is None and source_type == "sales_delivery" and price_type != "tax_exclusive":
+            incl = stored
+        tax_rate = cls._export_number(ln.get("tax_rate"))
+        if excl is None and incl is not None and tax_rate is not None:
+            excl = incl / (1 + tax_rate / 100) if tax_rate != -100 else None
+        if incl is None and excl is not None and tax_rate is not None:
+            incl = excl * (1 + tax_rate / 100)
+        return (
+            "—" if incl is None else incl,
+            "—" if excl is None else excl,
+        )
 
     @staticmethod
-    def _export_doc_type_label(ln: Dict[str, Any]) -> str:
-        doc_type = str(ln.get("doc_type") or "")
-        if int(ln.get("tree_level") or 0) > 0:
-            return f"  └ {doc_type}"
-        return doc_type
-
-    @staticmethod
-    def _export_order_code(ln: Dict[str, Any], partner_type: str) -> str:
+    def _export_tail_value(ln: Dict[str, Any], partner_type: str) -> str:
         if partner_type == "Customer":
-            value = ln.get("customer_order_no") or ln.get("order_code")
+            value = ln.get("customer_order_no")
         else:
-            value = ln.get("purchase_order_code") or ln.get("order_code")
+            value = ln.get("summary")
         return "" if value is None else str(value)
 
     @staticmethod
-    def _export_unit_price(ln: Dict[str, Any]):
-        if ln.get("display_unit_price") is not None:
-            return float(ln["display_unit_price"])
-        if ln.get("unit_price") is None:
-            return "—"
-        return float(ln["unit_price"])
+    def _export_amount_including_value(ln: Dict[str, Any]) -> Optional[float]:
+        value = PartnerStatementService._export_number(ln.get("amount_including_tax"))
+        if value is None:
+            # 旧物料行快照没有独立价税列；含税口径下 doc_amount 本身就是当时已保存的价税合计。
+            # 无税额结构的物料委外收货同理。未税口径不能把 doc_amount 当作价税合计。
+            source_type = str(ln.get("source_doc_type") or "")
+            amount_basis = str(ln.get("amount_basis") or "tax_inclusive")
+            if source_type == "outsource_material_receipt" or amount_basis != "tax_exclusive":
+                value = PartnerStatementService._export_number(ln.get("doc_amount"))
+        return value
 
     @staticmethod
-    def _export_line_total(ln: Dict[str, Any]):
-        if ln.get("doc_amount") is not None:
-            return float(_q_money(ln["doc_amount"]))
-        if ln.get("statement_amount") is not None:
-            return float(_q_money(ln["statement_amount"]))
-        return "—"
+    def _export_amount_including(ln: Dict[str, Any]):
+        value = PartnerStatementService._export_amount_including_value(ln)
+        return "—" if value is None else value
+
+    @staticmethod
+    def _export_stored_amount(ln: Dict[str, Any], key: str):
+        value = PartnerStatementService._export_number(ln.get(key))
+        return "—" if value is None else value
+
+    @staticmethod
+    def _export_headers(partner_type: str) -> List[str]:
+        if partner_type == "Customer":
+            quantity_title = "出库数量"
+            price_title = "含税单价"
+            tail_title = "客户订单号"
+        elif partner_type == "Outsource":
+            quantity_title = "外协数量"
+            price_title = "外协单价"
+            tail_title = "摘要"
+        else:
+            quantity_title = "采购数量"
+            price_title = "采购单价"
+            tail_title = "摘要"
+        return [
+            "日期", "单号", "物料名称", "规格", quantity_title,
+            price_title, "未税单价", "不含税金额", "税额", "价税合计", tail_title,
+        ]
+
+    @staticmethod
+    def _export_line_cells(ln: Dict[str, Any], partner_type: str) -> List[Any]:
+        unit_incl, unit_excl = PartnerStatementService._export_price_pair(ln)
+        quantity = ln.get("quantity")
+        return [
+            ln.get("date") or "",
+            ln.get("doc_code") or "",
+            ln.get("material_name") or "",
+            ln.get("material_spec") or "",
+            "—" if quantity is None else quantity,
+            unit_incl,
+            unit_excl,
+            PartnerStatementService._export_stored_amount(ln, "untaxed_amount"),
+            PartnerStatementService._export_stored_amount(ln, "tax_amount"),
+            PartnerStatementService._export_amount_including(ln),
+            PartnerStatementService._export_tail_value(ln, partner_type),
+        ]
+
+    @staticmethod
+    def _export_totals(lines: List[Dict[str, Any]]) -> tuple[Decimal, Decimal]:
+        quantity_total = Decimal("0")
+        gross_total = Decimal("0")
+        for ln in lines:
+            qty = ln.get("quantity")
+            if qty is not None:
+                quantity_total += Decimal(str(qty))
+            gross = PartnerStatementService._export_amount_including_value(ln)
+            if gross is not None:
+                gross_total += Decimal(str(gross))
+        return quantity_total, gross_total
+
+    @staticmethod
+    async def _export_numeric_formatters(tenant_id: int) -> Dict[str, Any]:
+        """PDF/Excel 数字展示跟随配置中心数量、单价、金额小数位。"""
+        from core.utils.amount_precision import format_business_amount
+        from core.utils.price_precision import format_business_price
+        from core.utils.quantity_precision import format_business_quantity
+        from infra.services.business_config_service import BusinessConfigService
+
+        cfg = BusinessConfigService()
+        quantity_places = await cfg.get_quantity_decimal_places(tenant_id)
+        price_places = await cfg.get_price_decimal_places(tenant_id)
+        amount_places = await cfg.get_amount_decimal_places(tenant_id)
+        return {
+            "quantity_places": quantity_places,
+            "price_places": price_places,
+            "amount_places": amount_places,
+            "fmt_quantity": lambda value: format_business_quantity(value, quantity_places),
+            "fmt_price": lambda value: format_business_price(value, price_places),
+            "fmt_amount": lambda value: format_business_amount(value, amount_places),
+        }
+
+    @staticmethod
+    def _excel_numeric_format(places: int) -> str:
+        return "0" if places <= 0 else f"0.{'0' * places}"
 
     async def export_excel(self, obj: PartnerStatement) -> BytesIO:
         ctx = await self._statement_export_context(obj)
+        numeric = await self._export_numeric_formatters(int(obj.tenant_id))
         wb = Workbook()
         ws = wb.active
         ws.title = "往来对账单"
         title_font = Font(name="Microsoft YaHei", size=14, bold=True)
         header_font = Font(name="Microsoft YaHei", size=11, bold=True)
         body_font = Font(name="Microsoft YaHei", size=11)
+        partner_type = str(ctx.get("partner_type") or "")
+        headers = self._export_headers(partner_type)
 
         ws["A1"] = f"{ctx['company_name']} — 往来对账单"
         ws["A1"].font = title_font
-        ws.merge_cells("A1:H1")
+        ws.merge_cells(start_row=1, start_column=1, end_row=1, end_column=len(headers))
         ws["A2"] = f"对账单号：{ctx['statement_code']}"
         ws["A3"] = f"往来单位：{ctx['partner_name']}"
         ws["A4"] = f"对账期间：{ctx['start_date']} 至 {ctx['end_date']}"
-        if ctx.get("amount_basis") == AMOUNT_BASIS_TAX_INCLUSIVE:
-            ws["A6"] = "金额口径：含税"
-        elif ctx.get("amount_basis") == AMOUNT_BASIS_TAX_EXCLUSIVE:
-            ws["A6"] = "金额口径：不含税"
         snap = ctx.get("partner_snapshot") or {}
         if snap.get("finance_contact_name"):
             ws["A5"] = f"财务联系人：{snap.get('finance_contact_name')} {snap.get('finance_contact_phone') or ''}"
 
         row = 7
-        summary = ctx["summary"]
-        ws.cell(row, 1, "期初余额").font = header_font
-        ws.cell(row, 2, summary["opening_balance"])
-        ws.cell(row, 3, "本期借方").font = header_font
-        ws.cell(row, 4, summary["debit_total"])
-        ws.cell(row, 5, "本期贷方").font = header_font
-        ws.cell(row, 6, summary["credit_total"])
-        ws.cell(row, 7, "期末余额").font = header_font
-        row += 1
-        ws.cell(row, 1, summary["opening_balance"])
-        ws.cell(row, 3, summary["debit_total"])
-        ws.cell(row, 5, summary["credit_total"])
-        ws.cell(row, 7, summary["closing_balance"])
-
-        row += 2
-        order_header = "客户订单号" if ctx.get("partner_type") == "Customer" else "采购订单号"
-        headers = [
-            "日期", "单据类型", "单号", order_header, "物料号码", "数量", "单价", "总价",
-        ]
         for col, h in enumerate(headers, 1):
             c = ws.cell(row, col, h)
             c.font = header_font
             c.alignment = Alignment(horizontal="center")
         row += 1
-        for ln in ctx["lines"]:
-            ws.cell(row, 1, ln.get("date", "")).font = body_font
-            ws.cell(row, 2, self._export_doc_type_label(ln)).font = body_font
-            ws.cell(row, 3, ln.get("doc_code", "")).font = body_font
-            ws.cell(row, 4, self._export_order_code(ln, str(ctx.get("partner_type") or ""))).font = body_font
-            ws.cell(row, 5, ln.get("material_code") or "").font = body_font
-            ws.cell(row, 6, "—" if ln.get("quantity") is None else ln.get("quantity")).font = body_font
-            ws.cell(row, 7, self._export_unit_price(ln)).font = body_font
-            ws.cell(row, 8, self._export_line_total(ln)).font = body_font
+        lines = list(ctx["lines"] or [])
+        quantity_format = self._excel_numeric_format(int(numeric["quantity_places"]))
+        price_format = self._excel_numeric_format(int(numeric["price_places"]))
+        amount_format = self._excel_numeric_format(int(numeric["amount_places"]))
+        for ln in lines:
+            for col, value in enumerate(self._export_line_cells(ln, partner_type), 1):
+                c = ws.cell(row, col, value)
+                c.font = body_font
+                if col == 5 and isinstance(value, (int, float)):
+                    c.number_format = quantity_format
+                elif col in (6, 7) and isinstance(value, (int, float)):
+                    c.number_format = price_format
+                elif col in (8, 9, 10) and isinstance(value, (int, float)):
+                    c.number_format = amount_format
             row += 1
 
-        row += 1
+        quantity_total, gross_total = self._export_totals(lines)
+        total_cells = [""] * len(headers)
+        total_cells[0] = "合计"
+        total_cells[4] = float(quantity_total)
+        total_cells[9] = float(gross_total)
+        for col, value in enumerate(total_cells, 1):
+            c = ws.cell(row, col, value)
+            c.font = header_font
+            if col in (5, 10):
+                c.alignment = Alignment(horizontal="right")
+                c.number_format = quantity_format if col == 5 else amount_format
+
+        widths = [12, 18, 20, 14, 12, 12, 12, 14, 12, 14, 20]
+        for col, width in enumerate(widths, 1):
+            ws.column_dimensions[chr(64 + col)].width = width
+
+        row += 2
         ws.cell(row, 1, "请于收到本对账单后 7 个工作日内核对并回复；如有异议请注明。").font = body_font
 
         out = BytesIO()
         wb.save(out)
         out.seek(0)
         return out
+
     async def render_html(self, obj: PartnerStatement) -> str:
         ctx = await self._statement_export_context(obj)
-        summary = ctx["summary"]
+        numeric = await self._export_numeric_formatters(int(obj.tenant_id))
         snap = ctx.get("partner_snapshot") or {}
         contact = ""
         if snap.get("finance_contact_name"):
-            contact = f"<p>财务联系人：{snap['finance_contact_name']} {snap.get('finance_contact_phone') or ''}</p>"
-        basis_label = ""
-        if ctx.get("amount_basis") == AMOUNT_BASIS_TAX_INCLUSIVE:
-            basis_label = "<p>金额口径：含税</p>"
-        elif ctx.get("amount_basis") == AMOUNT_BASIS_TAX_EXCLUSIVE:
-            basis_label = "<p>金额口径：不含税</p>"
+            contact = (
+                f"<p>财务联系人：{html_escape(str(snap['finance_contact_name']))} "
+                f"{html_escape(str(snap.get('finance_contact_phone') or ''))}</p>"
+            )
 
-        def _html_number(value: Any) -> str:
+        def _html_numeric(value: Any, kind: str) -> str:
             if value is None or value == "—":
                 return "—"
-            return f"{float(value):,.2f}"
+            if kind == "quantity":
+                return numeric["fmt_quantity"](value)
+            if kind == "price":
+                return numeric["fmt_price"](value)
+            return numeric["fmt_amount"](value)
 
-        order_header = "客户订单号" if ctx.get("partner_type") == "Customer" else "采购订单号"
+        def _text(value: Any) -> str:
+            return html_escape("" if value is None else str(value))
+
+        partner_type = str(ctx.get("partner_type") or "")
+        headers = self._export_headers(partner_type)
+        lines = list(ctx["lines"] or [])
         rows_html = ""
-        for ln in ctx["lines"]:
-            qty = "—" if ln.get("quantity") is None else ln.get("quantity")
-            rows_html += f"""
-            <tr>
-              <td>{ln.get('date', '')}</td>
-              <td>{self._export_doc_type_label(ln)}</td>
-              <td>{ln.get('doc_code', '')}</td>
-              <td>{self._export_order_code(ln, str(ctx.get('partner_type') or ''))}</td>
-              <td>{ln.get('material_code') or ''}</td>
-              <td class="num">{qty}</td>
-              <td class="num">{_html_number(self._export_unit_price(ln))}</td>
-              <td class="num">{_html_number(self._export_line_total(ln))}</td>
-            </tr>"""
+        for ln in lines:
+            cells = self._export_line_cells(ln, partner_type)
+            numeric_indexes = {4, 5, 6, 7, 8, 9}
+            tds = []
+            for idx, value in enumerate(cells):
+                cls = ' class="num"' if idx in numeric_indexes else ""
+                if idx == 4:
+                    rendered = _html_numeric(value, "quantity")
+                elif idx in {5, 6}:
+                    rendered = _html_numeric(value, "price")
+                elif idx in {7, 8, 9}:
+                    rendered = _html_numeric(value, "amount")
+                else:
+                    rendered = _text(value)
+                tds.append(f"<td{cls}>{rendered}</td>")
+            rows_html += "\n            <tr>" + "".join(tds) + "</tr>"
+
+        quantity_total, gross_total = self._export_totals(lines)
+        total_cells = [""] * len(headers)
+        total_cells[0] = "合计"
+        total_cells[4] = _html_numeric(quantity_total, "quantity")
+        total_cells[9] = _html_numeric(gross_total, "amount")
+        total_parts = []
+        for idx, cell in enumerate(total_cells):
+            cls = ' class="num"' if idx in {4, 9} else ""
+            total_parts.append(f"<td{cls}>{cell}</td>")
+        total_html = "".join(total_parts)
+        header_html = "".join(f"<th>{html_escape(h)}</th>" for h in headers)
 
         return f"""<!DOCTYPE html>
 <html lang="zh-CN"><head><meta charset="utf-8"/>
-<title>往来对账单 {ctx['statement_code']}</title>
+<title>往来对账单 {html_escape(str(ctx['statement_code']))}</title>
 <style>
   body {{ font-family: "Microsoft YaHei", sans-serif; font-size: 12px; color: #333; padding: 24px; }}
   h1 {{ font-size: 18px; text-align: center; margin-bottom: 8px; }}
   .meta p {{ margin: 4px 0; }}
-  table {{ width: 100%; border-collapse: collapse; margin-top: 16px; }}
-  th, td {{ border: 1px solid #ccc; padding: 6px 8px; }}
+  table {{ width: 100%; border-collapse: collapse; margin-top: 16px; table-layout: fixed; }}
+  th, td {{ border: 1px solid #ccc; padding: 6px 8px; overflow-wrap: anywhere; }}
   th {{ background: #f5f5f5; }}
   .num {{ text-align: right; }}
-  .summary {{ margin-top: 12px; }}
+  tfoot td {{ font-weight: 700; }}
   .footer {{ margin-top: 20px; color: #666; font-size: 11px; }}
   @media print {{ body {{ padding: 0; }} }}
 </style></head><body>
-<h1>{ctx['company_name']} — 往来对账单</h1>
+<h1>{html_escape(str(ctx['company_name']))} — 往来对账单</h1>
 <div class="meta">
-  <p>对账单号：{ctx['statement_code']}</p>
-  <p>往来单位：{ctx['partner_name']}</p>
-  <p>对账期间：{ctx['start_date']} 至 {ctx['end_date']}</p>
-  {basis_label}
+  <p>对账单号：{html_escape(str(ctx['statement_code']))}</p>
+  <p>往来单位：{html_escape(str(ctx['partner_name']))}</p>
+  <p>对账期间：{html_escape(str(ctx['start_date']))} 至 {html_escape(str(ctx['end_date']))}</p>
   {contact}
 </div>
-<div class="summary">
-  <p>期初余额：<strong>{summary['opening_balance']:,.2f}</strong>
-     &nbsp;|&nbsp; 本期借方：<strong>{summary['debit_total']:,.2f}</strong>
-     &nbsp;|&nbsp; 本期贷方：<strong>{summary['credit_total']:,.2f}</strong>
-     &nbsp;|&nbsp; 期末余额：<strong>{summary['closing_balance']:,.2f}</strong></p>
-</div>
 <table>
-  <thead><tr>
-    <th>日期</th><th>单据类型</th><th>单号</th><th>{order_header}</th>
-    <th>物料号码</th><th>数量</th><th>单价</th><th>总价</th>
-  </tr></thead>
+  <thead><tr>{header_html}</tr></thead>
   <tbody>{rows_html}</tbody>
+  <tfoot><tr>{total_html}</tr></tfoot>
 </table>
 <p class="footer">请于收到本对账单后 7 个工作日内核对并回复；如有异议请注明。</p>
 </body></html>"""
